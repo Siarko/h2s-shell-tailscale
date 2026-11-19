@@ -209,9 +209,9 @@ QtObject {
         // (the newest send: checking | sending | done | failed | cancelled; failed too when the
         // last request was refused, "" none), sendOutcomes [its files' states], transfers [{ id,
         // kind, state, files [states], stalled (files with no progress for the stall time) }],
-        // waitingCount (-1 unknown: not the operator), busWaiting, incoming, saved [outcomes],
-        // saveError, operator, canSave, folderSet, conflict, autoSave, notices (arrival
-        // notifications made) }
+        // waitingCount (-1 unknown: not the operator), busWaiting, incoming, saved [outcomes:
+        // saved | left | failed], saveError, operator, canSave, folderSet, conflict, autoSave,
+        // notices (arrival notifications made) }
         function taildrop(): string {
             const drop = main.client.taildrop;
             const newest = drop.transfers.find(transfer => transfer.kind === "send") ?? null;
@@ -225,7 +225,8 @@ QtObject {
                 transfers: drop.transfers.map(transfer => ({
                     id: transfer.id, kind: transfer.kind, state: transfer.checking ? "checking" : TaildropTransferRules.transferState(transfer),
                     files: transfer.files.map(file => file.state),
-                    stalled: transfer.files.filter(file => TaildropTransferRules.stalledFor(file, now, drop.stallMs, drop.progressKnown) > 0).length
+                    stalled: transfer.files.filter(file => TaildropTransferRules.stalledFor(file, now, drop.stallMs,
+                                                                            TaildropTransferRules.progressReadable(transfer, drop.progressKnown)) > 0).length
                 })),
                 waitingCount: drop.waitingCount, busWaiting: drop.busWaiting,
                 incoming: drop.incoming.length, saved: drop.saved.map(item => item.outcome), saveError: drop.saveError !== "",
@@ -258,7 +259,8 @@ QtObject {
             main.client.taildrop.skipFile(transferId, index);
         }
 
-        // "Send now" on a stalled file: the next file to its device starts beside it
+        // "Send now" / "Fetch now" on a stalled file: the next file to its device (or the next
+        // waiting file) starts beside it
         function nowFile(transferId: string, index: int): void {
             main.client.taildrop.nowFile(transferId, index);
         }

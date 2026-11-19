@@ -94,7 +94,7 @@ shell's own `PATH` (`xdg-open`, `nmcli`). None of them touches a real daemon or 
 |---|---|
 | `tailscale` | a state machine over the fixtures: accounts, `set` flags with the real refusals, approval, Taildrop, serve, `cert`, `lock status` |
 | `pkexec` | asks nobody; `ok`, dismissed (126), no agent (127) or unkillable; logs what it ran |
-| `curl` | the event bus and Taildrop's inbox |
+| `curl` | the event bus and Taildrop's inbox (listing, fetching, deleting) |
 | `timeout` | runs the real coreutils `timeout` |
 | `systemctl` | starts and stops the stand-in daemon |
 | `xdg-open` | opens nothing, logs the link |
@@ -118,6 +118,13 @@ A scenario comes from `TS_FAKE_STATE`, else from the file `scenario` in the stat
 | file `serve-fail-after-write` in the state dir | that `funnel` run fails after it wrote the config |
 | `TS_FAKE_SEND_DELAY=<seconds>` | each file of a `file cp` takes this long between its bus updates (started, half, finished) |
 | `TS_FAKE_SEND_STALL=<name>` | that file of a `file cp` stops after its first bus line and holds until killed, or until a file `send-release` shows up in the state dir |
+
+Some cases of the stand-in `curl`.
+
+| Setting | Case |
+|---|---|
+| `TS_FAKE_FETCH_DELAY=<seconds>` | a fetch of a received file (`GET files/<name> -o <path>`) writes it in four steps, this long apart |
+| `TS_FAKE_FETCH_STALL=<name>` | the fetch of that file writes half of it and holds until killed, or until a file `fetch-release` shows up in the state dir |
 
 ## Fixtures
 

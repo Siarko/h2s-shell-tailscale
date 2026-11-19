@@ -33,7 +33,7 @@ fresh() {
     rm -rf "$work/state" "$work/log" "$work/pkexec.log"
     mkdir -p "$work/state"
     unset SSH_CLIENT
-    unset TS_FAKE_CALLS TS_FAKE_STATE TS_FAKE_DAEMON TS_FAKE_OPERATOR TS_FAKE_ROOT TS_FAKE_PKEXEC TS_FAKE_BUS_END TS_FAKE_PING TS_FAKE_LOGIN_RESULT TS_FAKE_UP_DELAY TS_FAKE_UP_URL TS_FAKE_STATUS_HANG TS_FAKE_CERT_DELAY TS_FAKE_CERT_NOT_AFTER TS_FAKE_ASK_SECONDS
+    unset TS_FAKE_CALLS TS_FAKE_STATE TS_FAKE_DAEMON TS_FAKE_OPERATOR TS_FAKE_ROOT TS_FAKE_PKEXEC TS_FAKE_BUS_END TS_FAKE_PING TS_FAKE_LOGIN_RESULT TS_FAKE_UP_DELAY TS_FAKE_UP_URL TS_FAKE_STATUS_HANG TS_FAKE_CERT_DELAY TS_FAKE_CERT_NOT_AFTER TS_FAKE_ASK_SECONDS TS_FAKE_FETCH_DELAY TS_FAKE_FETCH_STALL
     export TS_FAKE_STATE_DIR=$work/state TS_FAKE_LOG=$work/log TS_FAKE_PKEXEC_LOG=$work/pkexec.log
     export TS_FAKE_LOGIN_DELAY=0 TS_FAKE_USER=tester TS_FAKE_FIXTURES=$FIXTURES
 }
@@ -507,6 +507,45 @@ check "another URL: exit 22" test "$status" = 22
 start=$SECONDS
 run "$work/out" "$work/err" env TS_FAKE_BUS_DELAY=0.1 TS_FAKE_BUS_END=hold TS_FAKE_BUS_HOLD=1 "$CURL" --unix-socket /s "http://x/localapi/v0/watch-ipn-bus"
 check "hold: waits, then ends" test "$status" = 0 -a $((SECONDS - start)) -ge 1
+# Taildrop's inbox: GET files/<name> -o, at once, in steps, or holding half
+files=http://local-tailscaled.sock/localapi/v0/files
+size_is() { [ "$({ wc -c < "$1"; } 2> /dev/null | tr -d ' ')" = "$2" ]; }
+ended_with() { [ "$status" = "$1" ] && cmp -s "$work/got" "$work/state/inbox/big file.bin"; }
+mkdir -p "$work/state/inbox"
+head -c 4000 /dev/urandom > "$work/state/inbox/big file.bin"
+run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 "$CURL" -sS --fail --unix-socket /s -o "$work/got" "$files/big%20file.bin"
+check "GET files/<name> -o: the whole file at once" cmp -s "$work/got" "$work/state/inbox/big file.bin"
+run "$work/out" "$work/err" "$CURL" -sS --fail --unix-socket /s -o "$work/got" "$files/big%20file.bin"
+check "… not the operator: 403 (exit 22)" test "$status" = 22
+rm -f "$work/got"
+env TS_FAKE_OPERATOR=1 TS_FAKE_FETCH_DELAY=0.5 "$CURL" -sS --fail --unix-socket /s -o "$work/got" "$files/big%20file.bin" 2> /dev/null &
+fetching=$!
+check "TS_FAKE_FETCH_DELAY: written in steps (a quarter seen first)" waitfor size_is "$work/got" 1000
+wait "$fetching"
+status=$?
+check "… then the whole file, exit 0" ended_with 0
+rm -f "$work/got"
+env TS_FAKE_OPERATOR=1 TS_FAKE_FETCH_STALL="big file.bin" "$CURL" -sS --fail --unix-socket /s -o "$work/got" "$files/big%20file.bin" 2> /dev/null &
+fetching=$!
+check "TS_FAKE_FETCH_STALL: half written, then it holds" waitfor size_is "$work/got" 2000
+check "… still running" test -d "/proc/$fetching"
+touch "$work/state/fetch-release"
+wait "$fetching"
+status=$?
+check "… released: the rest written, exit 0" ended_with 0
+rm -f "$work/state/fetch-release" "$work/got"
+env TS_FAKE_OPERATOR=1 TS_FAKE_FETCH_STALL="big file.bin" "$CURL" -sS --fail --unix-socket /s -o "$work/got" "$files/big%20file.bin" 2> /dev/null &
+fetching=$!
+check "a held fetch: half written" waitfor size_is "$work/got" 2000
+kill -TERM "$fetching"
+wait "$fetching"
+status=$?
+check "… TERM ends it (143), the rest never written" test "$status" = 143 -a "$(wc -c < "$work/got" | tr -d ' ')" = 2000
+check "… the inbox copy kept" test -f "$work/state/inbox/big file.bin"
+run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 "$CURL" -sS --fail --unix-socket /s -X DELETE "$files/big%20file.bin"
+check "DELETE files/<name>: gone from the inbox" test "$status" = 0 -a ! -e "$work/state/inbox/big file.bin"
+run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 "$CURL" -sS --fail --unix-socket /s -o "$work/got" "$files/big%20file.bin"
+check "… a GET after it fails (exit 22)" test "$status" = 22
 
 echo "=== stand-in systemctl, xdg-open, nmcli ==="
 fresh

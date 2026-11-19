@@ -6,7 +6,8 @@ import ".."
 // "Fetch now"), the stall line's times, the scheduler's pools, extra slots, limit across
 // pools and same-name rule, late answers, a transfer's totals and lines, the popup's split,
 // which bus entry is whose (its own run and peer only, never across files), why a send failed, a send's page line,
-// which view shows it, the popup row's view of it, the per-file save argv and its output lines.
+// which view shows it, the popup row's view of it, the per-file save argv and its output lines, a
+// save's progress readable without the event stream, why a save run failed.
 TestCase {
     id: suite
     suiteName: "tailscale: Taildrop transfer rules"
@@ -46,6 +47,7 @@ TestCase {
         sending();
         saveArgv();
         saveLines();
+        saveProgress();
     }
 
     function states() {
@@ -422,5 +424,27 @@ TestCase {
         for (const junk of ["", "progress", "progress\t", "progress\t-1", "progress\t12abc", "progress\t1e5", "progress\t1\t2", "progress\t9999999999999999",
                             "saved\ta", "saved\ta\t", "left", "failed", "error", "skipped\ta", "curl: (7) Failed to connect", "PROGRESS\t1", null, undefined])
             same(rules.parseSaveLine(junk, folder), null, "junk " + JSON.stringify(junk) + ": not a line");
+    }
+
+    // A save's progress is its own script's lines: readable while it runs, whatever the event
+    // stream does; why a save run ended without its outcome
+    function saveProgress() {
+        same([rules.progressReadable(save("s1", []), false), rules.progressReadable(send("t1", "laptop", []), false),
+              rules.progressReadable(send("t1", "laptop", []), true), rules.progressReadable(send("t1", "laptop", []), undefined)],
+             [true, false, true, true], "readable: a save always, a send only while the stream is up");
+        const stuck = file("a.bin", "running", { progressAt: suite.now, bytes: 400 });
+        same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 3 * minute + 10000, undefined, false),
+             { name: "a.bin", text: "No progress for 3 min", bar: { kind: "normal", value: 0.4 } }, "a save stalls with the event stream down");
+        same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 1000, undefined, false).text, "40 %", "… and shows its percent");
+        same(rules.fileOffers([save("s1", [stuck, file("b.bin", "queued")])], "s1/0", { now: suite.now + 10 * minute, progressKnown: false }),
+             [{ action: "skip", label: "Skip" }, { action: "now", label: "Fetch now" }], "… with Skip and \"Fetch now\"");
+        same(rules.fileOffers([save("s1", [stuck])], "s1/0", { now: suite.now + 10 * minute }).map(offer => offer.action), ["skip"],
+             "nothing waits behind it: no \"Fetch now\"");
+        same(rules.fileOffers([save("s1", [file("a.bin", "running", { progressAt: suite.now, extraSlot: true }), file("b.bin", "queued")])], "s1/0",
+                              { now: suite.now + 10 * minute }).map(offer => offer.action), ["skip"], "\"Fetch now\" pressed already: not again");
+        same(rules.saveReason({ ok: false, failedToStart: true, code: -1, error: "" }), rules.notStarted, "a save that cannot start: the sentence");
+        same(rules.saveReason({ ok: false, failedToStart: false, code: -1, error: "argv" }), rules.notStarted, "… one the runner would not run");
+        same(rules.saveReason({ ok: false, failedToStart: false, code: 143, error: "" }), "Not saved", "ended without saying how: not saved");
+        same(rules.saveReason(null), rules.notStarted, "no result: the sentence");
     }
 }

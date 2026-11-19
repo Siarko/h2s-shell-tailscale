@@ -82,7 +82,7 @@ TestCase {
         const command = TailscaleRules.commandFor("fileCp", rules.sendCommandArgs(["/a", "/b c"], { argument: "100.64.0.4" }));
         same(command.argv, ["tailscale", "file", "cp", "--", "/a", "/b c", "100.64.0.4:"], "`file cp -- <paths> <address>:`");
         assertEqual(command.timeLimit, "none", "… no time limit (TaildropClient runs it as the user, never through pkexec; a file that does not move is shown, not stopped)");
-        assert(!("send" in TailscaleRules.timeLimits), "… and no send limit left among the time limits");
+        assert(!("send" in TailscaleRules.timeLimits) && !("save" in TailscaleRules.timeLimits), "… and no send or save limit left among the time limits");
         assert(!/100\.64/.test(command.description), "… no address in the description (it reaches notifications)");
     }
 
@@ -161,28 +161,27 @@ TestCase {
     }
 
     function saving() {
+        // Each waiting file is saved by its own run of TaildropTransferRules' script
+        const transfer = TaildropTransferRules;
         const files = rules.parseWaiting(fixture("files-waiting.json")).files;
-        const options = { curl: "/bin/curl", socket: "/run/ts.sock", timeout: "/bin/timeout", seconds: 600, policy: "rename", folder: "/home/u/Downloads/", files: files };
-        const prepared = rules.saveArgv(options);
-        assert(prepared.ok, "the save's argv");
-        same(prepared.argv.slice(0, 2).concat(prepared.argv.slice(3, 10)), ["sh", "-c", "sh", "/bin/curl", "/run/ts.sock", "/bin/timeout", "600", "rename", "/home/u/Downloads"],
-             "sh -c <constant script> with every value an argument (never in the script's text)");
-        same(prepared.argv.slice(10, 14), ["holiday.jpg", "holiday.jpg", ".bashrc", "bashrc"], "pairs: escaped name, name to save as");
-        assertEqual(prepared.argv[2], rules.saveScript, "the script is the constant one");
-        assert(rules.saveScript.indexOf("-L \"$dir\"") >= 0 && rules.saveScript.indexOf("-O \"$dir\"") >= 0, "the script refuses a link and a folder this user does not own");
-        assert(rules.saveScript.indexOf("mv -n -T") >= 0 && rules.saveScript.indexOf("mv -f -T") >= 0, "… moves by rename, never into a directory");
-        assert(!/pkexec|sudo/.test(rules.saveScript), "… never as root");
-        assert(rules.saveScript.indexOf("kill \"$child\"") >= 0 && rules.saveScript.indexOf("rm -rf -- \"$staging\"") >= 0, "… on exit it kills a running request, then removes its own staging directory");
+        const options = { curl: "/bin/curl", socket: "/run/ts.sock", policy: "rename", folder: "/home/u/Downloads/", file: files[1] };
+        const prepared = transfer.saveFileArgv(options);
+        assert(prepared.ok, "a waiting file's save argv");
+        same(prepared.argv.slice(0, 2).concat(prepared.argv.slice(3)), ["sh", "-c", "sh", "/bin/curl", "/run/ts.sock", "rename", "/home/u/Downloads", ".bashrc", "bashrc"],
+             "sh -c <constant script> with every value an argument (never in the script's text): the escaped name, the name to save as");
+        assertEqual(prepared.argv[2], transfer.saveFileScript, "the script is the constant one");
+        same(files.map(file => transfer.saveFileArgv(Object.assign({}, options, { file: file })).ok), files.map(() => true), "every listed file has its argv");
+        same(transfer.saveFileArgv(Object.assign({}, options, { file: files[3] })).argv.slice(-2), ["report%20(1).pdf", "report (1).pdf"], "a name escaped for the URL");
+        const script = transfer.saveFileScript;
+        assert(script.indexOf("-L \"$dir\"") >= 0 && script.indexOf("-O \"$dir\"") >= 0, "the script refuses a link and a folder this user does not own");
+        assert(script.indexOf("mv -n -T") >= 0 && script.indexOf("mv -f -T") >= 0, "… moves by rename, never into a directory");
+        assert(!/pkexec|sudo/.test(script), "… never as root");
+        assert(script.indexOf("stop \"$child\"") >= 0 && script.indexOf("rm -rf -- \"$staging\"") >= 0, "… on exit it stops a running request, then removes its own staging directory");
         for (const [change, expected] of [[{ curl: "" }, "Needs curl"], [{ policy: "explode" }, "Bad setting"],
-                [{ folder: "Downloads" }, "Folder not usable"], [{ files: [] }, "Nothing waiting"],
-                [{ files: [{ escaped: "a%2Fb/c", saveAs: "x" }] }, "Bad file name"], [{ files: [{ escaped: "..", saveAs: "x" }] }, "Bad file name"],
-                [{ files: [{ escaped: ".", saveAs: "x" }] }, "Bad file name"], [{ files: [{ escaped: "x", saveAs: ".bashrc" }] }, "Bad file name"]])
-            assertEqual(rules.saveArgv(Object.assign({}, options, change)).error, expected, "refused: " + expected);
-        const output = "saved\tholiday.jpg\tholiday.jpg\nsaved-kept\tbashrc\tbashrc (1)\nskipped\trf\nfailed\treport (1).pdf\tfetch\n";
-        same(rules.parseSave(output, "/home/u/Downloads").results.map(item => [item.outcome, item.savedAs, item.kept, item.reason]),
-             [["saved", "holiday.jpg", false, ""], ["saved", "bashrc (1)", true, ""], ["skipped", "", true, "name taken"], ["failed", "", true, "not fetched"]], "the script's lines read");
-        assertEqual(rules.parseSave("saved\ta\ta (1)", "/x/").results[0].path, "/x/a (1)", "the saved file's path");
-        assertEqual(rules.parseSave("error\tnot-yours\n", "/x").error, "Not your folder", "the folder's problem");
+                [{ folder: "Downloads" }, "Folder not usable"], [{ file: null }, "Nothing waiting"],
+                [{ file: { escaped: "a%2Fb/c", saveAs: "x" } }, "Bad file name"], [{ file: { escaped: "..", saveAs: "x" } }, "Bad file name"],
+                [{ file: { escaped: ".", saveAs: "x" } }, "Bad file name"], [{ file: { escaped: "x", saveAs: ".bashrc" } }, "Bad file name"]])
+            assertEqual(transfer.saveFileArgv(Object.assign({}, options, change)).error, expected, "refused: " + expected);
         same(rules.listArgv("/bin/curl", "/run/ts.sock"), ["/bin/curl", "-sS", "--fail", "--unix-socket", "/run/ts.sock", "http://local-tailscaled.sock/localapi/v0/files/"],
              "the listing: GET files/ without ?waitsec (lists, never waits, changes nothing)");
     }

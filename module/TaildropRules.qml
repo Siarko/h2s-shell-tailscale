@@ -6,8 +6,8 @@ import qs.api
 
 // Taildrop's pure rules (delivery step 4): which devices can receive, the files to send
 // (paths checked before anything runs), the bus's file fields (FilesWaiting, IncomingFiles,
-// OutgoingFiles), received names made safe, the waiting list, the save script and its
-// output, the download folder. No I/O: TaildropClient.qml runs what these decide; suite
+// OutgoingFiles), received names made safe, the waiting list and its listing's argv, the
+// download folder (the per-file save script is TaildropTransferRules'). No I/O: TaildropClient.qml runs what these decide; suite
 // tests/TaildropTest.qml.
 //
 // WHAT TAILSCALE ALLOWS (tailscale 1.104.4's source, feature/taildrop/localapi.go and
@@ -555,119 +555,6 @@ Singleton {
         const fallback = homeDir !== "" && homeDir.startsWith("/") ? homeDir + "/Downloads" : "";
         const value = cleanFolder(downloadDirectory);
         return value !== "" && folderProblem(value) === "" && value !== homeDir ? value : fallback;
-    }
-
-    // The save script, run AS THE USER (never through pkexec) with sh -c and its values as
-    // arguments (never in the script's text): $1 curl, $2 the LocalAPI socket, $3 timeout ("":
-    // none), $4 seconds per request, $5 the conflict policy, $6 the folder, then pairs
-    // <escaped name> <name to save as>. The folder must be a real directory (not a link) that
-    // this user owns and may write. Each file: fetched from the LocalAPI (GET files/<name>,
-    // operator only) into a private staging directory inside the folder (mktemp, 700), then
-    // moved into place by rename — `mv -T` never into a directory, `-n` never over an existing
-    // file unless the policy is "overwrite" (a rename replaces a link itself, never what it
-    // points to) — and only then deleted from Tailscale's inbox (DELETE files/<name>), as `tailscale file get` does.
-    // "skip" leaves a file whose name is taken waiting. One line per file: saved, saved-kept
-    // (saved, the inbox copy not deleted), skipped, failed; "error" for the folder.
-    readonly property string saveScript: [
-        "set -u",
-        "curl=$1; socket=$2; limit=$3; seconds=$4; policy=$5; dir=$6; shift 6",
-        // Each request runs in the background and is waited for, so that a TERM (the module ending
-        // it) first kills the request, then removes the staging directory: nothing can recreate
-        // a file in it afterwards
-        "child=''",
-        "run() { if [ -n \"$limit\" ]; then \"$limit\" -k 5 \"$seconds\" \"$@\" & else \"$@\" & fi; child=$!; wait \"$child\"; status=$?; child=''; return $status; }",
-        "case $dir in /*) ;; *) printf 'error\\tnot-absolute\\n'; exit 3 ;; esac",
-        "if [ -L \"$dir\" ] || [ ! -d \"$dir\" ]; then printf 'error\\tnot-a-folder\\n'; exit 3; fi",
-        "[ -O \"$dir\" ] || { printf 'error\\tnot-yours\\n'; exit 3; }",
-        "[ -w \"$dir\" ] || { printf 'error\\tnot-writable\\n'; exit 3; }",
-        "staging=$(mktemp -d -p \"$dir\" .tailscale-receiving.XXXXXX) || { printf 'error\\tno-staging\\n'; exit 3; }",
-        "case $staging in \"$dir\"/.tailscale-receiving.??????) ;; *) printf 'error\\tno-staging\\n'; exit 3 ;; esac",
-        "cleanup() { if [ -n \"$child\" ]; then kill \"$child\" 2> /dev/null; wait \"$child\" 2> /dev/null; fi; rm -rf -- \"$staging\"; }",
-        "trap cleanup EXIT",
-        "trap 'exit 143' TERM INT HUP",
-        "base=http://local-tailscaled.sock/localapi/v0/files/",
-        "while [ $# -ge 2 ]; do",
-        "  escaped=$1; name=$2; shift 2",
-        "  case $name in '' | .* | -* | */*) printf 'failed\\t%s\\tbad-name\\n' \"$name\"; continue ;; esac",
-        "  if [ \"$policy\" = skip ] && { [ -e \"$dir/$name\" ] || [ -L \"$dir/$name\" ]; }; then printf 'skipped\\t%s\\n' \"$name\"; continue; fi",
-        "  rm -f -- \"$staging/part\"",
-        "  if ! run \"$curl\" -sS --fail --unix-socket \"$socket\" -o \"$staging/part\" \"$base$escaped\" > /dev/null 2>&1; then printf 'failed\\t%s\\tfetch\\n' \"$name\"; continue; fi",
-        "  final=''",
-        "  case $policy in",
-        "    overwrite) mv -f -T -- \"$staging/part\" \"$dir/$name\" 2> /dev/null && final=$name ;;",
-        "    skip) mv -n -T -- \"$staging/part\" \"$dir/$name\" 2> /dev/null; [ -e \"$staging/part\" ] || final=$name ;;",
-        "    *) case $name in ?*.*) stem=${name%.*}; ext=.${name##*.} ;; *) stem=$name; ext='' ;; esac",
-        "       i=0; candidate=$name",
-        "       while [ $i -lt 100 ]; do",
-        "         [ $i -gt 0 ] && candidate=\"$stem ($i)$ext\"",
-        "         if [ ! -e \"$dir/$candidate\" ] && [ ! -L \"$dir/$candidate\" ]; then",
-        "           mv -n -T -- \"$staging/part\" \"$dir/$candidate\" 2> /dev/null",
-        "           [ -e \"$staging/part\" ] || { final=$candidate; break; }",
-        "         fi",
-        "         i=$((i + 1))",
-        "       done ;;",
-        "  esac",
-        "  if [ -z \"$final\" ]; then",
-        "    rm -f -- \"$staging/part\"",
-        "    if [ \"$policy\" = skip ]; then printf 'skipped\\t%s\\n' \"$name\"; else printf 'failed\\t%s\\tnot-placed\\n' \"$name\"; fi",
-        "    continue",
-        "  fi",
-        "  if run \"$curl\" -sS --fail --unix-socket \"$socket\" -X DELETE \"$base$escaped\" > /dev/null 2>&1; then printf 'saved\\t%s\\t%s\\n' \"$name\" \"$final\"",
-        "  else printf 'saved-kept\\t%s\\t%s\\n' \"$name\" \"$final\"; fi",
-        "done",
-        "exit 0"
-    ].join("\n")
-
-    // The save's argv → { ok, error, argv }
-    function saveArgv(options) {
-        const curl = _string(_get(options, "curl"), 1024);
-        const socket = _string(_get(options, "socket"), 1024);
-        const limit = _string(_get(options, "timeout"), 1024);
-        const seconds = _number(_get(options, "seconds"), 60);
-        const policy = _get(options, "policy");
-        const folder = cleanFolder(_get(options, "folder"));
-        const files = _get(options, "files");
-        if (!curl.startsWith("/") || !socket.startsWith("/") || (limit !== "" && !limit.startsWith("/")))
-            return { ok: false, error: "Needs curl", argv: [] };
-        if (!conflictPolicies.includes(policy))
-            return { ok: false, error: "Bad setting", argv: [] };
-        if (folderProblem(folder) !== "")
-            return { ok: false, error: "Folder not usable", argv: [] };
-        if (!Array.isArray(files) || files.length === 0)
-            return { ok: false, error: "Nothing waiting", argv: [] };
-        const pairs = [];
-        for (const file of files) {
-            if (typeof file?.escaped !== "string" || file.escaped === "" || file.escaped === "." || file.escaped === ".." || /[\/\u0000-\u001f]/.test(file.escaped)
-                    || typeof file?.saveAs !== "string" || safeReceivedName(file.saveAs) !== file.saveAs)
-                return { ok: false, error: "Bad file name", argv: [] };
-            pairs.push(file.escaped, file.saveAs);
-        }
-        return { ok: true, error: "", argv: ["sh", "-c", saveScript, "sh", curl, socket, limit, String(Math.round(seconds)), policy, folder].concat(pairs) };
-    }
-
-    // The save's output → { error (the folder's problem, "" none), results [{ outcome:
-    // saved | skipped | failed, name, savedAs, kept (the inbox copy not deleted), reason }] }
-    function parseSave(output, folder) {
-        const folderErrors = {
-            "not-absolute": "Folder not usable", "not-a-folder": "Folder not found", "not-yours": "Not your folder",
-            "not-writable": "Folder not writable", "no-staging": "Can't write here"
-        };
-        const reasons = { "bad-name": "bad name", fetch: "not fetched", "not-placed": "no free name" };
-        const result = { error: "", results: [] };
-        for (const line of String(output ?? "").split("\n")) {
-            const parts = line.split("\t");
-            if (parts[0] === "error") {
-                result.error = folderErrors[parts[1]] ?? "Folder not usable";
-            } else if ((parts[0] === "saved" || parts[0] === "saved-kept") && parts.length >= 3) {
-                result.results.push({ outcome: "saved", rawName: parts[1], name: displayName(parts[1]), savedAs: displayName(parts[2]),
-                    path: cleanFolder(folder) + "/" + parts[2], kept: parts[0] === "saved-kept", reason: "" });
-            } else if (parts[0] === "skipped" && parts.length >= 2) {
-                result.results.push({ outcome: "skipped", rawName: parts[1], name: displayName(parts[1]), savedAs: "", path: "", kept: true, reason: "name taken" });
-            } else if (parts[0] === "failed" && parts.length >= 2) {
-                result.results.push({ outcome: "failed", rawName: parts[1], name: displayName(parts[1]), savedAs: "", path: "", kept: true, reason: reasons[parts[2]] ?? "failed" });
-            }
-        }
-        return result;
     }
 
     // The listing's argv (GET /localapi/v0/files/ — lists only: without ?waitsec it neither

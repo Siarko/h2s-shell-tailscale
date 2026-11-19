@@ -162,6 +162,13 @@ module has no clock of its own.
   the runs (`TaildropTransferRules.assignBus`); a file that does not move is shown as
   stalled, never stopped by time — and only while the event stream is up, since without it
   there is no progress to read.
+- Saving received files runs outside the lock too. Each waiting file is its own run of
+  `TaildropTransferRules.saveFileScript` (as you, without a time limit), scheduled in the
+  saves' own pool (one at a time, more with "Fetch now"). The script prints
+  `progress<TAB><bytes>` when its staging copy grows (looked at once a second), then its
+  outcome line (`parseSaveLine`). Skip stops the run; the script's trap removes the staging
+  folder and the file stays in Tailscale's inbox. Logout and an account switch stop the
+  saves, Disconnect does not.
 - Every command is an argv array built by `commandFor()` or a feature's rules. No shell line.
 - `tailscale up` and `tailscale login` never get flags. Settings go through `tailscale set`.
 - The exit node flag and the route flag are never sent together. Each keeps the other's half of the shared preference.
@@ -182,9 +189,9 @@ that absolute path (`TailscaleRules.programsFound`).
   It is the one program handed to pkexec. Otherwise the module counts as "not trusted" and
   runs nothing.
 - `timeout`, `curl`, `systemctl` and `openssl` run as you only and are not judged. `timeout`
-  limits each file of a Taildrop save and `tailscale cert` inside the certificate script:
-  where the shell keeps a run's limit with its own timer, it stops only the script, not what
-  the script started. Without `timeout` the scripts' overall limits still hold.
+  limits `tailscale cert` inside the certificate script: where the shell keeps a run's limit
+  with its own timer, it stops only the script, not what the script started. Without
+  `timeout` the script's overall limit still holds.
   Without `curl` there is no event stream; without `openssl` a certificate's end date is not
   shown.
 - `pkexec` is named only for module test mode. Outside it the shell uses its own.

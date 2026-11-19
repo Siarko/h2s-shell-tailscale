@@ -110,6 +110,13 @@ Singleton {
         return { bytes: count, progressAt: count > previous ? now : progressAt };
     }
 
+    // Whether a transfer's progress can be read now. A send's comes from the event stream
+    // (`known`: the client's progressKnown); a save's from its own script's progress lines,
+    // so it is there while the run is
+    function progressReadable(transfer, known) {
+        return transfer?.kind === "save" || known !== false;
+    }
+
     // ---- Stalled ----
 
     // Whole minutes without progress for a running file, 0 while it is not stalled (moving,
@@ -194,7 +201,8 @@ Singleton {
     //   Skip        a queued, starting or running file
     //   Send now /  a stalled file without an extra slot yet, when that slot would start a
     //   Fetch now   file of its pool that waits behind it (schedule decides)
-    // `options` { now, stallMs, maxParallel, progressKnown (false: no stall, so no "now") }
+    // `options` { now, stallMs, maxParallel, progressKnown (false: a send has no stall, so no
+    // "now"; progressReadable) }
     function fileOffers(transfers, key, options) {
         const place = parseKey(key);
         const list = _list(transfers);
@@ -208,7 +216,7 @@ Singleton {
         // Offered when the extra slot would start something now that nothing starts without it
         // — the scheduler itself decides, so a file it would hold back (the same name already
         // going to that device, the limit across pools) never makes the button appear
-        if (file.extraSlot !== true && stalledFor(file, options?.now, options?.stallMs, options?.progressKnown) > 0) {
+        if (file.extraSlot !== true && stalledFor(file, options?.now, options?.stallMs, progressReadable(transfer, options?.progressKnown)) > 0) {
             const limit = options?.maxParallel;
             const before = schedule(list, limit);
             const withSlot = list.map(item => item !== transfer ? item
@@ -225,8 +233,8 @@ Singleton {
     // { kind, value } for the public ProgressBar: "normal" while running (-1 while its size is
     // unknown), "success" full when sent or saved, "danger" full when failed; none when
     // queued, skipped, cancelled or left.
-    // `known` false: progress cannot be read now — "Sending…" and a bar of unknown length, never
-    // a percent from before or the stall line
+    // `known` false: a send's progress cannot be read now (progressReadable) — "Sending…" and
+    // a bar of unknown length, never a percent from before or the stall line
     function fileRow(transfer, file, now, stall, known) {
         if (!_isObject(file))
             return { name: "", text: "", bar: null };
@@ -234,7 +242,7 @@ Singleton {
         const size = _number(file.size, -1);
         const bytes = Math.max(0, _number(file.bytes, 0));
         const state = String(file.state ?? "");
-        if (isActive(state) && known === false)
+        if (isActive(state) && !progressReadable(transfer, known))
             return { name: name, text: transfer?.kind === "save" ? "Saving…" : "Sending…", bar: { kind: "normal", value: -1 } };
         if (isActive(state)) {
             const minutes = stalledFor(file, now, stall);
@@ -540,10 +548,12 @@ Singleton {
         "\"$curl\" -sS --fail --unix-socket \"$socket\" -o \"$staging/part\" \"$base$escaped\" > /dev/null 2>&1 &",
         "child=$!",
         // The watcher sleeps in the background and waits for it, so that its TERM is taken at
-        // once and takes the sleep with it
+        // once and takes the sleep with it. A script killed outright (KILL: no trap runs) is
+        // seen within a second: the watcher then ends the fetch and itself
         "( tick=''; last=''",
         "  trap 'if [ -n \"$tick\" ]; then kill \"$tick\" 2> /dev/null; fi; exit 0' TERM",
         "  while :; do",
+        "    kill -0 \"$$\" 2> /dev/null || { kill \"$child\" 2> /dev/null; exit 0; }",
         "    size=$(wc -c 2> /dev/null < \"$staging/part\" | tr -d ' \\t')",
         "    case $size in '' | *[!0-9]*) ;; *) if [ \"$size\" != \"$last\" ]; then printf 'progress\\t%s\\n' \"$size\"; last=$size; fi ;; esac",
         "    sleep 1 & tick=$!; wait \"$tick\"; tick=''",
@@ -589,6 +599,15 @@ Singleton {
         "else printf 'saved-kept\\t%s\\t%s\\n' \"$name\" \"$final\"; fi",
         "exit 0"
     ].join("\n")
+
+    // Why a save file's run ended without its outcome line, in one short sentence: the
+    // program not started (or not run at all) → notStarted; else "Not saved" (the file stays
+    // waiting in the inbox)
+    function saveReason(result) {
+        if (!_isObject(result) || result.failedToStart === true || String(result.error ?? "") !== "")
+            return notStarted;
+        return "Not saved";
+    }
 
     // One file's save argv. `options` { curl, socket, policy, folder, file: { escaped, saveAs }
     // (an entry of TaildropRules.parseWaiting) } → { ok, error, argv }

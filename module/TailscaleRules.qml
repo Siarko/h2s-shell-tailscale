@@ -101,7 +101,8 @@ Singleton {
     // Where tailscaled's LocalAPI socket may be, in this order (the live side takes the first
     // that exists; localApiSocket when none does)
     readonly property var localApiSockets: ["/var/run/tailscale/tailscaled.sock", "/run/tailscale/tailscaled.sock"]
-    // Time limits, in seconds: every command runs with one, kept by the shell's command runner
+    // Time limits, in seconds: every command but Taildrop's sends and saves (one file each, no
+    // limit: a file that does not move is shown and the user stops it) runs with one, kept by the shell's command runner
     // (runLimits(); a run as administrator by the shell's own timeout inside pkexec,
     // privilegedRun()'s timeoutMs), so nothing it runs can wait for ever — not a `status --json`
     // that hangs, not a bare `up` that waits for Running offline, behind a captive portal or
@@ -116,9 +117,8 @@ Singleton {
     //   login     the time a person gets to finish the login in the browser
     //   diagnose  netcheck: it probes every relay region (a few seconds when healthy)
     //   ping      one `ping --timeout=3s`, with room for the CLI to start and ask
-    //   save      each LocalAPI request of the save script (one received file each)
     //   killAfter KILL this long after TERM, for a program that ignores TERM (the runner's killAfterMs)
-    readonly property var timeLimits: ({ read: 15, change: 60, up: 60, login: 600, diagnose: 30, ping: 10, save: 600, cert: 180, killAfter: 5 })
+    readonly property var timeLimits: ({ read: 15, change: 60, up: 60, login: 600, diagnose: 30, ping: 10, cert: 180, killAfter: 5 })
     // An account (profile) id from `switch --list`: never starting with "-", which the CLI
     // would read as a flag
     readonly property var accountIdPattern: /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/

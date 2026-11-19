@@ -17,6 +17,11 @@
 #                      tailscale's: ${XDG_RUNTIME_DIR:-/tmp}/ts-fake-$(id -u))
 #   TS_FAKE_LOG        a file each call's arguments are appended to
 #   TS_FAKE_CALLS      a file each call's own path ($0) is appended to
+#   TS_FAKE_FETCH_DELAY  seconds between the steps of a GET files/<name> -o <path>: the file
+#                      is written in four steps, each a quarter (0 none: at once)
+#   TS_FAKE_FETCH_STALL  a file name: its GET -o writes half of it and holds until killed — or
+#                      until a file "fetch-release" shows up in the state dir, then writes
+#                      the rest
 #
 # Taildrop's inbox is the state dir's "inbox" directory (a file per received file). As the
 # daemon (feature/taildrop/localapi.go serveFiles), files/ needs write access: root
@@ -27,6 +32,18 @@
 #
 # Without --unix-socket, or for any other URL, it fails as curl would (exit 7 / 22).
 here=$(cd "$(dirname "$0")" && pwd)
+# Waits $1 seconds; a TERM ends it with its sleep (the save script kills a fetch that way)
+pause() {
+    trap 'kill "$!" 2> /dev/null; exit 143' TERM INT HUP
+    sleep "$1" &
+    wait "$!"
+    trap - TERM INT HUP
+}
+# Appends bytes $2 … $3 (from 0, end excluded) of file $1 to $output
+append() {
+    [ "$3" -gt "$2" ] || return 0
+    tail -c +$(($2 + 1)) -- "$1" | head -c $(($3 - $2)) >> "$output"
+}
 F=${TS_FAKE_FIXTURES:-$here/../../../fixtures}
 [ -n "${TS_FAKE_LOG:-}" ] && printf 'curl %s\n' "$*" >> "$TS_FAKE_LOG"
 [ -n "${TS_FAKE_CALLS:-}" ] && printf '%s\n' "$0" >> "$TS_FAKE_CALLS"
@@ -87,7 +104,26 @@ case $url in
             rm -f -- "$inbox/$name"
             exit 0
         fi
-        if [ -n "$output" ]; then cat -- "$inbox/$name" > "$output"; else cat -- "$inbox/$name"; fi
+        if [ -z "$output" ]; then
+            cat -- "$inbox/$name"
+            exit 0
+        fi
+        : > "$output"
+        size=$(wc -c < "$inbox/$name" | tr -d ' ')
+        if [ -n "${TS_FAKE_FETCH_STALL:-}" ] && [ "$name" = "$TS_FAKE_FETCH_STALL" ]; then
+            append "$inbox/$name" 0 $((size / 2))
+            while [ ! -e "$state_dir/fetch-release" ]; do pause 0.2; done
+            append "$inbox/$name" $((size / 2)) "$size"
+        elif [ "${TS_FAKE_FETCH_DELAY:-0}" != 0 ]; then
+            done_bytes=0
+            for step in 1 2 3 4; do
+                pause "$TS_FAKE_FETCH_DELAY"
+                append "$inbox/$name" "$done_bytes" $((size * step / 4))
+                done_bytes=$((size * step / 4))
+            done
+        else
+            cat -- "$inbox/$name" > "$output"
+        fi
         exit 0 ;;
     *) http_error 404 ;;
 esac

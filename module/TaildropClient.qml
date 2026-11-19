@@ -29,9 +29,15 @@ import qs.api
 //
 // RECEIVING — anyone sees that files arrived (the bus's IncomingFiles with Done, FilesWaiting):
 // a notification per arrival, the count on the page and the entry's status line. The operator
-// saves them as the user (TaildropRules.saveScript) under the client's change lock.
-// Auto-save runs only for an arrival (and once at start-up or when switched on, when files
-// wait); names it tried and left are not tried again until the next arrival or a manual Save.
+// saves them as the user: a save transfer, each file its own run of
+// TaildropTransferRules.saveFileScript, without a time limit and OUTSIDE the change lock (a
+// stuck save never blocks Disconnect or the settings), one at a time unless "Fetch now"
+// starts the next beside a stalled one. Progress from the script's own lines. Skip leaves the
+// file waiting in Tailscale's inbox; logout, an account switch and the module going away stop
+// the saves (another account's inbox), Disconnect does not (the inbox is local). Files that
+// wait while a save runs join its queue. Auto-save runs only for an arrival (and once at
+// start-up or when switched on, when files wait); names it tried and left, and names the user
+// skipped, are not tried again until the next arrival or a manual Save.
 QtObject {
     id: root
 
@@ -137,21 +143,26 @@ QtObject {
     //   checking (the user-side check runs), message (why it stopped or failed as a whole),
     //   pageCleared, popupCleared, files [{ name, path, size, bytes, state, progressAt, token,
     //   extraSlot, reason, problem (refused by the check), busId, runStartedAt }] }
+    // A save: { id, kind: "save", origin, message, pageCleared, popupCleared, files [{ name (as
+    //   Tailscale has it), escaped, saveAs, size, bytes, state, progressAt, token, extraSlot,
+    //   reason, savedAs, policy, folder, automatic, endedAt }] }
     property var transfers: []
-    // Some send is being checked or runs
-    readonly property bool sending: transfers.some(transfer => _running(transfer))
+    // Some send is being checked or runs; some save runs
+    readonly property bool sending: transfers.some(transfer => transfer.kind === "send" && _running(transfer))
+    readonly property bool saving: transfers.some(transfer => transfer.kind === "save" && _running(transfer))
     // Why the last send request was not taken (no operator, no device, offline, no files);
     // "" once one is
     property string sendError: ""
-    // A running file with no progress for this long says so (and offers Skip and "Send now");
-    // nothing is stopped by time
+    // A running file with no progress for this long says so (and offers Skip and "Send now" or
+    // "Fetch now"); nothing is stopped by time
     property int stallMs: TaildropTransferRules.stallMs
     // Files running at once across all devices
     property int maxParallel: TaildropTransferRules.maxParallel
     // The time the views judge a stall by, moved by _clock while a file runs
     property real now: Date.now()
     // Whether a send's progress can be read now: the event stream is up (none without curl).
-    // While it is not, no file reads as stalled (TaildropTransferRules.stalledFor)
+    // While it is not, no send file reads as stalled (TaildropTransferRules.progressReadable;
+    // a save's progress is its own script's)
     readonly property bool progressKnown: client?.streamUp === true
     property int _transferSerial: 0
     property int _fileToken: 0
@@ -402,20 +413,25 @@ QtObject {
     // Starts the files the scheduler says may start (TaildropTransferRules.schedule)
     function _pump() {
         if (running) {
-            const ready = transfers.filter(transfer => transfer.kind === "send" && transfer.checking !== true);
+            const ready = transfers.filter(transfer => transfer.checking !== true);
             for (const key of TaildropTransferRules.schedule(ready, maxParallel))
                 _startFile(key);
         }
         _clock.running = transfers.some(transfer => transfer.files.some(file => TaildropTransferRules.isActive(file.state)));
     }
 
-    // One file: `tailscale file cp -- <path> <IPv4>:` as the user, without a time limit
+    // One file: a send's `tailscale file cp -- <path> <IPv4>:` or a save's script, as the user,
+    // without a time limit
     function _startFile(key) {
         const place = TaildropTransferRules.parseKey(key);
         const transfer = place ? _transfer(place.transferId) : null;
         const file = transfer?.files[place.index] ?? null;
         if (file === null || file.state !== "queued")
             return;
+        if (transfer.kind === "save") {
+            _startSave(transfer, place.index, key);
+            return;
+        }
         const token = ++_fileToken;
         const command = TailscaleRules.commandFor("fileCp", TaildropRules.sendCommandArgs([file.path], { argument: transfer.targetArgument }));
         if (!command.ok || client.tailscalePath === "") {
@@ -479,12 +495,18 @@ QtObject {
             return false;
         _kill(transfer.id, index);
         _changeFile(transfer.id, index, { state: "skipped", endedAt: TaildropTransferRules.isActive(file.state) ? Date.now() : 0 });
+        // A save: the file stays waiting in the inbox (the script removes its staging copy),
+        // and auto-save leaves it until the next arrival or a manual Save
+        if (transfer.kind === "save") {
+            _autoTried = _autoTried.concat([file.name]);
+            refreshWaiting();
+        }
         _pump();
         return true;
     }
 
-    // "Send now" on a stalled file: the next file of its device starts beside it (only when
-    // TaildropTransferRules.fileOffers offers it)
+    // "Send now" / "Fetch now" on a stalled file: the next file of its pool (its device, or the
+    // saves) starts beside it (only when TaildropTransferRules.fileOffers offers it)
     function nowFile(transferId, index) {
         const key = TaildropTransferRules.fileKey(String(transferId ?? ""), index);
         const offers = TaildropTransferRules.fileOffers(transfers.filter(transfer => transfer.checking !== true), key,
@@ -496,9 +518,16 @@ QtObject {
         return true;
     }
 
-    // Cancel on one transfer: every file not ended stops
+    // Cancel on one transfer: every file not ended stops (a save's stay waiting, left alone by
+    // auto-save as after Skip)
     function cancelTransfer(transferId) {
+        const transfer = _transfer(transferId);
+        const open = transfer?.kind === "save" ? transfer.files.filter(file => !TaildropTransferRules.isEnded(file.state)).map(file => file.name) : [];
         const stopped = _endTransfer(String(transferId ?? ""), "cancelled", "");
+        if (stopped && open.length > 0) {
+            _autoTried = _autoTried.concat(open);
+            refreshWaiting();
+        }
         _pump();
         return stopped;
     }
@@ -510,9 +539,15 @@ QtObject {
     }
 
     function _stopSends(message, origin) {
+        return _stopTransfers("send", message, origin);
+    }
+
+    // Every running transfer of `kind` ("send", "save"; `origin` given: only the ones that view
+    // started) cancelled with `message` → true when one was running
+    function _stopTransfers(kind, message, origin) {
         let stopped = false;
         for (const transfer of transfers.slice())
-            if (transfer.kind === "send" && (origin === undefined || transfer.origin === origin))
+            if (transfer.kind === kind && (origin === undefined || transfer.origin === origin))
                 stopped = _endTransfer(transfer.id, "cancelled", message) || stopped;
         _pump();
         return stopped;
@@ -593,15 +628,18 @@ QtObject {
         onRunningChanged: root.now = Date.now()
     }
 
-    // Disconnecting, logging out or switching accounts ends every send
+    // Disconnecting, logging out or switching accounts ends every send; logging out or
+    // switching accounts every save too (the inbox is the account's; a Disconnect leaves it)
     property Connections _operations: Connections {
         target: root.client
         function onOperationChanged() {
             if (["disconnect", "logout", "account", "login", "addAccount"].includes(root.client.operation))
                 root._stopSends("Stopped: disconnected");
-            // The popup's choices name another account's devices
-            if (["logout", "account", "login", "addAccount"].includes(root.client.operation))
+            // The popup's choices name another account's devices; the inbox is another's
+            if (["logout", "account", "login", "addAccount"].includes(root.client.operation)) {
                 root._dropPopupChoices();
+                root._stopTransfers("save", "Stopped: account changed");
+            }
         }
     }
 
@@ -665,14 +703,16 @@ QtObject {
         // Not answered when the client stopped meanwhile (onRunningChanged resets `_listing`)
         client._run(TaildropRules.listArgv(client.curlPath, client.socketPath), client._limitMs("read"), result => {
             _listing = false;
-            const parsed = result.ok ? TaildropRules.parseWaiting(result.stdout) : { ok: false, files: [] };
-            waitingKnown = parsed.ok;
-            waiting = parsed.files;
+            // Asked again meanwhile (a save placed or skipped a file): this answer may be from
+            // before that — the next one counts
             if (_listAgain) {
                 _listAgain = false;
                 refreshWaiting();
                 return;
             }
+            const parsed = result.ok ? TaildropRules.parseWaiting(result.stdout) : { ok: false, files: [] };
+            waitingKnown = parsed.ok;
+            waiting = parsed.files;
             // Once at start-up: files that waited before
             if (parsed.ok && !_autoStartChecked) {
                 _autoStartChecked = true;
@@ -690,35 +730,25 @@ QtObject {
         refreshWaiting();
     }
 
-    // Runs the pending auto-save when nothing else runs; else it waits for the change to end
+    // Runs the pending auto-save on a fresh listing (a save running meanwhile takes the new
+    // files into its queue)
     function _runPendingAutoSave() {
-        if (!_autoPending || !autoSave || !canSave || !waitingKnown || _listing || client.busy)
+        if (!_autoPending || !autoSave || !canSave || !waitingKnown || _listing)
             return;
         _autoPending = false;
         const files = waiting.filter(file => !_autoTried.includes(file.name));
         if (files.length > 0)
-            _save(files, autoConflict, true);
+            _save(files, autoConflict, true, "auto");
     }
 
-    property Connections _busy: Connections {
-        target: root.client
-        function onBusyChanged() {
-            if (!root.client.busy)
-                root._runPendingAutoSave();
-        }
-    }
-
-    // Saves every waiting file into `folder` (the operator, as the user, no prompt)
+    // Saves every waiting file into `folder` (the operator, as the user, no prompt). A save
+    // running already takes the files it does not hold yet into its queue
     function save(origin) {
         saveError = "";
         if (!running)
             return false;
         if (!canSave) {
             saveError = isOperator ? "Needs curl" : "Needs the operator";
-            return false;
-        }
-        if (client.busy) {
-            saveError = "Another Tailscale change is running.";
             return false;
         }
         if (!waitingKnown || waiting.length === 0) {
@@ -728,54 +758,154 @@ QtObject {
         }
         // A manual Save: everything may be tried again
         _autoTried = [];
-        return _save(waiting, conflict, false);
+        return _save(waiting, conflict, false, origin === "ipc" ? "ipc" : "page");
     }
 
-    function _save(files, policy, automatic) {
-        const seconds = client._limit("save");
-        const prepared = TaildropRules.saveArgv({ curl: client.curlPath, socket: client.socketPath, timeout: client.timeoutPath, seconds: seconds,
-            policy: policy, folder: folder, files: files });
-        if (!prepared.ok) {
-            saveError = prepared.error;
+    // The names a save holds now (queued or running)
+    function _savingNames() {
+        const names = [];
+        for (const transfer of transfers)
+            if (transfer.kind === "save")
+                for (const file of transfer.files)
+                    if (file.state === "queued" || TaildropTransferRules.isActive(file.state))
+                        names.push(file.name);
+        return names;
+    }
+
+    // Queues `files` (waiting-list entries) under `policy` into the running save, else a new
+    // one. What the folder or curl make impossible is refused here, once for all of them
+    function _save(files, policy, automatic, origin) {
+        const check = TaildropTransferRules.saveFileArgv({ curl: client.curlPath, socket: client.socketPath, policy: policy, folder: folder,
+                                                          file: { escaped: "x", saveAs: "x" } });
+        if (!check.ok) {
+            saveError = check.error;
             if (automatic)
                 _autoTried = _autoTried.concat(files.map(file => file.name));
             return false;
         }
-        const target = folder;
-        const sentAs = {};
-        for (const file of files)
-            sentAs[file.saveAs] = file;
+        const held = _savingNames();
+        const fresh = files.filter(file => !held.includes(file.name));
+        if (fresh.length === 0)
+            return true;
         if (automatic)
             autoRuns++;
-        // Two requests a file, each under the script's own limit, and the script's start. The
-        // runner's limit is at most a day (TailscaleRules.runLimits, maxRunMs): a save of more
-        // files than fit in a day (some 70 at the default 600 s each) is ended there, and the
-        // files it had not reached stay waiting in Tailscale's inbox for the next Save
-        const limitMs = (files.length * 2 + 1) * (seconds + 10) * 1000;
-        const started = client._runLocked("taildrop-save", prepared.argv, limitMs, result => {
-            const parsed = TaildropRules.parseSave(result.stdout, target);
-            const left = [];
-            for (const item of parsed.results) {
-                const file = Object.prototype.hasOwnProperty.call(sentAs, item.rawName) ? sentAs[item.rawName] : null;
-                if (file !== null) {
-                    item.name = file.shown;
-                    if (item.outcome !== "saved")
-                        left.push(file.name);
-                }
-            }
-            saveError = parsed.error !== "" ? parsed.error : (!result.ok && parsed.results.length === 0 ? "Saving failed" : "");
-            // A folder error leaves every file: one message, no retry until something changes
-            if (automatic)
-                _autoTried = _autoTried.concat(parsed.error !== "" ? files.map(file => file.name) : left);
-            _addSaved(parsed.results);
-            refreshWaiting();
-        });
-        if (!started) {
-            saveError = "Another Tailscale change is running.";
-            if (automatic)
-                _autoPending = true;
+        const target = folder;
+        const queued = fresh.map(file => ({ name: file.name, escaped: file.escaped, saveAs: file.saveAs, size: Math.max(-1, Number(file.size ?? -1)), bytes: 0,
+                                            state: "queued", progressAt: 0, token: 0, extraSlot: false, reason: "", savedAs: "",
+                                            policy: policy, folder: target, automatic: automatic, endedAt: 0 }));
+        const open = transfers.find(transfer => transfer.kind === "save" && _running(transfer)) ?? null;
+        if (open !== null) {
+            _change(open.id, transfer => ({ files: transfer.files.concat(queued) }));
+        } else {
+            const made = { id: "save-" + (++_transferSerial), kind: "save", targetId: "", targetName: "", origin: origin, message: "",
+                           pageCleared: false, popupCleared: false, files: queued };
+            transfers = TaildropTransferRules.kept([made].concat(transfers));
         }
-        return started;
+        _pump();
+        return true;
+    }
+
+    // One waiting file: the save script as the user, without a time limit. Its lines come as
+    // they are written: progress moves the file, the outcome ends it at once (so a Skip that
+    // comes after it changes nothing)
+    function _startSave(transfer, index, key) {
+        const file = transfer.files[index];
+        const token = ++_fileToken;
+        const prepared = TaildropTransferRules.saveFileArgv({ curl: client.curlPath, socket: client.socketPath, policy: file.policy, folder: file.folder, file: file });
+        if (!prepared.ok) {
+            _changeFile(transfer.id, index, { state: "failed", token: token, reason: prepared.error, endedAt: Date.now() });
+            if (file.automatic)
+                _autoTried = _autoTried.concat([file.name]);
+            Qt.callLater(root._pump);
+            return;
+        }
+        const startedAt = Date.now();
+        _changeFile(transfer.id, index, { state: "running", token: token, bytes: 0, progressAt: startedAt });
+        const id = transfer.id;
+        const handle = client._run(prepared.argv, 0, result => _saveEnded(id, index, token, result), text => {
+            const line = TaildropTransferRules.parseSaveLine(text, file.folder);
+            if (line?.kind === "progress")
+                _saveProgress(id, index, token, line.bytes);
+            else if (line?.kind === "outcome")
+                _saveOutcome(id, index, token, line);
+            else if (line?.kind === "error")
+                _saveFolderError(id, index, token, line.error);
+        });
+        _runs[key] = { token: token, handle: handle };
+    }
+
+    function _saveFile(id, index) {
+        return _transfer(id)?.files[index] ?? null;
+    }
+
+    function _saveProgress(id, index, token, bytes) {
+        const file = _saveFile(id, index);
+        if (file === null || file.token !== token || !TaildropTransferRules.isActive(file.state))
+            return;
+        const moved = TaildropTransferRules.progressed(file, bytes, Date.now());
+        if (moved.bytes !== file.bytes || moved.progressAt !== file.progressAt)
+            _changeFile(id, index, moved);
+    }
+
+    // The script's last line: saved, left waiting (the name taken under "Leave waiting"), or
+    // failed and why
+    function _saveOutcome(id, index, token, line) {
+        const file = _saveFile(id, index);
+        if (!TaildropTransferRules.answerCounts(file, token, line.state))
+            return;
+        _changeFile(id, index, { state: line.state, savedAs: line.savedAs, reason: line.reason, endedAt: Date.now(),
+                                 bytes: line.state === "saved" ? Math.max(file.bytes, file.size) : file.bytes });
+        // Gone from the inbox: not offered again before the next listing comes
+        if (line.state === "saved" && !line.kept)
+            waiting = waiting.filter(item => item.name !== file.name);
+        if (file.automatic && line.state !== "saved")
+            _autoTried = _autoTried.concat([file.name]);
+        _addSaved([{ outcome: line.state, name: TaildropRules.displayName(file.name), savedAs: line.savedAs, path: line.path, kept: line.kept, reason: line.reason }]);
+        refreshWaiting();
+        _pump();
+    }
+
+    // The folder cannot be saved to: one message; every file queued for that folder waits in
+    // the inbox (auto-save leaves them until something changes)
+    function _saveFolderError(id, index, token, error) {
+        const file = _saveFile(id, index);
+        if (!TaildropTransferRules.answerCounts(file, token, "failed"))
+            return;
+        saveError = error;
+        const at = Date.now();
+        const names = [file.name];
+        transfers = transfers.map(transfer => transfer.kind !== "save" ? transfer : Object.assign({}, transfer, {
+            files: transfer.files.map((other, i) => {
+                const mine = transfer.id === id && i === index;
+                if (!mine && !(other.state === "queued" && other.folder === file.folder))
+                    return other;
+                if (!mine)
+                    names.push(other.name);
+                return Object.assign({}, other, { state: "failed", reason: error, endedAt: mine ? at : 0 });
+            })
+        }));
+        if (file.automatic)
+            _autoTried = _autoTried.concat(names);
+        refreshWaiting();
+        _pump();
+    }
+
+    // The run ended: without an outcome line it failed (the program not started, killed by
+    // something else)
+    function _saveEnded(id, index, token, result) {
+        const key = TaildropTransferRules.fileKey(id, index);
+        if (_runs[key]?.token === token)
+            delete _runs[key];
+        const file = _saveFile(id, index);
+        if (!TaildropTransferRules.answerCounts(file, token, "failed"))
+            return;
+        const reason = TaildropTransferRules.saveReason(result);
+        _changeFile(id, index, { state: "failed", reason: reason, endedAt: Date.now() });
+        if (file.automatic)
+            _autoTried = _autoTried.concat([file.name]);
+        _addSaved([{ outcome: "failed", name: TaildropRules.displayName(file.name), savedAs: "", path: "", kept: true, reason: reason }]);
+        refreshWaiting();
+        _pump();
     }
 
     // Newest first; a file left again replaces its older line (no repeated "left waiting")
@@ -811,6 +941,7 @@ QtObject {
             _autoPending = false;
             _autoStartChecked = false;
             _stopSends("Stopped");
+            _stopTransfers("save", "Stopped");
             _outgoing = [];
             _chooserEpoch++;
             _chooser?.cancel();
@@ -821,6 +952,7 @@ QtObject {
     onCanSaveChanged: refreshWaiting()
     Component.onDestruction: {
         _stopSends("Stopped");
+        _stopTransfers("save", "Stopped");
         _chooserEpoch++;
         _chooser?.cancel();
     }

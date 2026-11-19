@@ -102,7 +102,7 @@ The module writes no sysctl and changes no system file.
 
 ## Time limits
 
-Every command but a Taildrop send has a time limit. What runs as you goes through the shell's command runner:
+Every command but a Taildrop send or save has a time limit. What runs as you goes through the shell's command runner:
 past the limit the command gets TERM, and KILL 5 s later. What runs as administrator has the
 shell's `timeout`, `-k 3`, inside pkexec.
 
@@ -115,13 +115,16 @@ shell's `timeout`, `-k 3`, inside pkexec.
 | `netcheck` | 30 s |
 | `ping` | 10 s |
 | `cert` | 180 s |
-| Taildrop save, per file | 600 s |
 
 After 60 s a bare `up` stops waiting. The daemon keeps trying by itself. Disconnect stops it.
 
 A Taildrop send (`tailscale file cp`, one run per file, as you) has no limit. A file with no
 progress for 2 minutes is shown as such; you stop it with Skip or Cancel. Disconnect, logout,
 an account switch and the module stopping end every send.
+
+Saving a received file (one script per file, as you, with `curl` on the LocalAPI socket) has no
+limit either. A file with no progress for 2 minutes is shown as such; Skip stops it and leaves it
+waiting in Tailscale's inbox. Logout, an account switch and the module stopping end every save.
 
 ## The operator
 

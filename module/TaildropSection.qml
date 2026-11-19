@@ -25,20 +25,25 @@ ColumnLayout {
     // model is their keys ("<transfer id>" for a send's line, "<transfer id>/<index>" for a
     // file's row: TaildropTransferRules.fileKey); each delegate looks its item up by key
     readonly property var _sends: (taildrop?.transfers ?? []).filter(transfer => transfer.kind === "send" && TaildropTransferRules.shownIn(transfer, "page"))
+    // The saves running now, the same way, under the received files (their results are the
+    // lines under Save)
+    readonly property var _saves: (taildrop?.transfers ?? []).filter(transfer => transfer.kind === "save" && TaildropTransferRules.transferState(transfer) === "running")
     readonly property var _byKey: {
         const map = {};
-        for (const transfer of _sends) {
+        for (const transfer of _sends.concat(_saves)) {
             map[transfer.id] = { transfer: transfer, index: -1 };
             transfer.files.forEach((file, index) => map[TaildropTransferRules.fileKey(transfer.id, index)] = { transfer: transfer, index: index });
         }
         return map;
     }
-    readonly property var _keys: {
+    function _keysOf(list) {
         const keys = [];
-        for (const transfer of _sends)
+        for (const transfer of list)
             keys.push(transfer.id, ...transfer.files.map((file, index) => TaildropTransferRules.fileKey(transfer.id, index)));
         return keys;
     }
+    readonly property var _keys: _keysOf(_sends)
+    readonly property var _saveKeys: _keysOf(_saves)
     readonly property bool _pageRunning: _sends.some(transfer => transfer.origin === "page" && (transfer.checking === true || TaildropTransferRules.transferState(transfer) === "running"))
     readonly property var _sendButton: TaildropTransferRules.sendButton(taildrop?.target ?? null, taildrop?.chosen.length ?? 0)
     readonly property bool _anyEnded: _sends.some(transfer => transfer.checking !== true && TaildropTransferRules.transferState(transfer) !== "running")
@@ -54,6 +59,77 @@ ColumnLayout {
         font.family: Api.theme.fontFamily
         font.pixelSize: Api.theme.fontSizeSmall
         color: Api.theme.textSecondary
+    }
+
+    // A transfer's line, or one of its files' rows, by its key in root._byKey
+    component TransferItem: ColumnLayout {
+        id: _sendItem
+        required property string modelData
+        readonly property var entry: root._byKey[modelData] ?? null
+        readonly property var transfer: entry?.transfer ?? null
+        readonly property var file: entry !== null && entry.index >= 0 ? entry.transfer.files[entry.index] ?? null : null
+        // A send's line; a save's title ("Saving 2 files")
+        readonly property var line: transfer === null || file !== null ? null
+            : transfer.kind === "save" ? { text: TaildropTransferRules.transferTitle(transfer), tone: "normal" } : TaildropTransferRules.sendLine(transfer)
+        readonly property var row: file !== null ? TaildropTransferRules.fileRow(transfer, file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
+        // Skip and "Send now" / "Fetch now", each label with its action
+        readonly property var offers: file !== null
+            ? TaildropTransferRules.fileOffers((root.taildrop?.transfers ?? []).filter(item => item.checking !== true), modelData,
+                                               { now: root.taildrop?.now ?? 0, stallMs: root.taildrop?.stallMs, maxParallel: root.taildrop?.maxParallel,
+                                                 progressKnown: root.taildrop?.progressKnown })
+            : []
+        Layout.fillWidth: true
+        spacing: 0
+
+        // A send's line: "Sending to laptop…", "Sent to laptop", why it stopped; "Saving 2 files"
+        Line {
+            objectName: "taildropSendState"
+            visible: _sendItem.line !== null && text !== "" && root._operator
+            text: _sendItem.line?.text ?? ""
+            color: _sendItem.line?.tone === "warning" ? Api.theme.warning : _sendItem.line?.tone === "muted" ? Api.theme.textMuted
+                : _sendItem.line?.tone === "success" ? Api.theme.success : Api.theme.textSecondary
+        }
+        // A file's row: its name, its percent, the stall line or how it ended, its buttons
+        RowLayout {
+            visible: _sendItem.row !== null
+            Layout.fillWidth: true
+            spacing: 6
+            Line {
+                objectName: "taildropSendFile"
+                elide: Text.ElideMiddle
+                wrapMode: Text.NoWrap
+                text: _sendItem.row?.name ?? ""
+                color: Api.theme.textPrimary
+            }
+            Line {
+                objectName: "taildropSendFileState"
+                Layout.fillWidth: false
+                wrapMode: Text.NoWrap
+                text: _sendItem.row?.text ?? ""
+                color: _sendItem.row?.bar?.kind === "danger" ? Api.theme.warning
+                    : _sendItem.row?.bar?.kind === "success" ? Api.theme.success : Api.theme.textSecondary
+            }
+            Repeater {
+                model: ScriptModel {
+                    values: _sendItem.offers.map(offer => offer.action)
+                }
+                SmallButton {
+                    required property string modelData
+                    objectName: modelData === "skip" ? "taildropSkip" : "taildropNow"
+                    size: "xs"
+                    label: _sendItem.offers.find(offer => offer.action === modelData)?.label ?? ""
+                    onClicked: {
+                        const place = TaildropTransferRules.parseKey(_sendItem.modelData);
+                        if (place === null)
+                            return;
+                        if (modelData === "skip")
+                            root.taildrop.skipFile(place.transferId, place.index);
+                        else
+                            root.taildrop.nowFile(place.transferId, place.index);
+                    }
+                }
+            }
+        }
     }
 
     SectionTitle {
@@ -236,73 +312,7 @@ ColumnLayout {
         model: ScriptModel {
             values: root._keys
         }
-        ColumnLayout {
-            id: _sendItem
-            required property string modelData
-            readonly property var entry: root._byKey[modelData] ?? null
-            readonly property var transfer: entry?.transfer ?? null
-            readonly property var file: entry !== null && entry.index >= 0 ? entry.transfer.files[entry.index] ?? null : null
-            readonly property var line: transfer !== null && file === null ? TaildropTransferRules.sendLine(transfer) : null
-            readonly property var row: file !== null ? TaildropTransferRules.fileRow(transfer, file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
-            // Skip and "Send now", each label with its action
-            readonly property var offers: file !== null
-                ? TaildropTransferRules.fileOffers((root.taildrop?.transfers ?? []).filter(item => item.checking !== true), modelData,
-                                                   { now: root.taildrop?.now ?? 0, stallMs: root.taildrop?.stallMs, maxParallel: root.taildrop?.maxParallel,
-                                                     progressKnown: root.taildrop?.progressKnown })
-                : []
-            Layout.fillWidth: true
-            spacing: 0
-
-            // A send's line: "Sending to laptop…", "Sent to laptop", why it stopped
-            Line {
-                objectName: "taildropSendState"
-                visible: _sendItem.line !== null && text !== "" && root._operator
-                text: _sendItem.line?.text ?? ""
-                color: _sendItem.line?.tone === "warning" ? Api.theme.warning : _sendItem.line?.tone === "muted" ? Api.theme.textMuted
-                    : _sendItem.line?.tone === "success" ? Api.theme.success : Api.theme.textSecondary
-            }
-            // A file's row: its name, its percent, the stall line or how it ended, its buttons
-            RowLayout {
-                visible: _sendItem.row !== null
-                Layout.fillWidth: true
-                spacing: 6
-                Line {
-                    objectName: "taildropSendFile"
-                    elide: Text.ElideMiddle
-                    wrapMode: Text.NoWrap
-                    text: _sendItem.row?.name ?? ""
-                    color: Api.theme.textPrimary
-                }
-                Line {
-                    objectName: "taildropSendFileState"
-                    Layout.fillWidth: false
-                    wrapMode: Text.NoWrap
-                    text: _sendItem.row?.text ?? ""
-                    color: _sendItem.row?.bar?.kind === "danger" ? Api.theme.warning
-                        : _sendItem.row?.bar?.kind === "success" ? Api.theme.success : Api.theme.textSecondary
-                }
-                Repeater {
-                    model: ScriptModel {
-                        values: _sendItem.offers.map(offer => offer.action)
-                    }
-                    SmallButton {
-                        required property string modelData
-                        objectName: modelData === "skip" ? "taildropSkip" : "taildropNow"
-                        size: "xs"
-                        label: _sendItem.offers.find(offer => offer.action === modelData)?.label ?? ""
-                        onClicked: {
-                            const place = TaildropTransferRules.parseKey(_sendItem.modelData);
-                            if (place === null)
-                                return;
-                            if (modelData === "skip")
-                                root.taildrop.skipFile(place.transferId, place.index);
-                            else
-                                root.taildrop.nowFile(place.transferId, place.index);
-                        }
-                    }
-                }
-            }
-        }
+        TransferItem {}
     }
 
     // ── Receive ──
@@ -329,7 +339,7 @@ ColumnLayout {
         SmallButton {
             objectName: "taildropSave"
             label: "Save"
-            available: root._free && (root.taildrop?.waitingCount ?? 0) > 0
+            available: (root.taildrop?.waitingCount ?? 0) > 0
             onClicked: root.taildrop.save("user")
         }
         SmallButton {
@@ -338,6 +348,12 @@ ColumnLayout {
             available: (root.taildrop?.folder ?? "") !== ""
             onClicked: root.taildrop.openFolder()
         }
+    }
+    Repeater {
+        model: ScriptModel {
+            values: root._saveKeys
+        }
+        TransferItem {}
     }
     Notice {
         visible: text !== ""
@@ -352,7 +368,7 @@ ColumnLayout {
             required property var modelData
             objectName: "taildropSaved"
             text: modelData.outcome === "saved" ? "Saved " + modelData.savedAs + (modelData.savedAs !== modelData.name ? " · sent as " + modelData.name : "")
-                : (modelData.outcome === "skipped" ? "Left waiting " : "Not saved ") + modelData.name + " · " + modelData.reason
+                : (modelData.outcome === "left" ? "Left waiting " : "Not saved ") + modelData.name + " · " + modelData.reason
             color: modelData.outcome === "saved" ? Api.theme.textSecondary : Api.theme.warning
         }
     }

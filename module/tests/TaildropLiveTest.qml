@@ -14,7 +14,11 @@ import "liveSuites.js" as LiveSuites
 // arrivals for a user who is not the operator (a notice, no listing, no save), the operator's
 // listing and save with adversarial names into a real folder (sanitised, owned by the user,
 // numbered, overwritten, left waiting), a folder that is a link, saving by itself, giving the
-// operator up — and the bar popup's send: the shell's chooser (answered through the test kit:
+// operator up; saves per file outside the change lock: progress from the script's lines, a
+// file that does not move (the page's stall line, Skip leaving it waiting and auto-save
+// leaving it alone, the staging folder gone; "Fetch now"), Disconnect and Connect while a
+// save holds, logout stopping it, a script killed outright taking its fetch with it — and the
+// bar popup's send: the shell's chooser (answered through the test kit:
 // closed, locked, one file, two), the row under the device, Send, the progress bar from the
 // bus, sent, cancelled, failed, never the settings window; the received-files folder through
 // the chooser. Each scenario has its own directory, stand-in state and client.
@@ -163,6 +167,13 @@ TestCase {
     function stateOf(transfer) {
         return !transfer ? "" : transfer.checking ? "checking" : TaildropTransferRules.transferState(transfer);
     }
+    // The scenario's saves, newest first; no save running
+    function saves(s) {
+        return drop(s).transfers.filter(transfer => transfer.kind === "save");
+    }
+    function savesIdle(s) {
+        return !drop(s).saving;
+    }
     function popSend(s, deviceId) {
         return TaildropTransferRules.popupSend(drop(s).transfers, deviceId);
     }
@@ -187,6 +198,19 @@ TestCase {
         thenShellUntil(s, "no send process left",
             "for f in $(grep -lzx \"TS_FAKE_STATE_DIR=$1/state\" /proc/[0-9]*/environ 2> /dev/null); do p=${f%/environ}; tr '\\0' ' ' < \"$p/cmdline\" 2> /dev/null | grep -q 'tailscale file cp' && echo \"$p\"; done | wc -l",
             "sendsLeft", "0", left => assertEqual(left, "0", "no send process left"));
+    }
+
+    // Waits until no save script (nor its curl) of this scenario runs: their command lines name
+    // the staging folder
+    function noSavesLeft(s) {
+        thenShellUntil(s, "no save process left",
+            "for f in $(grep -lzx \"TS_FAKE_STATE_DIR=$1/state\" /proc/[0-9]*/environ 2> /dev/null); do p=${f%/environ}; tr '\\0' ' ' < \"$p/cmdline\" 2> /dev/null | grep -q 'tailscale-receiving' && echo \"$p\"; done | wc -l",
+            "savesLeft", "0", left => assertEqual(left, "0", "no save process left"));
+    }
+    // Waits until the scenario's download folder holds no staging folder
+    function noStagingLeft(s) {
+        thenShellUntil(s, "no staging folder left", "ls -A \"$1/downloads\" | grep -c '^\\.tailscale-receiving'", "stagingLeft", "0",
+                       left => assertEqual(left, "0", "the staging folder removed"));
     }
 
     // The bar popup on the scenario's client and handle, its Repeaters built
@@ -513,10 +537,10 @@ TestCase {
             assert(!race.client._runChange(second, "user", "setting", null, null, outcome => race.ends.push(["second", outcome.ok, outcome.message])),
                    "a second one at once: refused");
             same(race.ends, [["second", false, "Another Tailscale change is running."]], "… told so, at once");
-            assert(!drop(race).save("user"), "a save meanwhile: refused");
-            assertEqual(drop(race).saveError, "Another Tailscale change is running.", "… told so");
+            assert(drop(race).save("user"), "a save meanwhile: taken (it holds no change lock)");
+            assertEqual(drop(race).saveError, "", "… no error");
         });
-        then(race, "the first finished", () => race.ends.length === 2 && !race.client.busy && race.client.prefs?.shieldsUp === true, () => {
+        then(race, "the first finished", () => race.ends.length === 2 && !race.client.busy && race.client.prefs?.shieldsUp === true && savesIdle(race), () => {
             same(race.ends[1], ["first", true], "the first change was not replaced: it finished");
             assertEqual(race.client.prefs?.shieldsUp, true, "… and took effect");
         });
@@ -572,7 +596,7 @@ TestCase {
             same(drop(op).notices[0].actions, ["save"], "the notification's action: Save");
             assert(drop(op).save("user"), "save");
         });
-        then(op, "saved", () => !op.client.busy && drop(op).saved.length >= 5, () => {
+        then(op, "saved", () => savesIdle(op) && drop(op).saved.length >= 5, () => {
             const outcomes = {};
             for (const item of drop(op).saved)
                 outcomes[item.name] = item.outcome + ":" + item.savedAs;
@@ -582,6 +606,8 @@ TestCase {
             assertEqual(drop(op).saveError, "", "no error");
         });
         then(op, "inbox emptied", () => drop(op).waitingCount === 0, () => {});
+        // A file counts as saved at the script's line; its staging folder goes as it exits
+        noSavesLeft(op);
         thenShell(op, "the folder", "cd \"$1/downloads\" && for f in * .[!.]*; do [ -e \"$f\" ] || continue; printf '%s|%s|%s\\n' \"$f\" \"$(stat -c %u -- \"$f\")\" \"$(id -u)\"; done; ls -A \"$1/state/inbox\" | wc -l; cat 'report.pdf'",
                   "folder", lines => {
             same(lines.slice(0, -2).map(line => line.split("|")[0]).sort(), ["a dir (1).txt", "a dir.txt", "bashrc", "report (1).pdf", "report.pdf", "rf", "über naïve.txt"],
@@ -597,8 +623,8 @@ TestCase {
                 op.listedAgain = true;
             });
         });
-        then(op, "listed again", () => op.listedAgain === true && drop(op).waitingCount === 1 && !op.client.busy, () => assert(drop(op).save("user"), "save (overwrite)"));
-        then(op, "overwritten", () => !op.client.busy && drop(op).waitingCount === 0, () => {});
+        then(op, "listed again", () => op.listedAgain === true && drop(op).waitingCount === 1 && savesIdle(op), () => assert(drop(op).save("user"), "save (overwrite)"));
+        then(op, "overwritten", () => savesIdle(op) && drop(op).waitingCount === 0, () => {});
         thenShell(op, "replaced", "cat \"$1/downloads/report.pdf\"", "replaced", lines => same(lines, ["newest"], "overwrite: replaced"));
         then(op, "skip", () => true, () => {
             drop(op).setConflict("skip");
@@ -607,31 +633,161 @@ TestCase {
                 op.listedThird = true;
             });
         });
-        then(op, "listed a third time", () => op.listedThird === true && drop(op).waitingCount === 1 && !op.client.busy, () => assert(drop(op).save("user"), "save (skip)"));
-        then(op, "skipped", () => !op.client.busy && drop(op).saved[0]?.outcome === "skipped", () => {
+        then(op, "listed a third time", () => op.listedThird === true && drop(op).waitingCount === 1 && savesIdle(op), () => assert(drop(op).save("user"), "save (skip)"));
+        then(op, "left waiting", () => savesIdle(op) && drop(op).saved[0]?.outcome === "left", () => {
             assertEqual(drop(op).waitingCount, 1, "skip: left waiting in Tailscale's inbox");
             assert(drop(op).save("user"), "save again (skip)");
         });
-        then(op, "skipped again", () => !op.client.busy && drop(op).waitingCount === 1, () => {
-            assertEqual(drop(op).saved.filter(item => item.outcome === "skipped").length, 1, "a file left again: one line, not two");
+        then(op, "left again", () => savesIdle(op) && drop(op).waitingCount === 1, () => {
+            assertEqual(drop(op).saved.filter(item => item.outcome === "left").length, 1, "a file left again: one line, not two");
             assert(drop(op).openFolder(), "Open folder");
         });
         then(op, "the folder opened", () => op.client.opened === 1, () => {});
         logs(op, "after saving", () => {
             assertEqual(op.pkexecLines.length, 0, "receiving never runs anything as root");
             assert(count(op.logLines, /^curl -sS --fail --unix-socket \S+ http:\/\/local-tailscaled\.sock\/localapi\/v0\/files\/$/) >= 3, "the listing: GET files/");
-            assertEqual(count(op.logLines, /^curl .*-X DELETE /), 6, "DELETE only after each placed file (5 + the overwrite; not the skipped)");
+            assertEqual(count(op.logLines, /^curl .*-X DELETE /), 6, "DELETE only after each placed file (5 + the overwrite; not the one left)");
+            assertEqual(count(op.logLines, /^curl .* -o \S+\/\.tailscale-receiving\.\w{6}\/part http:\/\/local-tailscaled\.sock\/localapi\/v0\/files\/\S+$/), 6,
+                        "each file fetched by its own run into a staging folder, without a time limit around it (the curl itself)");
             const folderUrl = "file://" + op.dir.split("/").map(part => encodeURIComponent(part)).join("/") + "/downloads";
             assert((ModuleTestKit.opened ?? []).some(entry => entry.url === folderUrl && entry.allowFile === true),
                    "Open folder: the folder (checked to be one), never a file, through Api.openUrl with allowFile");
             assertEqual(count(op.logLines, /^file get/), 0, "never `tailscale file get`");
         });
 
+        // ---- Saving per file, outside the change lock: progress from the script's own lines ----
+        const saveProgress = scenario("save-progress", { env: Object.assign({ TS_FAKE_FETCH_DELAY: "1" }, operator),
+                                                         setup: [operatorPrefs, "head -c 40000 /dev/zero > \"$1/state/inbox/big.bin\""] });
+        then(saveProgress, "listed", () => busReady(saveProgress) && saveProgress.client.canChange && drop(saveProgress).waitingCount === 1, () => {
+            assert(drop(saveProgress).save("user"), "save");
+            assertEqual(saveProgress.client.operation, "", "… not the client's operation");
+            assert(!saveProgress.client.busy && !saveProgress.client.entry.busy, "… the entry free for other changes");
+        });
+        then(saveProgress, "progress from the script", () => {
+            const file = saves(saveProgress)[0]?.files[0];
+            return file?.state === "running" && file.bytes > 0 && file.bytes < 40000;
+        }, () => {
+            assertEqual(saves(saveProgress)[0].files[0].size, 40000, "the size from the listing");
+            const row = fileRowOf(saveProgress, "big.bin");
+            assert(/^\d+ %$/.test(row?.state ?? ""), "the page's row shows its share: " + row?.state);
+            assert(shown(row.skip), "… with Skip");
+        });
+        then(saveProgress, "saved", () => savesIdle(saveProgress), () => {
+            same(saves(saveProgress)[0].files.map(file => [file.state, file.bytes]), [["saved", 40000]], "saved, every byte");
+            assertEqual(drop(saveProgress).saved[0]?.outcome, "saved", "… on the results' list");
+        });
+        noSavesLeft(saveProgress);
+        thenShell(saveProgress, "the folder", "ls -A \"$1/downloads\"; ls -A \"$1/state/inbox\" | wc -l; wc -c < \"$1/downloads/big.bin\"", "folder",
+                  lines => same(lines, ["big.bin", "0", "40000"], "the whole file in the folder, no staging folder left, the inbox emptied"));
+
+        // ---- A save that does not move: the stall line, Skip; left waiting, auto-save leaves it ----
+        const saveStall = scenario("save-stall-skip", { stallMs: 1500, env: Object.assign({ TS_FAKE_FETCH_STALL: "a.bin" }, operator),
+                                                        setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/state/inbox/a.bin\"", "printf 'bbbb' > \"$1/state/inbox/b.bin\""] });
+        then(saveStall, "listed", () => busReady(saveStall) && saveStall.client.canChange && drop(saveStall).waitingCount === 2, () => {
+            drop(saveStall).setAutoSave(true);
+        });
+        then(saveStall, "the first holds", () => saves(saveStall)[0]?.files.length === 2 && saves(saveStall)[0].files[0].bytes === 2000, () => {
+            same(saves(saveStall)[0].files.map(file => file.name), ["a.bin", "b.bin"], "auto-save: both in one save, in the listing's order");
+            same(saves(saveStall)[0].files.map(file => file.state), ["running", "queued"], "… one at a time: the second waits");
+        });
+        then(saveStall, "the stall line", () => fileRowOf(saveStall, "a.bin")?.state === "No progress for 1 min", () => {
+            const row = fileRowOf(saveStall, "a.bin");
+            assert(shown(row.skip), "… Skip offered on the row");
+            assert(shown(row.now) && row.now.label === "Fetch now", "… and \"Fetch now\"");
+            assertEqual(saves(saveStall)[0].files[0].state, "running", "nothing stopped by time");
+            row.skip.clicked();
+            assertEqual(saves(saveStall)[0].files[0].state, "skipped", "Skip: the file skipped");
+        });
+        then(saveStall, "the next one saved", () => saves(saveStall)[0].files[1].state === "saved", () => {
+            same(saves(saveStall)[0].files.map(file => file.state), ["skipped", "saved"], "the first skipped, the second saved");
+            saveStall.runs = drop(saveStall).autoRuns;
+            // Auto-save asked again (as switching it on does): the skipped file is not tried
+            drop(saveStall).setAutoSave(true);
+        });
+        then(saveStall, "auto-save asked again", () => !drop(saveStall)._autoPending && !drop(saveStall)._listing && drop(saveStall).waitingCount === 1, () => {
+            assertEqual(drop(saveStall).autoRuns, saveStall.runs, "a skipped file is not tried again by auto-save");
+            assertEqual(saves(saveStall).length, 1, "… no new save");
+            same(drop(saveStall).waiting.map(file => file.name), ["a.bin"], "… it still waits");
+        });
+        noSavesLeft(saveStall);
+        noStagingLeft(saveStall);
+        thenShell(saveStall, "the folder and the inbox", "ls -A \"$1/downloads\"; echo ---; ls -A \"$1/state/inbox\"", "placed",
+                  lines => same(lines, ["b.bin", "---", "a.bin"], "only the second saved; the skipped one waits in the inbox"));
+
+        // ---- "Fetch now": the next file beside the stuck one, which may still finish ----
+        const fetchNow = scenario("fetch-now", { stallMs: 1500, env: Object.assign({ TS_FAKE_FETCH_STALL: "a.bin" }, operator),
+                                                 setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/state/inbox/a.bin\"", "printf 'bbbb' > \"$1/state/inbox/b.bin\""] });
+        then(fetchNow, "listed", () => busReady(fetchNow) && fetchNow.client.canChange && drop(fetchNow).waitingCount === 2, () => {
+            assert(drop(fetchNow).save("user"), "save");
+        });
+        then(fetchNow, "stalled", () => {
+            const file = saves(fetchNow)[0]?.files[0];
+            return file?.bytes === 2000 && TaildropTransferRules.stalledFor(file, Date.now(), drop(fetchNow).stallMs) > 0;
+        }, () => {
+            assert(!drop(fetchNow).nowFile(saves(fetchNow)[0].id, 1), "\"Fetch now\" only on the stalled file");
+            assert(drop(fetchNow).nowFile(saves(fetchNow)[0].id, 0), "\"Fetch now\" on it");
+            same(saves(fetchNow)[0].files.map(file => file.state), ["running", "running"], "… the second starts beside it");
+        });
+        then(fetchNow, "the second saved", () => saves(fetchNow)[0].files[1].state === "saved", () => {
+            assertEqual(saves(fetchNow)[0].files[0].state, "running", "the stuck one still runs");
+            _shell.run(["sh", "-c", "touch \"$1/state/fetch-release\"", "sh", fetchNow.dir], () => {});
+        });
+        then(fetchNow, "the stuck one finishes", () => savesIdle(fetchNow), () => {
+            same(saves(fetchNow)[0].files.map(file => file.state), ["saved", "saved"], "both saved");
+        });
+        noSavesLeft(fetchNow);
+        thenShell(fetchNow, "the folder", "ls -A \"$1/downloads\"; wc -c < \"$1/downloads/a.bin\"; ls -A \"$1/state/inbox\" | wc -l", "placed",
+                  lines => same(lines, ["a.bin", "b.bin", "4000", "0"], "both in the folder, whole; the inbox emptied"));
+
+        // ---- Changes run while a save holds; logout stops it ----
+        const changeWhile = scenario("save-change", { env: Object.assign({ TS_FAKE_FETCH_STALL: "a.bin" }, operator),
+                                                      setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/state/inbox/a.bin\""] });
+        then(changeWhile, "listed", () => busReady(changeWhile) && changeWhile.client.canChange && drop(changeWhile).waitingCount === 1, () => {
+            assert(drop(changeWhile).save("user"), "save");
+        });
+        then(changeWhile, "holding", () => saves(changeWhile)[0]?.files[0].bytes === 2000, () => {
+            assert(changeWhile.client.disconnect("user"), "Disconnect while a save holds: runs");
+        });
+        then(changeWhile, "disconnected", () => !changeWhile.client.busy && changeWhile.client.status?.backendState === "Stopped", () => {
+            assertEqual(saves(changeWhile)[0].files[0].state, "running", "the save goes on (the inbox is this computer's)");
+            assert(changeWhile.client.connect("user"), "Connect while it holds: runs");
+        });
+        then(changeWhile, "connected", () => !changeWhile.client.busy && changeWhile.client.status?.backendState === "Running", () => {
+            assertEqual(saves(changeWhile)[0].files[0].state, "running", "the save still goes on");
+            assert(changeWhile.client.logout(), "log out");
+            same([saves(changeWhile)[0].files[0].state, saves(changeWhile)[0].message], ["cancelled", "Stopped: account changed"],
+                 "logging out stops the save (the inbox is the account's)");
+        });
+        noSavesLeft(changeWhile);
+        noStagingLeft(changeWhile);
+        thenShell(changeWhile, "the inbox", "ls -A \"$1/state/inbox\"; ls -A \"$1/downloads\" | wc -l", "inbox",
+                  lines => same(lines, ["a.bin", "0"], "the file still waits in the inbox; nothing in the folder"));
+
+        // ---- A save script killed outright (as with the shell gone): its fetch ends with it ----
+        const killed = scenario("save-killed", { env: Object.assign({ TS_FAKE_FETCH_STALL: "a.bin" }, operator),
+                                                 setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/state/inbox/a.bin\""] });
+        then(killed, "listed", () => busReady(killed) && killed.client.canChange && drop(killed).waitingCount === 1, () => {
+            assert(drop(killed).save("user"), "save");
+        });
+        // The script is the one of its processes whose parent is not one of them (its watcher
+        // is a copy of it)
+        thenShell(killed, "holding: KILL the script", [
+            "until [ \"$(wc -c 2> /dev/null < \"$(ls -d \"$1\"/downloads/.tailscale-receiving.*)/part\" | tr -d ' ')\" = 2000 ]; do sleep 0.1; done",
+            "for f in $(grep -lzx \"TS_FAKE_STATE_DIR=$1/state\" /proc/[0-9]*/environ 2> /dev/null); do p=${f%/environ}; p=${p#/proc/}; tr '\\0' ' ' < \"/proc/$p/cmdline\" 2> /dev/null | grep -q '^[^ ]*sh -c set -u' && echo \"$p\"; done > \"$1/scripts\"",
+            "for p in $(cat \"$1/scripts\"); do parent=$(awk '/^PPid:/ { print $2 }' \"/proc/$p/status\"); grep -qx \"$parent\" \"$1/scripts\" || echo \"$p\"; done > \"$1/script\"",
+            "for p in $(cat \"$1/script\"); do kill -KILL \"$p\" && echo killed; done"
+        ].join("\n"), "killedLines", lines => same(lines, ["killed"], "one script killed"));
+        then(killed, "the file failed", () => savesIdle(killed), () => {
+            same([saves(killed)[0].files[0].state, saves(killed)[0].files[0].reason], ["failed", "Not saved"], "the run ended without its outcome: not saved");
+        });
+        noSavesLeft(killed);
+        thenShell(killed, "the inbox", "ls -A \"$1/state/inbox\"", "inbox", lines => same(lines, ["a.bin"], "the file still waits in the inbox"));
+
         // ---- The folder is a link: refused, nothing taken from the inbox ----
         const linked = scenario("folder-link", { env: operator, setup: [operatorPrefs,
             "printf 'x' > \"$1/state/inbox/a.txt\"", "mkdir \"$1/elsewhere\"", "rmdir \"$1/downloads\"", "ln -s \"$1/elsewhere\" \"$1/downloads\""] });
         then(linked, "listed", () => busReady(linked) && drop(linked).waitingCount === 1, () => assert(drop(linked).save("user"), "save"));
-        then(linked, "refused", () => !linked.client.busy && drop(linked).saveError !== "", () => {
+        then(linked, "refused", () => savesIdle(linked) && drop(linked).saveError !== "", () => {
             assertEqual(drop(linked).saveError, "Folder not found", "a link as the folder: refused");
             assertEqual(drop(linked).waitingCount, 1, "… the file still waiting");
         });
@@ -646,7 +802,7 @@ TestCase {
             assertEqual(drop(auto).autoConflict, "rename", "… with \"overwrite\" chosen it keeps both");
             _shell.run(["sh", "-c", "printf 'auto' > \"$1/state/inbox/note.txt\" && printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", auto.dir, arriveLine("note.txt", 4)], () => {});
         });
-        then(auto, "saved by itself", () => drop(auto).saved.some(item => item.outcome === "saved" && item.savedAs === "note (1).txt") && !auto.client.busy, () => {
+        then(auto, "saved by itself", () => drop(auto).saved.some(item => item.outcome === "saved" && item.savedAs === "note (1).txt") && savesIdle(auto), () => {
             same(drop(auto).notices[0].actions, [], "the notice has no Save while saving is automatic");
             assertEqual(drop(auto).autoRuns, 1, "one run for one arrival");
             drop(auto).setConflict("skip");
@@ -657,15 +813,15 @@ TestCase {
             _shell.run(["sh", "-c", "printf 'again' > \"$1/state/inbox/note.txt\" && printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", auto.dir,
                         arriveLine("note.txt", 5).replace("10:00:00", "10:01:00")], () => {});
         });
-        then(auto, "left once", () => drop(auto).autoRuns === 2 && !auto.client.busy && drop(auto).saved[0]?.outcome === "skipped", () => {});
+        then(auto, "left once", () => drop(auto).autoRuns === 2 && savesIdle(auto) && drop(auto).saved[0]?.outcome === "left", () => {});
         waitMs(auto, 1500);
         then(auto, "no retry", () => true, () => {
             assertEqual(drop(auto).autoRuns, 2, "a file left is not tried again (no loop)");
-            assertEqual(drop(auto).saved.filter(item => item.outcome === "skipped").length, 1, "… one line for it");
+            assertEqual(drop(auto).saved.filter(item => item.outcome === "left").length, 1, "… one line for it");
             drop(auto).setFolder(auto.dir + "/missing");
             _shell.run(["sh", "-c", "printf 'b' > \"$1/state/inbox/b.txt\" && printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", auto.dir, arriveLine("b.txt", 1)], () => {});
         });
-        then(auto, "folder error", () => drop(auto).autoRuns === 3 && !auto.client.busy && drop(auto).saveError !== "", () => {
+        then(auto, "folder error", () => drop(auto).autoRuns === 3 && savesIdle(auto) && drop(auto).saveError !== "", () => {
             assertEqual(drop(auto).saveError, "Folder not found", "a missing folder: one message");
         });
         waitMs(auto, 1500);

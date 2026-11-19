@@ -301,7 +301,7 @@ Item {
                     visible: root.taildrop?.canSave === true
                     label: "Save"
                     size: "s"
-                    available: root._free && (root.taildrop?.waitingCount ?? 0) > 0
+                    available: (root.taildrop?.waitingCount ?? 0) > 0
                     onClicked: root.taildrop.save("user")
                 }
             }

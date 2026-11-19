@@ -36,7 +36,7 @@ import qs.api
 // RUNNING: every command — the reads, the changes, the stream — goes through the shell's
 // command runner (module API 1.8, `runner`), by its program's absolute path, with a time limit
 // (TailscaleRules.runLimits, the limits in TailscaleRules.timeLimits; a suite may shorten them
-// with `timeLimits`; the stream has none). A run the client stops waiting for (stopped, an
+// with `timeLimits`; the stream and Taildrop's sends and saves have none). A run the client stops waiting for (stopped, an
 // operation given up) is cancelled, and its answer never reaches the code that started it.
 // A read that times out marks the state stale (the entry: "Not answering — state unknown")
 // and is retried with a backoff (readRetryMinMs, doubling to readRetryMaxMs).
@@ -190,7 +190,8 @@ QtObject {
     // Health lines then)
     property var busHealth: null
     property string _lastTailnet: ""
-    // Taildrop (step 4): sending and receiving files, on this client's runner and operation lock
+    // Taildrop (step 4): sending and receiving files, on this client's runner, outside its
+    // operation lock
     readonly property TaildropClient taildrop: TaildropClient {
         client: root
     }
@@ -240,7 +241,7 @@ QtObject {
         "exit-node": "Changing the exit node…", "setting": "Changing a setting…", "operator": "Making you the operator…",
         "start": "Starting the service…", "accounts": "Reading the accounts…", "accounts-auto": "Reading the accounts…",
         "account": "Changing the account…", "sharing": "Changing what this computer offers…",
-        "taildrop-save": "Saving received files…", "serve": "Changing what this computer shares…",
+        "serve": "Changing what this computer shares…",
         "cert": "Getting a certificate…"
     })
 
