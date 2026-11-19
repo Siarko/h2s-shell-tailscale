@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.api
 
 // The row under a device in the bar popup (TaildropRules.popupRow): the files picked for it
-// with Send and "×"; the popup's sends to it on one line (what they are, how they go, Cancel
+// with Send and "×"; the sends to it the popup shows on one line (what they are, how they go, Cancel
 // or "×", one bar; while the popup is one panel, a stalled file's line with Skip and "Send
 // now": TaildropPopupState); under it why its chooser did not open, with "×". Everything it
 // does is TaildropClient's. Public elements only.
@@ -16,7 +16,7 @@ ColumnLayout {
     // The popup shows its files in a second panel: the files' own lines are there
     property bool split: false
 
-    // The popup's sends to the device read as one (TaildropTransferRules.popupDevice), null none
+    // The sends to the device the popup shows, read as one (TaildropTransferRules.popupDevice), null none
     readonly property var device: TaildropTransferRules.popupDevice(taildrop?.transfers ?? [], deviceId, {
         now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel, progressKnown: taildrop?.progressKnown
     })

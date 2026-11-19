@@ -387,13 +387,13 @@ Singleton {
     }
 
     // The row under a device in the bar popup and what its buttons do. `choices` { <device
-    // id>: paths }: the files picked there per device, not sent yet; `device`: the popup's
-    // sends to it read as one (TaildropTransferRules.popupDevice); `split`: the popup shows
+    // id>: paths }: the files picked there per device, not sent yet; `device`: the sends to
+    // it the popup shows, read as one (TaildropTransferRules.popupDevice); `split`: the popup shows
     // its files in a second panel. → null (no row), or { choice, state }, either null:
     //   choice  the files picked for it, not sent yet: { label, names, canSend, canDrop } —
     //           Send (sends to one device queue behind each other, to others run beside),
     //           "×" drops them
-    //   state   its sends from the popup: { kind, label, names, fraction, bar, text, tone,
+    //   state   its sends (from the popup or the page): { kind, label, names, fraction, bar, text, tone,
     //           canCancel, cancelIds, canClear, clearIds, stall }
     //     "sending"  one runs (a second queued behind it counts with it): the share sent over
     //                all their files, the bar, Cancel (every one of them: cancelIds); while

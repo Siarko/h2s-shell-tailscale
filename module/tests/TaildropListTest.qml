@@ -367,6 +367,21 @@ TestCase {
         same([view.split, panelShown(), view.implicitWidth], [false, false, mainWidth], "a transfer cleared from the popup: 2 files left, back to one panel");
         same(inside(sendRow("p-phone"), "taildropPopupState")[0]?.text, "Sent", "… the rows under the devices again");
 
+        // 3 files sent from the page: two panels, laptop's header and rows, Cancel there
+        fake.taildrop = taildropOf(calls, [send("send-10", "laptop", [file("p.txt", "running", { bytes: 100 }), file("q.txt", "queued"), file("r.txt", "queued")])],
+                                   popupExtra());
+        same([view.split, panelShown(), titles()], [true, true, ["laptop"]], "3 files sent from the page: two panels, laptop's header");
+        same(findAll(panel, "taildropPanelItem").filter(item => shown(item)).map(item => item.modelData), ["send:p-laptop", "send-10/0", "send-10/1", "send-10/2"],
+             "… its rows");
+        calls.length = 0;
+        inside(panelItem("send:p-laptop"), "taildropPanelCancel")[0].clicked();
+        same(calls, [["cancel", "send-10"]], "… Cancel there stops it");
+        same(inside(sendRow("p-laptop"), "taildropPopupState")[0]?.text, "3 %", "… and laptop's line shows it");
+        // A send to a device the popup no longer lists: in the files panel, under its name
+        fake.taildrop = taildropOf(calls, [mine("send-11", "tablet", [file("s.txt", "sent")])], popupExtra());
+        same([view.split, titles(), inside(panelItem("send:p-tablet"), "taildropPanelClear").length], [true, ["tablet"], 1],
+             "a send to a device gone from the list: two panels, its header with Clear");
+
         // The widest popup still fits a small screen: at 1366 px it takes at most half
         fake.taildrop = taildropOf(calls, three, popupExtra());
         assert(view.implicitWidth <= 1366 / 2, "two panels: " + view.implicitWidth + " px, at most half of a 1366-px screen");

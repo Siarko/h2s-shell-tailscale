@@ -490,12 +490,10 @@ Singleton {
     }
 
     // Whether a view still shows a transfer: running, or ended and not cleared in it ("page"
-    // or "popup"). The popup shows only the sends it started, and every save (its received
-    // part has always shown the last save, wherever it was started)
+    // or "popup"). Both views show every transfer, wherever it was started (the full list in
+    // the popup too); each clears for itself
     function shownIn(transfer, view) {
         if (!_isObject(transfer))
-            return false;
-        if (view === "popup" && transfer.kind !== "save" && transfer.origin !== "popup")
             return false;
         if (transfer.checking === true || transferState(transfer) === "running")
             return true;
@@ -544,7 +542,7 @@ Singleton {
         return ids.filter(id => id !== "");
     }
 
-    // The popup's sends to one device read as one (TaildropRules.popupRow makes its line of
+    // The sends to one device the popup shows (from the popup or the page) read as one (TaildropRules.popupRow makes its line of
     // it): those running — a second send to the device queued behind the first counts with
     // it — or, when none runs, those ended and not cleared there. → null none, or { targetId,
     // state: checking | sending | done | failed | cancelled, message, known (false: a send's
@@ -655,12 +653,20 @@ Singleton {
 
     // Whether the bar popup shows its files in a second panel: more than 2 files in all in the
     // transfers it shows (shownIn "popup": running, or ended and not cleared there) — sends
-    // to every device and saves together
-    function popupSplit(transfers) {
+    // to every device and saves together; files the check refused (`problem`) not counted.
+    // `listedIds` given (the devices the popup lists): also when a send it shows goes to a
+    // device not among them (gone from the tailnet, logged out) — only the files panel has a
+    // place for it, with its Cancel or Clear
+    function popupSplit(transfers, listedIds) {
         let count = 0;
-        for (const transfer of _list(transfers))
-            if (shownIn(transfer, "popup"))
-                count += _files(transfer).filter(file => _isObject(file)).length;
+        const listed = Array.isArray(listedIds) ? listedIds.map(id => String(id ?? "")) : null;
+        for (const transfer of _list(transfers)) {
+            if (!shownIn(transfer, "popup"))
+                continue;
+            if (listed !== null && transfer.kind === "send" && !listed.includes(String(transfer.targetId ?? "")))
+                return true;
+            count += _files(transfer).filter(file => _isObject(file) && String(file.problem ?? "") === "").length;
+        }
         return count > 2;
     }
 

@@ -280,14 +280,23 @@ TestCase {
                                  mine("t1", "d1", [file("a", "queued")])]), "a running one counts even when an earlier result was cleared");
         assert(rules.popupSplit([save("s1", [file("w1", "running"), file("w2", "queued")], { origin: "page" }), mine("t1", "laptop", [file("a", "running")])]),
                "a running save counted with the sends, wherever it was started");
-        assert(!rules.popupSplit([send("t2", "d2", [file("a", "running"), file("b", "queued")], { origin: "page" }), mine("t1", "d1", [file("a", "running")])]),
-               "the page's sends: not the popup's, not counted");
+        assert(rules.popupSplit([send("t2", "d2", [file("a", "running"), file("b", "queued")], { origin: "page" }), mine("t1", "d1", [file("a", "running")])]),
+               "the page's sends counted with the popup's (the full list in the popup)");
+        assert(rules.popupSplit([send("t1", "laptop", [file("a", "running"), file("b", "queued"), file("c", "queued")], { origin: "page" })]),
+               "3 files sent from the page: two panels");
+        assert(!rules.popupSplit([send("t1", "laptop", [file("a", "running"), file("b", "failed", { problem: "Link" }), file("c", "failed", { problem: "Not found" })],
+                                       { origin: "popup" })]), "files the check refused: not counted");
+        assert(!rules.popupSplit([send("t1", "laptop", [file("a", "sent")], { origin: "page", popupCleared: true })]) &&
+               !rules.popupSplit([send("t1", "laptop", [file("a", "sent"), file("b", "sent"), file("c", "sent")], { origin: "page", popupCleared: true, pageCleared: false })]),
+               "cleared from the popup (still on the page): not counted");
+        assert(rules.popupSplit([mine("t1", "gone", [file("a", "sent")])], ["laptop", "phone"]), "a send to a device the popup does not list: two panels (its header there)");
+        assert(!rules.popupSplit([mine("t1", "laptop", [file("a", "sent")])], ["laptop", "phone"]), "… to a listed one, 1 file: one panel");
         assert(!rules.popupSplit([]) && !rules.popupSplit(null), "nothing: one panel");
 
         // The popup's sends to one device, read as one
         const options = { now: suite.now, stallMs: 2 * suite.minute, maxParallel: 4, progressKnown: true };
         same(rules.popupDevice([], "p1", options), null, "no send: nothing");
-        same(rules.popupDevice([send("t1", "p1", [file("a", "running")], { origin: "page" })], "p1", options), null, "the page's send: not the popup's");
+        same(rules.popupDevice([send("t1", "p1", [file("a", "running")], { origin: "page" })], "p1", options)?.cancelIds, ["t1"], "the page's send: on the device's line too, with Cancel");
         const first = mine("t1", "p1", [file("a", "running", { bytes: 400 })]);
         const queued = mine("t2", "p1", [file("b", "queued"), file("c", "queued")]);
         const both = rules.popupDevice([queued, first], "p1", options);
@@ -316,7 +325,7 @@ TestCase {
         same(rules.popupDevice([mine("t1", "p1", [file("a", "running")])], "p1", options).stall, null, "moving: no stall line");
         same(rules.popupTargets([mine("t3", "p2", [file("c", "sent")]), mine("t2", "p1", [file("b", "queued")]), mine("t1", "p1", [file("a", "sent")]),
                                  send("t0", "p3", [file("d", "sent")], { origin: "page" }), mine("tx", "p4", [file("e", "sent")], { popupCleared: true })]),
-             ["p2", "p1"], "the devices with a send the popup shows, each once");
+             ["p2", "p1", "p3"], "the devices with a send the popup shows (the page's too), each once");
 
         // The received part
         same(rules.popupSave([], options), null, "no save: no line");
@@ -347,8 +356,10 @@ TestCase {
 
         // The files panel: a header per device, "Received files" last, the rows by key
         const panel = rules.popupPanel([save("s2", [file("w1", "running")]), mine("t3", "p2", [file("x", "sent")], { targetName: "<b>desk</b>" }), queued, first,
-                                        send("t0", "p9", [file("p", "running")], { origin: "page" })]);
-        same(panel.keys, ["send:p2", "t3/0", "send:p1", "t2/0", "t2/1", "t1/0", "save", "s2/0"], "headers, each with its files (newest transfer first); the page's send not in it");
+                                        send("t0", "p9", [file("p", "running")], { origin: "page", targetName: "laptop" })]);
+        same(panel.keys, ["send:p2", "t3/0", "send:p1", "t2/0", "t2/1", "t1/0", "send:p9", "t0/0", "save", "s2/0"],
+             "headers, each with its files (newest transfer first); the page's send too");
+        same([panel.byKey["send:p9"].title, panel.byKey["send:p9"].offers], ["laptop", [{ action: "cancel", label: "Cancel", ids: ["t0"] }]], "… its header and Cancel");
         same([panel.byKey["send:p2"].title, panel.byKey["save"].title], ["<b>desk</b>", "Received files"], "a header names its device (shown as plain text)");
         same(panel.byKey["send:p1"].offers, [{ action: "cancel", label: "Cancel", ids: ["t2", "t1"] }], "… Cancel stops every running send to it");
         same(panel.byKey["send:p2"].offers, [{ action: "clear", label: "Clear", ids: ["t3"] }], "… Clear once they ended");
@@ -456,8 +467,9 @@ TestCase {
         assert(!rules.shownIn(Object.assign({}, ended, { popupCleared: true }), "popup") && rules.shownIn(Object.assign({}, ended, { popupCleared: true }), "page"),
                "the popup's \"×\": gone there only");
         assert(rules.cleared(Object.assign({}, ended, { popupCleared: true, pageCleared: true })), "cleared in both: gone");
-        assert(!rules.shownIn(Object.assign({}, ended, { origin: "page" }), "popup"), "the page's send: never in the popup");
-        assert(rules.cleared(Object.assign({}, ended, { origin: "page", pageCleared: true })), "… cleared on the page: gone");
+        assert(rules.shownIn(Object.assign({}, ended, { origin: "page" }), "popup"), "the page's send: in the popup too");
+        assert(!rules.cleared(Object.assign({}, ended, { origin: "page", pageCleared: true })) && rules.cleared(Object.assign({}, ended, { origin: "page", pageCleared: true, popupCleared: true })),
+               "… gone once cleared in both");
         assert(rules.shownIn(send("t1", "laptop", [file("a", "running")], { origin: "popup", popupCleared: true, pageCleared: true }), "popup"),
                "a running send always shows");
         const saved = save("s1", [file("w", "saved")], { origin: "page" });

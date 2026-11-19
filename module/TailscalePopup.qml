@@ -47,7 +47,7 @@ Item {
     readonly property var deviceList: TailscaleWidgetRules.deviceList(_loggedIn ? (client?.devices ?? []) : [], deviceCap, taildrop?.popupKept ?? [])
 
     // Taildrop's transfers in a second panel (TaildropTransferRules.popupSplit)
-    readonly property bool split: TaildropTransferRules.popupSplit(taildrop?.transfers ?? [])
+    readonly property bool split: TaildropTransferRules.popupSplit(taildrop?.transfers ?? [], deviceList.shown.map(device => String(device.id ?? "")))
     readonly property int _mainWidth: Api.theme.popupWidth("tailscale", 320)
     readonly property int _filesWidth: Api.theme.popupWidth("tailscaleTransfers", 300)
     // The received part's line: the saves running, or the last ones (TaildropTransferRules.popupSave)
