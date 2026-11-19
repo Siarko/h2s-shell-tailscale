@@ -177,6 +177,10 @@ TestCase {
              [{ action: "skip", label: "Skip" }, { action: "now", label: "Fetch now" }], "sends' limit does not count against saves");
         for (const state of ["sent", "saved", "left", "failed", "skipped", "cancelled"])
             same(offered([send("t1", "laptop", [file("a", state), file("b", "queued")])], "t1/0"), [], state + ": no buttons");
+        same(offered([send("t2", "laptop", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "running")])], "t1/0"),
+             [{ action: "skip", label: "Skip" }], "the only file behind it has the same name to the same device: no \"Send now\"");
+        same(offered([send("t2", "laptop", [file("photo.jpg", "queued"), file("other.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "running")])], "t1/0"),
+             [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }], "… with another file behind that one: \"Send now\" starts it");
         same(offered(sending, "t9/0"), [], "no such transfer: none");
         same(offered(sending, "t1/5"), [], "no such file: none");
         same(offered(sending, "junk"), [], "not a key: none");
@@ -250,6 +254,13 @@ TestCase {
         assert(!rules.answerCounts(file("a", "skipped", { token: 7 }), 7), "an answer after Skip: dropped");
         assert(!rules.answerCounts(file("a", "cancelled", { token: 7 }), 7), "an answer after Cancel: dropped");
         assert(!rules.answerCounts(current, undefined) && !rules.answerCounts(null, 7), "no token or file: dropped");
+        assert(rules.answerCounts(file("a", "skipped", { token: 7 }), 7, "saved"), "saved after a Skip of the same run: the save wins");
+        assert(rules.answerCounts(file("a", "cancelled", { token: 7 }), 7, "saved"), "saved after a Cancel of the same run: the save wins");
+        assert(!rules.answerCounts(file("a", "skipped", { token: 7 }), 6, "saved"), "saved from an older run: dropped");
+        assert(!rules.answerCounts(file("a", "skipped", { token: 7 }), 7, "left") && !rules.answerCounts(file("a", "skipped", { token: 7 }), 7, "failed"),
+               "left or failed after a Skip: the Skip stands");
+        assert(!rules.answerCounts(file("a", "failed", { token: 7 }), 7, "saved"), "an ended file that was not stopped: dropped");
+        assert(rules.answerCounts(current, 7, "progress"), "any answer of the current run counts while it runs");
     }
 
     function popup() {
@@ -277,6 +288,11 @@ TestCase {
         assertEqual(good.argv[2], rules.saveFileScript, "the script itself");
         assert(!/timeout/.test(rules.saveFileScript), "no time limit in the script");
         assert(rules.saveFileScript.indexOf("-X DELETE") > rules.saveFileScript.indexOf("mv -n -T"), "the inbox copy is deleted only after the rename");
+        const script = rules.saveFileScript;
+        assert(script.indexOf("trap 'exit 143'") < script.indexOf("mktemp"), "a stop right after mktemp removes the staging folder too");
+        assert(script.indexOf("trap 'stopped=1'") > script.indexOf("fetch\\\\n") && script.indexOf("trap 'stopped=1'") < script.indexOf("mv -f -T"),
+               "a stop during the rename is noted, not taken mid-rename");
+        assert(script.indexOf("trap 'printf \"saved-kept") < script.indexOf("-X DELETE"), "a stop during the DELETE still reports the file saved");
         const bad = changes => rules.saveFileArgv(Object.assign({}, options, changes));
         same(bad({ curl: "curl" }).error, "Needs curl", "curl by a relative name: refused");
         same(bad({ socket: "" }).error, "Needs curl", "no socket: refused");

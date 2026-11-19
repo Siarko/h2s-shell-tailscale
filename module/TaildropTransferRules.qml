@@ -89,8 +89,13 @@ Singleton {
 
     // Whether an answer from a file's run still counts: the run's token is the file's current
     // one and the file has not ended (a Skip or Cancel already decided it). Late answers lose.
-    function answerCounts(file, token) {
-        return _isObject(file) && token !== undefined && token !== null && file.token === token && !isEnded(file.state);
+    // One exception: `answer` "saved" after a Skip or Cancel of the same run — the file was
+    // already in the folder when the stop came (the script reports a rename it made even when
+    // stopped), and calling it skipped would hide it and let the next save copy it again.
+    function answerCounts(file, token, answer) {
+        if (!_isObject(file) || token === undefined || token === null || file.token !== token)
+            return false;
+        return !isEnded(file.state) || (answer === "saved" && (file.state === "skipped" || file.state === "cancelled"));
     }
 
     // A new byte count for a running file → { bytes, progressAt }: progressAt moves only when
@@ -184,8 +189,8 @@ Singleton {
 
     // A file's buttons, each label with its action → [{ action: "skip" | "now", label }]:
     //   Skip        a queued, starting or running file
-    //   Send now /  a stalled file without an extra slot yet, while files of its pool wait
-    //   Fetch now   behind it and the limit across pools leaves room
+    //   Send now /  a stalled file without an extra slot yet, when that slot would start a
+    //   Fetch now   file of its pool that waits behind it (schedule decides)
     // `options` { now, stallMs, maxParallel }
     function fileOffers(transfers, key, options) {
         const place = parseKey(key);
@@ -197,23 +202,15 @@ Singleton {
         const offers = [];
         if (file.state === "queued" || isActive(file.state))
             offers.push({ action: "skip", label: "Skip" });
+        // Offered when the extra slot would start something now that nothing starts without it
+        // — the scheduler itself decides, so a file it would hold back (the same name already
+        // going to that device, the limit across pools) never makes the button appear
         if (file.extraSlot !== true && stalledFor(file, options?.now, options?.stallMs) > 0) {
-            const name = pool(transfer);
-            const saves = name === "save";
-            let waiting = false;
-            let runningAcross = 0;
-            for (const other of list) {
-                const otherPool = pool(other);
-                for (const otherFile of _files(other)) {
-                    if (!_isObject(otherFile))
-                        continue;
-                    if (otherPool === name && otherFile.state === "queued")
-                        waiting = true;
-                    if ((otherPool === "save") === saves && isActive(otherFile.state))
-                        runningAcross++;
-                }
-            }
-            if (waiting && runningAcross < Math.max(1, Math.floor(_number(options?.maxParallel, maxParallel))))
+            const limit = options?.maxParallel;
+            const before = schedule(list, limit);
+            const withSlot = list.map(item => item !== transfer ? item
+                : Object.assign({}, item, { files: _files(item).map((other, index) => index === place.index ? Object.assign({}, other, { extraSlot: true }) : other) }));
+            if (schedule(withSlot, limit).some(started => !before.includes(started)))
                 offers.push({ action: "now", label: nowLabel(transfer.kind) });
         }
         return offers;
@@ -368,14 +365,17 @@ Singleton {
         "if [ -L \"$dir\" ] || [ ! -d \"$dir\" ]; then printf 'error\\tnot-a-folder\\n'; exit 3; fi",
         "[ -O \"$dir\" ] || { printf 'error\\tnot-yours\\n'; exit 3; }",
         "[ -w \"$dir\" ] || { printf 'error\\tnot-writable\\n'; exit 3; }",
-        "staging=$(mktemp -d -p \"$dir\" .tailscale-receiving.XXXXXX) || { printf 'error\\tno-staging\\n'; exit 3; }",
-        "case $staging in \"$dir\"/.tailscale-receiving.??????) ;; *) printf 'error\\tno-staging\\n'; exit 3 ;; esac",
         // A TERM (Skip, Cancel, the module ending it) first stops the fetch and the watcher,
-        // then removes the staging directory: nothing can recreate a file in it afterwards
+        // then removes the staging directory: nothing can recreate a file in it afterwards. Set
+        // before mktemp, so a stop right after it removes the directory too; only a directory
+        // of the expected shape is ever removed
+        "staging=''",
         "stop() { if [ -n \"$1\" ]; then kill \"$1\" 2> /dev/null; wait \"$1\" 2> /dev/null; fi; }",
-        "cleanup() { stop \"$watcher\"; stop \"$child\"; rm -rf -- \"$staging\"; }",
+        "cleanup() { stop \"$watcher\"; stop \"$child\"; case $staging in \"$dir\"/.tailscale-receiving.??????) rm -rf -- \"$staging\" ;; esac; }",
         "trap cleanup EXIT",
         "trap 'exit 143' TERM INT HUP",
+        "staging=$(mktemp -d -p \"$dir\" .tailscale-receiving.XXXXXX) || { printf 'error\\tno-staging\\n'; exit 3; }",
+        "case $staging in \"$dir\"/.tailscale-receiving.??????) ;; *) printf 'error\\tno-staging\\n'; exit 3 ;; esac",
         "base=http://local-tailscaled.sock/localapi/v0/files/",
         "case $name in '' | .* | -* | */*) printf 'failed\\t%s\\tbad-name\\n' \"$name\"; exit 0 ;; esac",
         "if [ \"$policy\" = skip ] && { [ -e \"$dir/$name\" ] || [ -L \"$dir/$name\" ]; }; then printf 'left\\t%s\\n' \"$name\"; exit 0; fi",
@@ -394,6 +394,10 @@ Singleton {
         "wait \"$child\"; status=$?; child=''",
         "stop \"$watcher\"; watcher=''",
         "if [ \"$status\" -ne 0 ]; then printf 'failed\\t%s\\tfetch\\n' \"$name\"; exit 0; fi",
+        // From here a stop is noted, not taken mid-rename: a file moved into place is always
+        // reported, so the shell never calls a saved file skipped (nor saves it twice)
+        "stopped=''",
+        "trap 'stopped=1' TERM INT HUP",
         "final=''",
         "case $policy in",
         "  overwrite) mv -f -T -- \"$staging/part\" \"$dir/$name\" 2> /dev/null && final=$name ;;",
@@ -410,11 +414,20 @@ Singleton {
         "     done ;;",
         "esac",
         "if [ -z \"$final\" ]; then",
+        "  [ -z \"$stopped\" ] || exit 143",
         "  rm -f -- \"$staging/part\"",
         "  if [ \"$policy\" = skip ]; then printf 'left\\t%s\\n' \"$name\"; else printf 'failed\\t%s\\tnot-placed\\n' \"$name\"; fi",
         "  exit 0",
         "fi",
-        "if \"$curl\" -sS --fail --unix-socket \"$socket\" -X DELETE \"$base$escaped\" > /dev/null 2>&1; then printf 'saved\\t%s\\t%s\\n' \"$name\" \"$final\"",
+        // The inbox copy is deleted even after a stop during the rename (else the next save
+        // copies it again); a stop while the DELETE runs ends it and reports the file saved,
+        // its inbox copy kept
+        "trap 'printf \"saved-kept\\t%s\\t%s\\n\" \"$name\" \"$final\"; exit 143' TERM INT HUP",
+        "\"$curl\" -sS --fail --unix-socket \"$socket\" -X DELETE \"$base$escaped\" > /dev/null 2>&1 &",
+        "child=$!",
+        "wait \"$child\"; status=$?; child=''",
+        "trap '' TERM INT HUP",
+        "if [ \"$status\" -eq 0 ]; then printf 'saved\\t%s\\t%s\\n' \"$name\" \"$final\"",
         "else printf 'saved-kept\\t%s\\t%s\\n' \"$name\" \"$final\"; fi",
         "exit 0"
     ].join("\n")
