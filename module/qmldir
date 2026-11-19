@@ -7,6 +7,7 @@ ConfirmButton 1.0 ConfirmButton.qml
 SharingSection 1.0 SharingSection.qml
 SshSection 1.0 SshSection.qml
 singleton TaildropRules 1.0 TaildropRules.qml
+singleton TaildropTransferRules 1.0 TaildropTransferRules.qml
 TaildropClient 1.0 TaildropClient.qml
 TaildropSection 1.0 TaildropSection.qml
 TaildropSendRow 1.0 TaildropSendRow.qml

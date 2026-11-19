@@ -53,6 +53,7 @@ module/
   SshSection.qml               SSH server
   Taildrop{Rules,Client,Section}.qml     Taildrop
   TaildropSendRow.qml          the popup's row under a device: files chosen, Send, progress
+  TaildropTransferRules.qml    transfers: file states, stalls, scheduling, offers, a file's save
   Serve{Rules,Client,Section}.qml        serve and Funnel
   Cert{Rules,Client,Section}.qml         certificates
   Lock{Rules,Client,Section}.qml         tailnet lock status

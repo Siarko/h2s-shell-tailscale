@@ -47,6 +47,7 @@
         "tests/TailscaleAccountsTest.qml",
         "tests/TailscaleSharingTest.qml",
         "tests/TaildropTest.qml",
+        "tests/TaildropTransferTest.qml",
         "tests/TaildropLiveTest.qml",
         "tests/ServeTest.qml",
         "tests/ServeLiveTest.qml",

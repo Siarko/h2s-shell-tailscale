@@ -1,0 +1,476 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+
+// Taildrop's transfers as pure rules: a transfer is one batch (a send of chosen files to one
+// device, or a save of waiting files), each of its files one process. Here: the files'
+// states, when a file counts as stalled, which queued files start (per-device pools, extra
+// slots, a limit across pools), what a file and a transfer offer and say, a transfer's
+// totals, when the bar popup splits into two panels, the per-file save script, its argv and
+// its output lines. No I/O: TaildropClient.qml runs what these decide; suite
+// tests/TaildropTransferTest.qml.
+//
+// Nothing here stops a file because of time: a file that does not move is shown as stalled
+// and the user decides (Skip, or start the next file beside it).
+//
+// A transfer: { id, kind: "send" | "save", targetId, targetName (sends), files, popupCleared }.
+// A file: { name, path (sends), size (-1 unknown), bytes, state, progressAt (the last time
+// bytes grew, or its start), token (its run), extraSlot, reason (failed), savedAs (saved) }.
+Singleton {
+    id: root
+
+    // queued → starting → running → one of the ended states. Stalled is derived (stalledFor),
+    // not a state: a file that moves again stops being stalled by itself.
+    //   left       a save whose name was taken under "Leave waiting": it stays in the inbox
+    //   skipped    the user's Skip: its process stopped, or a queued file never started
+    //   cancelled  Cancel on the transfer, Disconnect (sends), logout or an account switch,
+    //              the module going away
+    readonly property var fileStates: ["queued", "starting", "running", "sent", "saved", "left", "failed", "skipped", "cancelled"]
+    readonly property var endedStates: ["sent", "saved", "left", "failed", "skipped", "cancelled"]
+    // No bytes for this long while running: stalled (the client keeps its own copy, which the
+    // live suites shorten)
+    readonly property int stallMs: 120000
+    // Files running at once across all send pools; the saves' pool has its own limit of the
+    // same size
+    readonly property int maxParallel: 4
+    // Ended transfers kept in the list
+    readonly property int maxEndedKept: 20
+    // The sentence for a run whose program could not be started, sends and saves alike
+    readonly property string notStarted: "The program could not be started."
+
+    // ---- Small helpers ----
+
+    function _isObject(value) {
+        return value !== null && typeof value === "object" && !Array.isArray(value);
+    }
+
+    function _number(value, fallback) {
+        return typeof value === "number" && isFinite(value) ? value : fallback;
+    }
+
+    function _files(transfer) {
+        return _isObject(transfer) && Array.isArray(transfer.files) ? transfer.files : [];
+    }
+
+    function _list(transfers) {
+        return Array.isArray(transfers) ? transfers.filter(transfer => _isObject(transfer)) : [];
+    }
+
+    function _filesWord(count) {
+        return count === 1 ? "1 file" : count + " files";
+    }
+
+    // ---- States ----
+
+    function isEnded(state) {
+        return endedStates.includes(state);
+    }
+
+    // A process runs for the file (or is being started)
+    function isActive(state) {
+        return state === "starting" || state === "running";
+    }
+
+    // A row's key in a view's ScriptModel: "<transfer id>/<file index>"
+    function fileKey(transferId, index) {
+        return String(transferId) + "/" + index;
+    }
+
+    // "<transfer id>/<file index>" → { transferId, index }, null when it is not a key
+    function parseKey(key) {
+        const text = String(key ?? "");
+        const slash = text.lastIndexOf("/");
+        const index = slash > 0 ? Number(text.slice(slash + 1)) : NaN;
+        if (!Number.isInteger(index) || index < 0 || text.slice(slash + 1) !== String(index))
+            return null;
+        return { transferId: text.slice(0, slash), index: index };
+    }
+
+    // Whether an answer from a file's run still counts: the run's token is the file's current
+    // one and the file has not ended (a Skip or Cancel already decided it). Late answers lose.
+    function answerCounts(file, token) {
+        return _isObject(file) && token !== undefined && token !== null && file.token === token && !isEnded(file.state);
+    }
+
+    // A new byte count for a running file → { bytes, progressAt }: progressAt moves only when
+    // the count grew, so a file whose count stays put (or a read that goes back) stalls
+    function progressed(file, bytes, now) {
+        const previous = Math.max(0, _number(file?.bytes, 0));
+        const progressAt = _number(file?.progressAt, now);
+        const count = _number(bytes, -1);
+        if (count < 0)
+            return { bytes: previous, progressAt: progressAt };
+        return { bytes: count, progressAt: count > previous ? now : progressAt };
+    }
+
+    // ---- Stalled ----
+
+    // Whole minutes without progress for a running file, 0 while it is not stalled (moving,
+    // queued, ended, or its start unknown). From `stall` (stallMs unless given) on, at least 1:
+    // a shortened stall time still reads as stalled.
+    function stalledFor(file, now, stall) {
+        if (!_isObject(file) || !isActive(file.state))
+            return 0;
+        const since = _number(file.progressAt, 0);
+        if (since <= 0)
+            return 0;
+        const idle = _number(now, 0) - since;
+        if (idle < _number(stall, stallMs))
+            return 0;
+        return Math.max(1, Math.floor(idle / 60000));
+    }
+
+    // ---- Scheduling ----
+
+    // The pool a transfer's files run in: one per target device for sends, one for saves
+    function pool(transfer) {
+        return transfer?.kind === "save" ? "save" : "send:" + String(transfer?.targetId ?? "");
+    }
+
+    // Which queued files start now → their keys, in the order they start. `transfers` in the
+    // client's order, newest first; the oldest transfer's files go first.
+    //   - a pool's slots: 1 + its running files with extraSlot ("Send now" / "Fetch now")
+    //   - queued files start in order while fewer than the pool's slots run
+    //   - across all send pools at most `limit` (maxParallel unless given) run; the saves'
+    //     pool has a limit of its own
+    //   - never two files of the same name to one device at once: Tailscale's bus tells sends
+    //     apart by peer and name only. A file held back by that waits for the name to free;
+    //     the files behind it are not held back with it.
+    function schedule(transfers, limit) {
+        const most = Math.max(1, Math.floor(_number(limit, maxParallel)));
+        const list = _list(transfers).slice().reverse();
+        const running = {};
+        const slots = {};
+        const names = {};
+        const across = { send: 0, save: 0 };
+        const side = name => name === "save" ? "save" : "send";
+        const note = (name, file) => {
+            running[name] = (running[name] ?? 0) + 1;
+            across[side(name)]++;
+            if (file.extraSlot === true)
+                slots[name] = (slots[name] ?? 1) + 1;
+            (names[name] = names[name] ?? []).push(String(file.name ?? ""));
+        };
+        for (const transfer of list)
+            for (const file of _files(transfer))
+                if (_isObject(file) && isActive(file.state))
+                    note(pool(transfer), file);
+        const starts = [];
+        for (const transfer of list) {
+            const name = pool(transfer);
+            const files = _files(transfer);
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                if (!_isObject(file) || file.state !== "queued")
+                    continue;
+                if ((running[name] ?? 0) >= (slots[name] ?? 1) || across[side(name)] >= most)
+                    break;
+                if (side(name) === "send" && (names[name] ?? []).includes(String(file.name ?? "")))
+                    continue;
+                starts.push(fileKey(transfer.id, i));
+                note(name, { name: file.name, extraSlot: false });
+            }
+        }
+        return starts;
+    }
+
+    // ---- What a file offers ----
+
+    // The word on a stalled file's second button: "Send now" on a send, "Fetch now" on a save
+    function nowLabel(kind) {
+        return kind === "save" ? "Fetch now" : "Send now";
+    }
+
+    // A file's buttons, each label with its action → [{ action: "skip" | "now", label }]:
+    //   Skip        a queued, starting or running file
+    //   Send now /  a stalled file without an extra slot yet, while files of its pool wait
+    //   Fetch now   behind it and the limit across pools leaves room
+    // `options` { now, stallMs, maxParallel }
+    function fileOffers(transfers, key, options) {
+        const place = parseKey(key);
+        const list = _list(transfers);
+        const transfer = place ? list.find(item => String(item.id) === place.transferId) : null;
+        const file = transfer ? _files(transfer)[place.index] : null;
+        if (!_isObject(file))
+            return [];
+        const offers = [];
+        if (file.state === "queued" || isActive(file.state))
+            offers.push({ action: "skip", label: "Skip" });
+        if (file.extraSlot !== true && stalledFor(file, options?.now, options?.stallMs) > 0) {
+            const name = pool(transfer);
+            const saves = name === "save";
+            let waiting = false;
+            let runningAcross = 0;
+            for (const other of list) {
+                const otherPool = pool(other);
+                for (const otherFile of _files(other)) {
+                    if (!_isObject(otherFile))
+                        continue;
+                    if (otherPool === name && otherFile.state === "queued")
+                        waiting = true;
+                    if ((otherPool === "save") === saves && isActive(otherFile.state))
+                        runningAcross++;
+                }
+            }
+            if (waiting && runningAcross < Math.max(1, Math.floor(_number(options?.maxParallel, maxParallel))))
+                offers.push({ action: "now", label: nowLabel(transfer.kind) });
+        }
+        return offers;
+    }
+
+    // ---- What a file says ----
+
+    // A file's row → { name (plain, for the screen), text, bar }. `bar`: null (none), or
+    // { kind, value } for the public ProgressBar: "normal" while running (-1 while its size is
+    // unknown), "success" full when sent or saved, "danger" full when failed; none when
+    // queued, skipped, cancelled or left.
+    function fileRow(transfer, file, now, stall) {
+        if (!_isObject(file))
+            return { name: "", text: "", bar: null };
+        const name = TaildropRules.displayName(file.name);
+        const size = _number(file.size, -1);
+        const bytes = Math.max(0, _number(file.bytes, 0));
+        const state = String(file.state ?? "");
+        if (isActive(state)) {
+            const minutes = stalledFor(file, now, stall);
+            const percent = TaildropRules.percent(bytes, size);
+            const text = minutes > 0 ? "No progress for " + minutes + " min"
+                : percent >= 0 ? percent + " %" : transfer?.kind === "save" ? "Saving…" : "Sending…";
+            return { name: name, text: text, bar: { kind: "normal", value: size > 0 ? Math.min(1, bytes / size) : -1 } };
+        }
+        if (state === "sent")
+            return { name: name, text: "Sent", bar: { kind: "success", value: 1 } };
+        if (state === "saved") {
+            const savedAs = TaildropRules.displayName(file.savedAs ?? "");
+            return { name: name, text: savedAs !== "" && savedAs !== name ? "Saved as " + savedAs : "Saved", bar: { kind: "success", value: 1 } };
+        }
+        if (state === "failed")
+            return { name: name, text: TaildropRules.displayName(file.reason ?? "") || "Failed", bar: { kind: "danger", value: 1 } };
+        const words = { queued: "Queued", skipped: "Skipped", cancelled: "Cancelled", left: "Left waiting · name taken" };
+        return { name: name, text: words[state] ?? "", bar: null };
+    }
+
+    // ---- A transfer ----
+
+    // A transfer's counts and bytes → { count, queued, running, ended, sent, saved, left,
+    // failed, skipped, cancelled, position (the file being worked on, 1-based, as in "Saving
+    // 2 of 5"), bytes, size, fraction }. Bytes count the files that can still arrive or have:
+    // queued, running, sent, saved (a done file counts whole); fraction is -1 while one of
+    // them has no known size.
+    function totals(transfer) {
+        const result = { count: 0, queued: 0, running: 0, ended: 0, sent: 0, saved: 0, left: 0, failed: 0, skipped: 0, cancelled: 0,
+                         position: 0, bytes: 0, size: 0, fraction: -1 };
+        let unknown = false;
+        let counted = 0;
+        for (const file of _files(transfer)) {
+            if (!_isObject(file))
+                continue;
+            result.count++;
+            const state = String(file.state ?? "");
+            if (state === "queued")
+                result.queued++;
+            else if (isActive(state))
+                result.running++;
+            else if (Object.prototype.hasOwnProperty.call(result, state) && isEnded(state))
+                result[state]++;
+            if (isEnded(state))
+                result.ended++;
+            if (!(state === "queued" || isActive(state) || state === "sent" || state === "saved"))
+                continue;
+            counted++;
+            const size = _number(file.size, -1);
+            if (size < 0) {
+                unknown = true;
+                continue;
+            }
+            result.size += size;
+            result.bytes += state === "sent" || state === "saved" ? size : Math.min(size, Math.max(0, _number(file.bytes, 0)));
+        }
+        result.position = result.count === 0 ? 0 : Math.min(result.count, result.ended + 1);
+        if (!unknown && counted > 0)
+            result.fraction = result.size > 0 ? Math.max(0, Math.min(1, result.bytes / result.size))
+                : (result.sent + result.saved === counted ? 1 : 0);
+        return result;
+    }
+
+    // running (a file queued or running) | cancelled | failed (a file failed) | done
+    function transferState(transfer) {
+        const count = totals(transfer);
+        if (count.queued + count.running > 0)
+            return "running";
+        if (count.cancelled > 0)
+            return "cancelled";
+        return count.failed > 0 ? "failed" : "done";
+    }
+
+    // A transfer's title line: "To laptop · 3 files", "Saving 2 files"
+    function transferTitle(transfer) {
+        const count = _files(transfer).length;
+        if (transfer?.kind === "save")
+            return "Saving " + _filesWord(count);
+        return "To " + TaildropRules.displayName(transfer?.targetName ?? "") + " · " + _filesWord(count);
+    }
+
+    // A transfer's state line: "Cancelled" after Cancel, else "" (its files say the rest)
+    function transferText(transfer) {
+        return transferState(transfer) === "cancelled" ? "Cancelled" : "";
+    }
+
+    // A transfer's buttons → [{ action: "cancel" | "clear", label }]: Cancel while running,
+    // Clear once it ended
+    function transferOffers(transfer) {
+        if (!_isObject(transfer))
+            return [];
+        return transferState(transfer) === "running" ? [{ action: "cancel", label: "Cancel" }] : [{ action: "clear", label: "Clear" }];
+    }
+
+    // The list as kept: every running transfer, and the newest maxEndedKept that ended
+    // (`transfers` newest first)
+    function kept(transfers) {
+        let ended = 0;
+        return _list(transfers).filter(transfer => transferState(transfer) === "running" || ++ended <= maxEndedKept);
+    }
+
+    // ---- The bar popup ----
+
+    // Whether the bar popup shows its files in a second panel: more than 2 files in all in the
+    // transfers it shows — running, or ended and not cleared from the popup (`popupCleared`)
+    // — sends to every device and saves together
+    function popupSplit(transfers) {
+        let count = 0;
+        for (const transfer of _list(transfers))
+            if (transferState(transfer) === "running" || transfer.popupCleared !== true)
+                count += _files(transfer).filter(file => _isObject(file)).length;
+        return count > 2;
+    }
+
+    // ---- Saving one file ----
+
+    // The save script for ONE file, run AS THE USER (never through pkexec) with sh -c and its
+    // values as arguments (never in the script's text): $1 curl, $2 the LocalAPI socket, $3 the
+    // conflict policy, $4 the folder, $5 the escaped name, $6 the name to save as. The folder
+    // must be a real directory (not a link) that this user owns and may write. The file is
+    // fetched from the LocalAPI (GET files/<name>, operator only) into a private staging
+    // directory inside the folder (mktemp, 700), then moved into place by rename — `mv -T` never
+    // into a directory, `-n` never over an existing file unless the policy is "overwrite" (a
+    // rename replaces a link itself, never what it points to) — and only then deleted from
+    // Tailscale's inbox (DELETE files/<name>), as `tailscale file get` does. "skip" leaves a
+    // file whose name is taken waiting. No time limit: the user stops a file that does not move.
+    // While the fetch runs, "progress\t<bytes>" each time the staging copy's size changed,
+    // looked at once a second; then one line: saved, saved-kept (saved, the inbox copy not
+    // deleted), left, failed; "error" for the folder.
+    readonly property string saveFileScript: [
+        "set -u",
+        "curl=$1; socket=$2; policy=$3; dir=$4; escaped=$5; name=$6",
+        "child=''; watcher=''",
+        "case $dir in /*) ;; *) printf 'error\\tnot-absolute\\n'; exit 3 ;; esac",
+        "if [ -L \"$dir\" ] || [ ! -d \"$dir\" ]; then printf 'error\\tnot-a-folder\\n'; exit 3; fi",
+        "[ -O \"$dir\" ] || { printf 'error\\tnot-yours\\n'; exit 3; }",
+        "[ -w \"$dir\" ] || { printf 'error\\tnot-writable\\n'; exit 3; }",
+        "staging=$(mktemp -d -p \"$dir\" .tailscale-receiving.XXXXXX) || { printf 'error\\tno-staging\\n'; exit 3; }",
+        "case $staging in \"$dir\"/.tailscale-receiving.??????) ;; *) printf 'error\\tno-staging\\n'; exit 3 ;; esac",
+        // A TERM (Skip, Cancel, the module ending it) first stops the fetch and the watcher,
+        // then removes the staging directory: nothing can recreate a file in it afterwards
+        "stop() { if [ -n \"$1\" ]; then kill \"$1\" 2> /dev/null; wait \"$1\" 2> /dev/null; fi; }",
+        "cleanup() { stop \"$watcher\"; stop \"$child\"; rm -rf -- \"$staging\"; }",
+        "trap cleanup EXIT",
+        "trap 'exit 143' TERM INT HUP",
+        "base=http://local-tailscaled.sock/localapi/v0/files/",
+        "case $name in '' | .* | -* | */*) printf 'failed\\t%s\\tbad-name\\n' \"$name\"; exit 0 ;; esac",
+        "if [ \"$policy\" = skip ] && { [ -e \"$dir/$name\" ] || [ -L \"$dir/$name\" ]; }; then printf 'left\\t%s\\n' \"$name\"; exit 0; fi",
+        "\"$curl\" -sS --fail --unix-socket \"$socket\" -o \"$staging/part\" \"$base$escaped\" > /dev/null 2>&1 &",
+        "child=$!",
+        // The watcher sleeps in the background and waits for it, so that its TERM is taken at
+        // once and takes the sleep with it
+        "( tick=''; last=''",
+        "  trap 'if [ -n \"$tick\" ]; then kill \"$tick\" 2> /dev/null; fi; exit 0' TERM",
+        "  while :; do",
+        "    size=$(wc -c 2> /dev/null < \"$staging/part\" | tr -d ' \\t')",
+        "    case $size in '' | *[!0-9]*) ;; *) if [ \"$size\" != \"$last\" ]; then printf 'progress\\t%s\\n' \"$size\"; last=$size; fi ;; esac",
+        "    sleep 1 & tick=$!; wait \"$tick\"; tick=''",
+        "  done ) &",
+        "watcher=$!",
+        "wait \"$child\"; status=$?; child=''",
+        "stop \"$watcher\"; watcher=''",
+        "if [ \"$status\" -ne 0 ]; then printf 'failed\\t%s\\tfetch\\n' \"$name\"; exit 0; fi",
+        "final=''",
+        "case $policy in",
+        "  overwrite) mv -f -T -- \"$staging/part\" \"$dir/$name\" 2> /dev/null && final=$name ;;",
+        "  skip) mv -n -T -- \"$staging/part\" \"$dir/$name\" 2> /dev/null; [ -e \"$staging/part\" ] || final=$name ;;",
+        "  *) case $name in ?*.*) stem=${name%.*}; ext=.${name##*.} ;; *) stem=$name; ext='' ;; esac",
+        "     i=0; candidate=$name",
+        "     while [ $i -lt 100 ]; do",
+        "       [ $i -gt 0 ] && candidate=\"$stem ($i)$ext\"",
+        "       if [ ! -e \"$dir/$candidate\" ] && [ ! -L \"$dir/$candidate\" ]; then",
+        "         mv -n -T -- \"$staging/part\" \"$dir/$candidate\" 2> /dev/null",
+        "         [ -e \"$staging/part\" ] || { final=$candidate; break; }",
+        "       fi",
+        "       i=$((i + 1))",
+        "     done ;;",
+        "esac",
+        "if [ -z \"$final\" ]; then",
+        "  rm -f -- \"$staging/part\"",
+        "  if [ \"$policy\" = skip ]; then printf 'left\\t%s\\n' \"$name\"; else printf 'failed\\t%s\\tnot-placed\\n' \"$name\"; fi",
+        "  exit 0",
+        "fi",
+        "if \"$curl\" -sS --fail --unix-socket \"$socket\" -X DELETE \"$base$escaped\" > /dev/null 2>&1; then printf 'saved\\t%s\\t%s\\n' \"$name\" \"$final\"",
+        "else printf 'saved-kept\\t%s\\t%s\\n' \"$name\" \"$final\"; fi",
+        "exit 0"
+    ].join("\n")
+
+    // One file's save argv. `options` { curl, socket, policy, folder, file: { escaped, saveAs }
+    // (an entry of TaildropRules.parseWaiting) } → { ok, error, argv }
+    function saveFileArgv(options) {
+        const curl = typeof options?.curl === "string" ? options.curl : "";
+        const socket = typeof options?.socket === "string" ? options.socket : "";
+        const policy = options?.policy;
+        const folder = TaildropRules.cleanFolder(options?.folder);
+        const file = options?.file;
+        if (!curl.startsWith("/") || !socket.startsWith("/") || curl.length > 1024 || socket.length > 1024)
+            return { ok: false, error: "Needs curl", argv: [] };
+        if (!TaildropRules.conflictPolicies.includes(policy))
+            return { ok: false, error: "Bad setting", argv: [] };
+        if (TaildropRules.folderProblem(folder) !== "")
+            return { ok: false, error: "Folder not usable", argv: [] };
+        if (!_isObject(file))
+            return { ok: false, error: "Nothing waiting", argv: [] };
+        if (typeof file.escaped !== "string" || file.escaped === "" || file.escaped === "." || file.escaped === ".." || /[\/\u0000-\u001f]/.test(file.escaped)
+                || typeof file.saveAs !== "string" || TaildropRules.safeReceivedName(file.saveAs) !== file.saveAs)
+            return { ok: false, error: "Bad file name", argv: [] };
+        return { ok: true, error: "", argv: ["sh", "-c", saveFileScript, "sh", curl, socket, policy, folder, file.escaped, file.saveAs] };
+    }
+
+    // One line of the save's output → null (not one of its lines), or
+    //   { kind: "progress", bytes }
+    //   { kind: "error", error }  the folder's problem
+    //   { kind: "outcome", state: saved | left | failed, rawName, name, savedAs, path, kept
+    //     (the inbox copy not deleted), reason }
+    function parseSaveLine(line, folder) {
+        const folderErrors = {
+            "not-absolute": "Folder not usable", "not-a-folder": "Folder not found", "not-yours": "Not your folder",
+            "not-writable": "Folder not writable", "no-staging": "Can't write here"
+        };
+        const reasons = { "bad-name": "Bad name", fetch: "Not fetched", "not-placed": "No free name" };
+        const parts = String(line ?? "").replace(/\r?\n$/, "").split("\t");
+        const outcome = (state, fields) => Object.assign({ kind: "outcome", state: state, rawName: parts[1], name: TaildropRules.displayName(parts[1]),
+                                                           savedAs: "", path: "", kept: true, reason: "" }, fields);
+        switch (parts[0]) {
+        case "progress":
+            return parts.length === 2 && /^[0-9]{1,15}$/.test(parts[1]) ? { kind: "progress", bytes: Number(parts[1]) } : null;
+        case "error":
+            return parts.length >= 2 ? { kind: "error", error: folderErrors[parts[1]] ?? "Folder not usable" } : null;
+        case "saved":
+        case "saved-kept":
+            if (parts.length < 3 || parts[2] === "")
+                return null;
+            return outcome("saved", { savedAs: TaildropRules.displayName(parts[2]), path: TaildropRules.cleanFolder(folder) + "/" + parts[2],
+                                      kept: parts[0] === "saved-kept" });
+        case "left":
+            return parts.length >= 2 ? outcome("left", { reason: "name taken" }) : null;
+        case "failed":
+            return parts.length >= 2 ? outcome("failed", { reason: reasons[parts[2]] ?? "Failed" }) : null;
+        }
+        return null;
+    }
+}
