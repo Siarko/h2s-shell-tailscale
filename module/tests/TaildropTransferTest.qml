@@ -5,7 +5,7 @@ import ".."
 // TaildropTransferRules: every file state's buttons and words (a send's "Send now", a save's
 // "Fetch now"), the stall line's times, the scheduler's pools, extra slots, limit across
 // pools and same-name rule, late answers, a transfer's totals and lines, the popup's split,
-// a send file's bus entry (its own run and peer only), why a send failed, a send's page line,
+// which bus entry is whose (its own run and peer only, never across files), why a send failed, a send's page line,
 // which view shows it, the popup row's view of it, the per-file save argv and its output lines.
 TestCase {
     id: suite
@@ -283,21 +283,50 @@ TestCase {
     function sending() {
         const entry = (id, peerId, name, started, extra) => Object.assign({ id: id, peerId: peerId, name: name, started: started, size: 1000, sent: 0,
                                                                             finished: false, succeeded: false }, extra ?? {});
-        const running = file("a.bin", "running", { runStartedAt: suite.now, busId: "" });
         const old = entry("e-old", "laptop", "a.bin", suite.now - 60000, { sent: 900 });
         const mine = entry("e1", "laptop", "a.bin", suite.now + 50, { sent: 100 });
         const other = entry("e2", "phone", "a.bin", suite.now + 80, { sent: 700 });
-        same(rules.busEntry([old, mine, other], "laptop", running, [])?.id, "e1", "its own run's entry, for its own peer");
-        same(rules.busEntry([old, other], "laptop", running, []), null, "an earlier run's entry, or another device's, never counts");
-        same(rules.busEntry([entry("e3", "laptop", "a.bin", suite.now - 800)], "laptop", running, [])?.id, "e3",
+        const runningOn = (id, target, extra) => send(id, target, [file("a.bin", "running", Object.assign({ runStartedAt: suite.now, busId: "" }, extra ?? {}))]);
+        same(rules.assignBus([old, mine, other], [runningOn("t1", "laptop")]), { "t1/0": "e1" }, "its own run's entry, for its own peer");
+        same(rules.assignBus([old, other], [runningOn("t1", "laptop")]), {}, "an earlier run's entry, or another device's, never counts");
+        same(rules.assignBus([old, mine, other], [runningOn("t2", "phone"), runningOn("t1", "laptop")]), { "t1/0": "e1", "t2/0": "e2" },
+             "two devices at once: each its own peer's entry");
+        same(rules.assignBus([entry("e3", "laptop", "a.bin", suite.now - 800)], [runningOn("t1", "laptop")]), { "t1/0": "e3" },
              "Started cut to whole seconds: up to busSlackMs before the run counts");
-        same(rules.busEntry([mine], "laptop", running, ["e1"]), null, "an entry another file holds is not taken");
-        same(rules.busEntry([mine, entry("e4", "laptop", "a.bin", suite.now + 900)], "laptop", Object.assign({}, running, { busId: "e1" }), [])?.id, "e1",
-             "once matched, only its own entry");
-        same(rules.busEntry([mine], "laptop", file("b.bin", "running", { runStartedAt: suite.now }), []), null, "another name: none");
-        same(rules.busEntry([mine], "", running, []), null, "no peer: none");
+        same(rules.assignBus([mine], [send("t1", "laptop", [file("a.bin", "running", { runStartedAt: suite.now, busId: "e1" })]), runningOn("t2", "laptop")]), {},
+             "an entry a file holds is never given to another");
+        same(rules.assignBus([mine], [send("t1", "laptop", [file("b.bin", "running", { runStartedAt: suite.now })])]), {}, "another name: none");
+        same(rules.assignBus([entry("e4", "laptop", "a.bin", suite.now, { finished: true, succeeded: true, sent: 1000 })], [runningOn("t1", "laptop")]), {},
+             "a running file never takes a finished entry it did not see run");
+        // A short /a/x.txt ends before its bus lines are seen; /b/x.txt to the same device
+        // starts within busSlackMs and holds: a's entry stays a's, b takes only its own
+        const shortThenHeld = [send("t1", "laptop", [file("x.txt", "sent", { path: "/a/x.txt", runStartedAt: suite.now, endedAt: suite.now + 300 }),
+                                                      file("x.txt", "running", { path: "/b/x.txt", runStartedAt: suite.now + 400 })])];
+        const entryA = entry("ea", "laptop", "x.txt", suite.now - 500, { size: 10, sent: 0 });
+        const entryAdone = entry("ea", "laptop", "x.txt", suite.now - 500, { size: 10, sent: 10, finished: true, succeeded: true });
+        const entryB = entry("eb", "laptop", "x.txt", suite.now, { size: 5000, sent: 0 });
+        same(rules.assignBus([entryA], shortThenHeld), { "t1/0": "ea" }, "the ended short run takes its late entry (not finished yet)");
+        same(rules.assignBus([entryAdone], shortThenHeld), { "t1/0": "ea" }, "… or finished: never the held run");
+        same(rules.assignBus([entryAdone, entryB], shortThenHeld), { "t1/0": "ea", "t1/1": "eb" }, "… and the held run takes its own");
+        same(rules.assignBus([entryB, entryA], shortThenHeld), { "t1/0": "ea", "t1/1": "eb" }, "… in whatever order the bus lists them");
+        same(rules.assignBus([entryB], [send("t1", "laptop", [file("x.txt", "skipped", { runStartedAt: suite.now - 5000, endedAt: suite.now - 2000 }),
+                                                             file("x.txt", "running", { runStartedAt: suite.now })])]), { "t1/1": "eb" },
+             "an ended file never takes an entry that started after it ended");
+        same(rules.assignBus([entryB], [send("t1", "laptop", [file("x.txt", "queued", { runStartedAt: 0 })])]), {}, "a file that never ran: none");
         same(rules.mergeOutgoing([old, mine], [Object.assign({}, mine, { sent: 500 }), other]).map(item => item.id + ":" + item.sent),
              ["e-old:900", "e1:500", "e2:700"], "the bus's entries merged by id, the newest data kept");
+
+        const stuck = file("a.bin", "running", { progressAt: suite.now });
+        assertEqual(rules.stalledFor(stuck, suite.now + 10 * minute, undefined, false), 0, "progress not readable (the event stream down, no curl): never stalled");
+        assertEqual(rules.stalledFor(stuck, suite.now + 10 * minute, undefined, true), 10, "… readable: stalled");
+        same(rules.fileRow(send("t1", "laptop", [stuck]), file("a.bin", "running", { progressAt: suite.now, bytes: 400 }), suite.now + 10 * minute, undefined, false),
+             { name: "a.bin", text: "Sending…", bar: { kind: "normal", value: -1 } }, "… the row says \"Sending…\", a bar of unknown length, no old percent");
+        same(rules.fileOffers([send("t1", "laptop", [stuck, file("b.bin", "queued")])], "t1/0", { now: suite.now + 10 * minute, progressKnown: false }).map(offer => offer.action),
+             ["skip"], "… Skip only, no \"Send now\"");
+        same(rules.sendButton({ name: "laptop", available: true }, 2), { label: "Send to laptop", available: true }, "Send: to the device, files chosen");
+        same(rules.sendButton({ name: "laptop", available: true }, 0), { label: "Send to laptop", available: false }, "… nothing chosen (they moved into the transfer): off");
+        same(rules.sendButton({ name: "laptop", available: false }, 2).available, false, "… an offline device: off");
+        same(rules.sendButton(null, 2), { label: "Send", available: false }, "… no device: off");
 
         same(rules.sendReason({ ok: false, failedToStart: true, code: -1, stderr: "", error: "" }), rules.notStarted, "a program that cannot start: the sentence");
         same(rules.sendReason({ ok: false, failedToStart: false, code: -1, stderr: "", error: "argv" }), rules.notStarted, "… one the runner would not run as well");

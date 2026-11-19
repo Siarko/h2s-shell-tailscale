@@ -118,6 +118,14 @@ TestCase {
         assertEqual(rules.percent(2000, 4000), 50, "50 %");
         assertEqual(rules.percent(10, -1), -1, "size unknown: no percentage");
         same(rules.notifyFiles("not json"), { files: false, initial: false, waiting: null, incoming: null, outgoing: null }, "garbage: nothing");
+        {
+            const stamp = i => new Date(Date.UTC(2026, 10, 16, 10, 0, 0) + i * 1000).toISOString();
+            const many = Array.from({ length: 600 }, (_, i) => ({ ID: "e" + i, PeerID: "p", Name: "f" + i, Started: stamp(i), DeclaredSize: 1, Sent: 1, Finished: true, Succeeded: true }));
+            const kept = rules.notifyFiles({ OutgoingFiles: many }).outgoing;
+            same([kept.length, kept[0].id, kept[kept.length - 1].id], [512, "e88", "e599"], "600 sends since the daemon started: the newest 512 kept (a new run still matches)");
+            const shuffled = rules.notifyFiles({ OutgoingFiles: [many[5], many[2], many[9]] }).outgoing;
+            same(shuffled.map(item => item.id), ["e2", "e5", "e9"], "… in the order they started");
+        }
         same(rules.notifyFiles({ IncomingFiles: [null, 5, { Name: "" }, { Name: "a", DeclaredSize: "x" }] }).incoming.map(item => [item.name, item.size]), [["a", -1]],
              "odd entries dropped, odd fields defaulted");
     }

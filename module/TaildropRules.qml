@@ -260,11 +260,15 @@ Singleton {
         }
         const outgoing = _get(raw, "OutgoingFiles");
         if (Array.isArray(outgoing)) {
-            result.outgoing = outgoing.slice(0, 512).filter(item => _isObject(item)).map(item => ({
+            // The daemon keeps every send since it started: the newest 512 by Started (the
+            // newest are the ones still running), in that order
+            result.outgoing = outgoing.filter(item => _isObject(item)).map((item, order) => ({
                 id: _string(_get(item, "ID"), 128), peerId: _string(_get(item, "PeerID"), 128), name: _string(_get(item, "Name"), 1024),
                 started: _time(_get(item, "Started")), size: _number(_get(item, "DeclaredSize"), -1), sent: _number(_get(item, "Sent"), 0),
-                finished: _get(item, "Finished") === true, succeeded: _get(item, "Succeeded") === true
-            })).filter(item => item.name !== "");
+                finished: _get(item, "Finished") === true, succeeded: _get(item, "Succeeded") === true, order: order
+            })).filter(item => item.name !== "").sort((left, right) => (left.started - right.started) || (left.order - right.order)).slice(-512)
+                .map(item => ({ id: item.id, peerId: item.peerId, name: item.name, started: item.started, size: item.size, sent: item.sent,
+                                finished: item.finished, succeeded: item.succeeded }));
         }
         result.files = result.waiting !== null || result.incoming !== null || result.outgoing !== null;
         return result;

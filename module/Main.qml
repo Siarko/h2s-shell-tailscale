@@ -225,7 +225,7 @@ QtObject {
                 transfers: drop.transfers.map(transfer => ({
                     id: transfer.id, kind: transfer.kind, state: transfer.checking ? "checking" : TaildropTransferRules.transferState(transfer),
                     files: transfer.files.map(file => file.state),
-                    stalled: transfer.files.filter(file => TaildropTransferRules.stalledFor(file, now, drop.stallMs) > 0).length
+                    stalled: transfer.files.filter(file => TaildropTransferRules.stalledFor(file, now, drop.stallMs, drop.progressKnown) > 0).length
                 })),
                 waitingCount: drop.waitingCount, busWaiting: drop.busWaiting,
                 incoming: drop.incoming.length, saved: drop.saved.map(item => item.outcome), saveError: drop.saveError !== "",

@@ -150,6 +150,9 @@ QtObject {
     property int maxParallel: TaildropTransferRules.maxParallel
     // The time the views judge a stall by, moved by _clock while a file runs
     property real now: Date.now()
+    // Whether a send's progress can be read now: the event stream is up (none without curl).
+    // While it is not, no file reads as stalled (TaildropTransferRules.stalledFor)
+    readonly property bool progressKnown: client?.streamUp === true
     property int _transferSerial: 0
     property int _fileToken: 0
     // The runner's handle per running file ({ <file key>: { token, handle } }; not shown)
@@ -366,10 +369,14 @@ QtObject {
             id: "send-" + (++_transferSerial), kind: "send", targetId: device.id, targetName: device.name, targetArgument: device.argument,
             origin: origin, checking: true, message: "", pageCleared: false, popupCleared: false,
             files: paths.map(path => ({ name: TaildropRules.baseName(path), path: path, size: -1, bytes: 0, state: "queued", progressAt: 0, token: 0,
-                                        extraSlot: false, reason: "", problem: "", busId: "", runStartedAt: 0 }))
+                                        extraSlot: false, reason: "", problem: "", busId: "", runStartedAt: 0, endedAt: 0 }))
         }));
         const ids = made.map(transfer => transfer.id);
         transfers = TaildropTransferRules.kept(made.slice().reverse().concat(transfers));
+        // The page's files move into the transfer: a second click has nothing to send again.
+        // Those the check refuses come back to the list
+        if (!request)
+            chosen = [];
         // Only for a clear message (the CLI opens the files itself, as this user)
         client._run(TaildropRules.checkArgv(paths), TaildropRules.checkLimitMs, result => {
             const checked = TaildropRules.parseCheck(result.stdout, paths);
@@ -382,6 +389,10 @@ QtObject {
                         : Object.assign({}, file, { state: "failed", reason: checked[index].problem, problem: checked[index].problem }));
                     return { checking: false, files: files, message: files.some(file => file.problem === "") ? "" : "Nothing to send" };
                 });
+            }
+            if (!request) {
+                const back = paths.filter((path, index) => !checked[index].ok && !chosen.includes(path));
+                chosen = chosen.concat(back).slice(0, TaildropRules.maxFiles);
             }
             _pump();
         });
@@ -408,7 +419,7 @@ QtObject {
         const token = ++_fileToken;
         const command = TailscaleRules.commandFor("fileCp", TaildropRules.sendCommandArgs([file.path], { argument: transfer.targetArgument }));
         if (!command.ok || client.tailscalePath === "") {
-            _changeFile(transfer.id, place.index, { state: "failed", token: token, reason: TaildropTransferRules.notStarted });
+            _changeFile(transfer.id, place.index, { state: "failed", token: token, reason: TaildropTransferRules.notStarted, endedAt: Date.now() });
             Qt.callLater(root._pump);
             return;
         }
@@ -429,12 +440,9 @@ QtObject {
         if (!TaildropTransferRules.answerCounts(file, token, result.ok ? "sent" : "failed"))
             return;
         if (result.ok) {
-            _changeFile(id, index, { state: "sent", bytes: Math.max(0, file.size) });
-            // The page's list loses what it sent
-            if (transfer.origin === "page")
-                chosen = chosen.filter(path => path !== file.path);
+            _changeFile(id, index, { state: "sent", bytes: Math.max(0, file.size), endedAt: Date.now() });
         } else {
-            _changeFile(id, index, { state: "failed", reason: TaildropTransferRules.sendReason(result) });
+            _changeFile(id, index, { state: "failed", reason: TaildropTransferRules.sendReason(result), endedAt: Date.now() });
         }
         _pump();
     }
@@ -456,7 +464,8 @@ QtObject {
                 _kill(id, index);
         });
         _change(id, current => ({ checking: false, message: message,
-                                  files: current.files.map(file => TaildropTransferRules.isEnded(file.state) ? file : Object.assign({}, file, { state: state })) }));
+                                  files: current.files.map(file => TaildropTransferRules.isEnded(file.state) ? file
+                                      : Object.assign({}, file, { state: state, endedAt: TaildropTransferRules.isActive(file.state) ? Date.now() : 0 })) }));
         return true;
     }
 
@@ -469,7 +478,7 @@ QtObject {
         if (file === null || !(file.state === "queued" || TaildropTransferRules.isActive(file.state)))
             return false;
         _kill(transfer.id, index);
-        _changeFile(transfer.id, index, { state: "skipped" });
+        _changeFile(transfer.id, index, { state: "skipped", endedAt: TaildropTransferRules.isActive(file.state) ? Date.now() : 0 });
         _pump();
         return true;
     }
@@ -479,7 +488,7 @@ QtObject {
     function nowFile(transferId, index) {
         const key = TaildropTransferRules.fileKey(String(transferId ?? ""), index);
         const offers = TaildropTransferRules.fileOffers(transfers.filter(transfer => transfer.checking !== true), key,
-                                                        { now: Date.now(), stallMs: stallMs, maxParallel: maxParallel });
+                                                        { now: Date.now(), stallMs: stallMs, maxParallel: maxParallel, progressKnown: progressKnown });
         if (!offers.some(offer => offer.action === "now"))
             return false;
         _changeFile(String(transferId), index, { extraSlot: true });
@@ -494,15 +503,16 @@ QtObject {
         return stopped;
     }
 
-    // Cancel every running send → true when one was running
-    function cancelSend() {
-        return _stopSends("");
+    // Cancel every running send (`origin` given: only the sends that view started, as the
+    // page's Cancel) → true when one was running
+    function cancelSend(origin) {
+        return _stopSends("", origin);
     }
 
-    function _stopSends(message) {
+    function _stopSends(message, origin) {
         let stopped = false;
         for (const transfer of transfers.slice())
-            if (transfer.kind === "send")
+            if (transfer.kind === "send" && (origin === undefined || transfer.origin === origin))
                 stopped = _endTransfer(transfer.id, "cancelled", message) || stopped;
         _pump();
         return stopped;
@@ -525,39 +535,54 @@ QtObject {
                 dismissTransfer(transfer.id, view);
     }
 
-    // The bus's progress for the running send files: bytes, size, and when they last grew
+    // The bus's progress for the running send files: bytes, size, and when they last grew.
+    // Which entry is whose: TaildropTransferRules.assignBus (an ended file takes its own
+    // entry too, so that the next run of its name never does)
     function _applyProgress() {
-        const claimed = [];
-        for (const transfer of transfers)
-            for (const file of transfer.files)
-                if (file.busId !== "" && file.busId !== undefined)
-                    claimed.push(file.busId);
+        const assigned = TaildropTransferRules.assignBus(_outgoing, transfers);
         const at = Date.now();
         let changed = false;
         const next = transfers.map(transfer => {
             if (transfer.kind !== "send")
                 return transfer;
             let touched = false;
-            const files = transfer.files.map(file => {
-                if (!TaildropTransferRules.isActive(file.state))
+            const files = transfer.files.map((file, index) => {
+                const key = TaildropTransferRules.fileKey(transfer.id, index);
+                const busId = file.busId !== "" ? file.busId : (assigned[key] ?? "");
+                if (busId === "")
                     return file;
-                const entry = TaildropTransferRules.busEntry(_outgoing, transfer.targetId, file, claimed);
+                if (!TaildropTransferRules.isActive(file.state)) {
+                    if (busId === file.busId)
+                        return file;
+                    touched = true;
+                    return Object.assign({}, file, { busId: busId });
+                }
+                const entry = _outgoing.find(item => item.id === busId) ?? null;
                 if (entry === null)
                     return file;
-                if (file.busId === "")
-                    claimed.push(entry.id);
                 const size = entry.size > 0 ? entry.size : file.size;
                 const moved = TaildropTransferRules.progressed(file, entry.finished && entry.succeeded ? size : entry.sent, at);
-                if (entry.id === file.busId && size === file.size && moved.bytes === file.bytes && moved.progressAt === file.progressAt)
+                if (busId === file.busId && size === file.size && moved.bytes === file.bytes && moved.progressAt === file.progressAt)
                     return file;
                 touched = true;
-                return Object.assign({}, file, { busId: entry.id, size: size, bytes: moved.bytes, progressAt: moved.progressAt });
+                return Object.assign({}, file, { busId: busId, size: size, bytes: moved.bytes, progressAt: moved.progressAt });
             });
             changed = changed || touched;
             return touched ? Object.assign({}, transfer, { files: files }) : transfer;
         });
         if (changed)
             transfers = next;
+    }
+
+    // Progress readable again (the event stream back): the running sends' time without
+    // progress counts from now — nothing was seen while it was down
+    onProgressKnownChanged: {
+        if (!progressKnown)
+            return;
+        const at = Date.now();
+        transfers = transfers.map(transfer => transfer.kind !== "send" ? transfer : Object.assign({}, transfer, {
+            files: transfer.files.map(file => TaildropTransferRules.isActive(file.state) ? Object.assign({}, file, { progressAt: at }) : file)
+        }));
     }
 
     // The clock the stall line reads; runs while a file runs

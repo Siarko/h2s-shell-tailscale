@@ -39,6 +39,8 @@ ColumnLayout {
             keys.push(transfer.id, ...transfer.files.map((file, index) => TaildropTransferRules.fileKey(transfer.id, index)));
         return keys;
     }
+    readonly property bool _pageRunning: _sends.some(transfer => transfer.origin === "page" && (transfer.checking === true || TaildropTransferRules.transferState(transfer) === "running"))
+    readonly property var _sendButton: TaildropTransferRules.sendButton(taildrop?.target ?? null, taildrop?.chosen.length ?? 0)
     readonly property bool _anyEnded: _sends.some(transfer => transfer.checking !== true && TaildropTransferRules.transferState(transfer) !== "running")
 
     visible: taildrop !== null && client.cli === "present"
@@ -207,15 +209,15 @@ ColumnLayout {
         spacing: 8
         SmallButton {
             objectName: "taildropSend"
-            label: root.taildrop?.target ? "Send to " + root.taildrop.target.name : "Send"
-            available: root.taildrop?.target?.available === true && (root.taildrop?.chosen.length ?? 0) > 0
+            label: root._sendButton.label
+            available: root._sendButton.available
             onClicked: root.taildrop.sendFiles()
         }
         SmallButton {
             objectName: "taildropCancel"
-            visible: root.taildrop?.sending ?? false
+            visible: root._pageRunning
             label: "Cancel"
-            onClicked: root.taildrop.cancelSend()
+            onClicked: root.taildrop.cancelSend("page")
         }
         SmallButton {
             objectName: "taildropClear"
@@ -241,11 +243,12 @@ ColumnLayout {
             readonly property var transfer: entry?.transfer ?? null
             readonly property var file: entry !== null && entry.index >= 0 ? entry.transfer.files[entry.index] ?? null : null
             readonly property var line: transfer !== null && file === null ? TaildropTransferRules.sendLine(transfer) : null
-            readonly property var row: file !== null ? TaildropTransferRules.fileRow(transfer, file, root.taildrop?.now ?? 0, root.taildrop?.stallMs) : null
+            readonly property var row: file !== null ? TaildropTransferRules.fileRow(transfer, file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
             // Skip and "Send now", each label with its action
             readonly property var offers: file !== null
                 ? TaildropTransferRules.fileOffers((root.taildrop?.transfers ?? []).filter(item => item.checking !== true), modelData,
-                                                   { now: root.taildrop?.now ?? 0, stallMs: root.taildrop?.stallMs, maxParallel: root.taildrop?.maxParallel })
+                                                   { now: root.taildrop?.now ?? 0, stallMs: root.taildrop?.stallMs, maxParallel: root.taildrop?.maxParallel,
+                                                     progressKnown: root.taildrop?.progressKnown })
                 : []
             Layout.fillWidth: true
             spacing: 0

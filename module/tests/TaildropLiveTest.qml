@@ -332,6 +332,9 @@ TestCase {
             assertEqual(drop(send).inputProblems.length, 2, "… the two refused shown");
             assert(drop(send).sendFiles(), "send starts");
             assertEqual(sends(send).length, 1, "… one transfer");
+            same(drop(send).chosen, [], "… the files moved into it");
+            assert(!drop(send).sendFiles(), "a second click at once: nothing to send again");
+            assertEqual(sends(send).length, 1, "… still one transfer");
         });
         then(send, "sent", () => stateOf(sends(send)[0]) !== "running" && stateOf(sends(send)[0]) !== "checking", () => {
             same(sends(send)[0].files.map(file => file.state), ["sent", "sent", "failed", "failed", "failed", "failed"],
@@ -339,7 +342,7 @@ TestCase {
             same(sends(send)[0].files.slice(2).map(file => file.reason), ["Link", "Folder", "Not readable", "Not found"], "… each with its reason");
             assertEqual(TaildropTransferRules.sendLine(sends(send)[0]).text, "Sent 2 of 6 to peer4", "the page's line counts them");
             same(drop(send).chosen, [send.dir + "/files/link.txt", send.dir + "/files/folder", send.dir + "/files/secret", send.dir + "/files/missing"],
-                 "the sent files leave the list, the refused stay");
+                 "the refused files come back to the list");
             assertEqual(send.failures.length, 0, "no failure notification");
         });
         logs(send, "after the send", () => {

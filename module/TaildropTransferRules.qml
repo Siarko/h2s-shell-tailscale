@@ -16,7 +16,8 @@ import Quickshell
 //
 // A transfer: { id, kind: "send" | "save", targetId, targetName (sends), files, popupCleared }.
 // A file: { name, path (sends), size (-1 unknown), bytes, state, progressAt (the last time
-// bytes grew, or its start), token (its run), extraSlot, reason (failed), savedAs (saved) }.
+// bytes grew, or its start), token (its run), extraSlot, reason (failed), savedAs (saved);
+// sends also busId (the bus entry it took), runStartedAt, endedAt }.
 Singleton {
     id: root
 
@@ -113,9 +114,11 @@ Singleton {
 
     // Whole minutes without progress for a running file, 0 while it is not stalled (moving,
     // queued, ended, or its start unknown). From `stall` (stallMs unless given) on, at least 1:
-    // a shortened stall time still reads as stalled.
-    function stalledFor(file, now, stall) {
-        if (!_isObject(file) || !isActive(file.state))
+    // a shortened stall time still reads as stalled. `known` false: its progress cannot be
+    // read now (a send while the event stream is down, or without curl) — an unknown read is
+    // never "no progress", so 0.
+    function stalledFor(file, now, stall, known) {
+        if (!_isObject(file) || !isActive(file.state) || known === false)
             return 0;
         const since = _number(file.progressAt, 0);
         if (since <= 0)
@@ -191,7 +194,7 @@ Singleton {
     //   Skip        a queued, starting or running file
     //   Send now /  a stalled file without an extra slot yet, when that slot would start a
     //   Fetch now   file of its pool that waits behind it (schedule decides)
-    // `options` { now, stallMs, maxParallel }
+    // `options` { now, stallMs, maxParallel, progressKnown (false: no stall, so no "now") }
     function fileOffers(transfers, key, options) {
         const place = parseKey(key);
         const list = _list(transfers);
@@ -205,7 +208,7 @@ Singleton {
         // Offered when the extra slot would start something now that nothing starts without it
         // — the scheduler itself decides, so a file it would hold back (the same name already
         // going to that device, the limit across pools) never makes the button appear
-        if (file.extraSlot !== true && stalledFor(file, options?.now, options?.stallMs) > 0) {
+        if (file.extraSlot !== true && stalledFor(file, options?.now, options?.stallMs, options?.progressKnown) > 0) {
             const limit = options?.maxParallel;
             const before = schedule(list, limit);
             const withSlot = list.map(item => item !== transfer ? item
@@ -222,13 +225,17 @@ Singleton {
     // { kind, value } for the public ProgressBar: "normal" while running (-1 while its size is
     // unknown), "success" full when sent or saved, "danger" full when failed; none when
     // queued, skipped, cancelled or left.
-    function fileRow(transfer, file, now, stall) {
+    // `known` false: progress cannot be read now — "Sending…" and a bar of unknown length, never
+    // a percent from before or the stall line
+    function fileRow(transfer, file, now, stall, known) {
         if (!_isObject(file))
             return { name: "", text: "", bar: null };
         const name = TaildropRules.displayName(file.name);
         const size = _number(file.size, -1);
         const bytes = Math.max(0, _number(file.bytes, 0));
         const state = String(file.state ?? "");
+        if (isActive(state) && known === false)
+            return { name: name, text: transfer?.kind === "save" ? "Saving…" : "Sending…", bar: { kind: "normal", value: -1 } };
         if (isActive(state)) {
             const minutes = stalledFor(file, now, stall);
             const percent = TaildropRules.percent(bytes, size);
@@ -335,27 +342,54 @@ Singleton {
     // daemon's clock is this machine's, and Started may be cut to whole seconds
     readonly property int busSlackMs: 1000
 
-    // The bus's entry for a running send file (TaildropRules.notifyFiles' outgoing entries) →
-    // the entry, or null. Once a file has one (`busId`) only that entry counts; before, the
-    // newest entry for its peer and name that started with the file's run (`runStartedAt`) and
-    // that no other file took (`claimed`: the bus ids files hold) — so an entry of an earlier,
-    // stopped run of the same name never moves this one, and progress never crosses devices.
-    function busEntry(outgoing, peerId, file, claimed) {
-        if (!_isObject(file) || String(peerId ?? "") === "")
-            return null;
-        const taken = Array.isArray(claimed) ? claimed : [];
-        const own = String(file.busId ?? "");
-        const since = _number(file.runStartedAt, 0) - busSlackMs;
-        let found = null;
-        for (const entry of Array.isArray(outgoing) ? outgoing : []) {
-            if (!_isObject(entry) || entry.peerId !== peerId || entry.name !== file.name)
+    // Which bus entry belongs to which send file → { <file key>: entry id }, for files that
+    // hold none yet (`busId` ""). The bus tells sends apart only by peer and name, and a
+    // file's start time on the bus may be cut to whole seconds, so entries are given out in
+    // order: each entry not held yet (oldest Started first) goes to the oldest file of that
+    // peer and name, without one, whose run started at most busSlackMs after it — a running
+    // file only for an entry not finished (a finished entry it never saw run is an earlier
+    // run's; its own exit says how it ended), an ended file (`endedAt`) only for an entry
+    // that started before it ended. So a short run that ended before its entry was seen
+    // still takes its own entry, and the next run of that name never takes it.
+    function assignBus(outgoing, transfers) {
+        const files = [];
+        const held = [];
+        for (const transfer of _list(transfers)) {
+            if (transfer.kind !== "send")
                 continue;
-            if (own !== "" ? entry.id !== own : (taken.includes(entry.id) || _number(entry.started, 0) < since))
-                continue;
-            if (found === null || _number(entry.started, 0) >= _number(found.started, 0))
-                found = entry;
+            _files(transfer).forEach((file, index) => {
+                if (!_isObject(file))
+                    return;
+                if (String(file.busId ?? "") !== "")
+                    held.push(String(file.busId));
+                else if (_number(file.runStartedAt, 0) > 0 && (isActive(file.state) || _number(file.endedAt, 0) > 0))
+                    files.push({ key: fileKey(transfer.id, index), peerId: String(transfer.targetId ?? ""), file: file });
+            });
         }
-        return found;
+        files.sort((left, right) => _number(left.file.runStartedAt, 0) - _number(right.file.runStartedAt, 0));
+        const entries = (Array.isArray(outgoing) ? outgoing : []).filter(entry => _isObject(entry) && !held.includes(entry.id))
+            .map((entry, order) => ({ entry: entry, order: order }))
+            .sort((left, right) => (_number(left.entry.started, 0) - _number(right.entry.started, 0)) || (left.order - right.order));
+        const result = {};
+        for (const item of entries) {
+            const entry = item.entry;
+            const started = _number(entry.started, 0);
+            const owner = files.find(candidate => !Object.prototype.hasOwnProperty.call(result, candidate.key)
+                && candidate.peerId === entry.peerId && candidate.file.name === entry.name
+                && _number(candidate.file.runStartedAt, 0) - busSlackMs <= started
+                && (isActive(candidate.file.state) ? entry.finished !== true : started <= _number(candidate.file.endedAt, 0)));
+            if (owner)
+                result[owner.key] = entry.id;
+        }
+        return result;
+    }
+
+    // The label and state of the page's Send → { label, available }: "Send to laptop" for an
+    // available device and files chosen; the chosen files move into the transfer at the
+    // click, so a second click has nothing to send again
+    function sendButton(target, chosenCount) {
+        const label = _isObject(target) ? "Send to " + TaildropRules.displayName(target.name ?? "") : "Send";
+        return { label: label, available: _isObject(target) && target.available === true && _number(chosenCount, 0) > 0 };
     }
 
     // The bus's entries kept by the client: `fresh` (one Notify's OutgoingFiles) over `known`,

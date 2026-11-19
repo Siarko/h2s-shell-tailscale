@@ -158,9 +158,10 @@ module has no clock of its own.
 - A Taildrop send runs outside this lock, so Disconnect stays free. Each file is its own
   `file cp` run without a time limit; `TaildropTransferRules.schedule` decides which file
   starts (one per device, more with "Send now", at most 4 across devices). Progress comes
-  from the bus's OutgoingFiles, matched to a file by peer, name and its own run
-  (`TaildropTransferRules.busEntry`); a file that does not move is shown as stalled, never
-  stopped by time.
+  from the bus's OutgoingFiles, each entry given to one file by peer, name and the order of
+  the runs (`TaildropTransferRules.assignBus`); a file that does not move is shown as
+  stalled, never stopped by time — and only while the event stream is up, since without it
+  there is no progress to read.
 - Every command is an argv array built by `commandFor()` or a feature's rules. No shell line.
 - `tailscale up` and `tailscale login` never get flags. Settings go through `tailscale set`.
 - The exit node flag and the route flag are never sent together. Each keeps the other's half of the shared preference.
