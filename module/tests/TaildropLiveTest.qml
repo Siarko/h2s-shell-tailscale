@@ -188,10 +188,10 @@ TestCase {
         return s.section;
     }
     function fileRowOf(s, name) {
-        const label = findAll(sectionOf(s), "taildropSendFile").find(item => item.text === name && shown(item)) ?? null;
+        const label = findAll(sectionOf(s), "taildropFileName").find(item => item.text === name && shown(item)) ?? null;
         if (label === null)
             return null;
-        return { state: inRow(label.parent, "taildropSendFileState")?.text ?? "", skip: inRow(label.parent, "taildropSkip"), now: inRow(label.parent, "taildropNow") };
+        return { state: inRow(label.parent, "taildropFileState")?.text ?? "", skip: inRow(label.parent, "taildropSkip"), now: inRow(label.parent, "taildropNow") };
     }
 
     // Waits until no `tailscale file cp` of this scenario runs (one grep over every environ,
@@ -366,7 +366,7 @@ TestCase {
             same(sends(send)[0].files.map(file => file.state), ["sent", "sent", "failed", "failed", "failed", "failed"],
                  "two sent; the link, the folder, the unreadable and the missing file left out");
             same(sends(send)[0].files.slice(2).map(file => file.reason), ["Link", "Folder", "Not readable", "Not found"], "… each with its reason");
-            assertEqual(TaildropTransferRules.sendLine(sends(send)[0]).text, "Sent 2 of 6 to peer4", "the page's line counts them");
+            same([TaildropTransferRules.totals(sends(send)[0]).sent, TaildropTransferRules.totals(sends(send)[0]).count], [2, 6], "… two of six counted sent");
             same(drop(send).chosen, [send.dir + "/files/link.txt", send.dir + "/files/folder", send.dir + "/files/secret", send.dir + "/files/missing"],
                  "the refused files come back to the list");
             assertEqual(send.failures.length, 0, "no failure notification");
@@ -421,7 +421,7 @@ TestCase {
             assert(!slow.client.busy && !slow.client.entry.busy, "… the entry not busy: other changes are free");
             assert(slow.client.disconnect("user"), "Disconnect meanwhile");
             same(sends(slow).map(transfer => stateOf(transfer)), ["cancelled", "cancelled", "cancelled"], "… ends every send, the queued one too");
-            assertEqual(TaildropTransferRules.sendLine(sends(slow)[0]).text, "Stopped: disconnected", "… said so");
+            assertEqual(TaildropTransferRules.transferText(sends(slow)[0]), "Stopped: disconnected", "… said so");
         });
         then(slow, "disconnected", () => !slow.client.busy && slow.client.status?.backendState === "Stopped", () => {});
         noSendsLeft(slow);
@@ -498,7 +498,7 @@ TestCase {
         then(cancel, "both running", () => sends(cancel)[0].files.every(file => file.state === "running" && file.busId !== ""), () => {
             assert(drop(cancel).cancelTransfer(sends(cancel)[0].id), "Cancel");
             same(sends(cancel)[0].files.map(file => file.state), ["cancelled", "cancelled"], "… both stopped");
-            assertEqual(TaildropTransferRules.sendLine(sends(cancel)[0]).text, "Cancelled", "… said so");
+            assertEqual(TaildropTransferRules.transferText(sends(cancel)[0]), "Cancelled", "… said so");
         });
         noSendsLeft(cancel);
         thenShell(cancel, "killed", "ls \"$1/state/sent\" 2> /dev/null | wc -l", "killed", lines => same(lines, ["0"], "the processes were killed: nothing arrived"));

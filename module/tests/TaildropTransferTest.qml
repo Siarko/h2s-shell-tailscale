@@ -5,7 +5,7 @@ import ".."
 // TaildropTransferRules: every file state's buttons and words (a send's "Send now", a save's
 // "Fetch now"), the stall line's times, the scheduler's pools, extra slots, limit across
 // pools and same-name rule, late answers, a transfer's totals and lines, the popup's split,
-// which bus entry is whose (its own run and peer only, never across files), why a send failed, a send's page line,
+// which bus entry is whose (its own run and peer only, never across files), why a send failed, a transfer's state line, a file still coming in,
 // which view shows it, the popup row's view of it, the per-file save argv and its output lines, a
 // save's progress readable without the event stream, why a save run failed.
 TestCase {
@@ -336,17 +336,24 @@ TestCase {
              "Device can't receive files", "the CLI's refusal, in a few words");
         same(rules.notStarted, "The program could not be started.", "the module's words");
 
-        const line = (files, extra) => rules.sendLine(send("t1", "laptop", files, extra));
-        same(line([file("a", "queued")], { checking: true }), { text: "Checking…", tone: "normal" }, "being checked");
-        same(line([file("a", "running"), file("b", "queued")]).text, "Sending to laptop…", "running");
-        same(line([file("a", "sent"), file("b", "sent")]), { text: "Sent to laptop", tone: "success" }, "all sent");
-        same(line([file("a", "sent"), file("b", "failed", { reason: "Link", problem: "Link" })]), { text: "Sent 1 of 2 to laptop", tone: "warning" }, "one left out: counted");
-        same(line([file("a", "sent"), file("b", "skipped")]).text, "Sent to laptop", "a skipped file: the rest sent");
-        same(line([file("a", "cancelled")]), { text: "Cancelled", tone: "muted" }, "Cancel");
-        same(line([file("a", "cancelled")], { message: "Stopped: disconnected" }).text, "Stopped: disconnected", "… a stop says why");
-        same(line([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }).text, "Nothing to send", "nothing passed the check");
-        same(line([file("a", "failed", { reason: rules.notStarted })]).text, "Not sent", "failed, nothing sent");
-        same(rules.sendLine(null).text, "", "no send: nothing");
+        const line = (files, extra) => rules.transferText(send("t1", "laptop", files, extra));
+        same(line([file("a", "queued")], { checking: true }), "Checking…", "the state line: being checked");
+        same([line([file("a", "running"), file("b", "queued")]), line([file("a", "sent"), file("b", "sent")]), line([file("a", "sent"), file("b", "skipped")])],
+             ["", "", ""], "… running, done, a file skipped: nothing (the files say it)");
+        same(line([file("a", "cancelled")]), "Cancelled", "… Cancel");
+        same(line([file("a", "cancelled")], { message: "Stopped: disconnected" }), "Stopped: disconnected", "… a stop says why");
+        same(line([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }), "Nothing to send", "… nothing passed the check");
+        same(line([file("a", "failed", { reason: rules.notStarted })]), "", "… failed: its file says why");
+        same(line([file("a", "cancelled")], { message: "<b>x</b>\n‮y" }), "<b>x</b>��y", "… a message for the screen (shown as plain text)");
+        same(rules.transferText(null), "", "… no transfer: nothing");
+
+        same(rules.incomingRow({ name: "a.bin", size: 1000, received: 400 }), { name: "a.bin", text: "Receiving · 40 %", bar: { kind: "normal", value: 0.4 } },
+             "a file coming in: its share and bar");
+        same(rules.incomingRow({ name: "a.bin", size: -1, received: 400 }), { name: "a.bin", text: "Receiving…", bar: { kind: "normal", value: -1 } },
+             "… its size unknown: a bar of unknown length");
+        same(rules.incomingRow({ name: "evil‮gpj", size: 10, received: 20 }).name, "evil�gpj", "… a name for the screen");
+        same(rules.incomingRow({ name: "a", size: 10, received: 20 }).bar.value, 1, "… never past full");
+        same(rules.incomingRow(null), { name: "", text: "", bar: null }, "… none: nothing");
 
         const ended = send("t1", "laptop", [file("a", "sent")], { origin: "popup" });
         assert(rules.shownIn(ended, "page") && rules.shownIn(ended, "popup"), "an ended send from the popup: in both views");

@@ -6,9 +6,11 @@ import qs.api
 // The page's "Taildrop" (step 4). Taildrop needs this user to be Tailscale's operator (the
 // LocalAPI's write access; nothing of it runs through pkexec): not the operator, the section
 // says so and offers becoming it. The operator sends files (the shell's file chooser, pasted
-// absolute paths, or dropped here — the last two work without the dialog) to a device that can receive,
-// with per-file progress, Cancel and results; and saves received files into a folder. Anyone
-// sees that files arrived. Everything it does is TaildropClient's.
+// absolute paths, or dropped here — the last two work without the dialog) to a device that can
+// receive, and saves received files into a folder. Anyone sees that files arrived. Sends and
+// saves are one list of transfers: a transfer's title with Cancel or Clear, then a row per
+// file with its bar, its text, Skip and "Send now" / "Fetch now". Everything it does is
+// TaildropClient's; every decision TaildropTransferRules'.
 ColumnLayout {
     id: root
 
@@ -20,33 +22,39 @@ ColumnLayout {
     readonly property bool _connected: client?.view?.phase === "running"
     readonly property bool _operator: taildrop?.isOperator ?? false
     readonly property bool _free: client !== null && !client.busy
-    // The sends this page shows (running, or ended and not cleared by its Clear; the popup
-    // clears its own), newest first: a line per send, then a row per file. The Repeater's
-    // model is their keys ("<transfer id>" for a send's line, "<transfer id>/<index>" for a
-    // file's row: TaildropTransferRules.fileKey); each delegate looks its item up by key
-    readonly property var _sends: (taildrop?.transfers ?? []).filter(transfer => transfer.kind === "send" && TaildropTransferRules.shownIn(transfer, "page"))
-    // The saves running now, the same way, under the received files (their results are the
-    // lines under Save)
-    readonly property var _saves: (taildrop?.transfers ?? []).filter(transfer => transfer.kind === "save" && TaildropTransferRules.transferState(transfer) === "running")
+    // The transfers this page shows (running, or ended and not cleared by its Clear; the popup
+    // clears its own), newest first: a title line per transfer, then a row per file. The
+    // Repeater's model is their keys ("<transfer id>" for a title, "<transfer id>/<index>" for
+    // a file: TaildropTransferRules.fileKey); each delegate looks its item up by key, so a row
+    // keeps its identity while the list changes around it
+    readonly property var _shown: (taildrop?.transfers ?? []).filter(transfer => TaildropTransferRules.shownIn(transfer, "page"))
     readonly property var _byKey: {
         const map = {};
-        for (const transfer of _sends.concat(_saves)) {
+        for (const transfer of _shown) {
             map[transfer.id] = { transfer: transfer, index: -1 };
             transfer.files.forEach((file, index) => map[TaildropTransferRules.fileKey(transfer.id, index)] = { transfer: transfer, index: index });
         }
         return map;
     }
-    function _keysOf(list) {
+    readonly property var _keys: {
         const keys = [];
-        for (const transfer of list)
+        for (const transfer of _shown)
             keys.push(transfer.id, ...transfer.files.map((file, index) => TaildropTransferRules.fileKey(transfer.id, index)));
         return keys;
     }
-    readonly property var _keys: _keysOf(_sends)
-    readonly property var _saveKeys: _keysOf(_saves)
-    readonly property bool _pageRunning: _sends.some(transfer => transfer.origin === "page" && (transfer.checking === true || TaildropTransferRules.transferState(transfer) === "running"))
+    // The files still coming from peers into Tailscale's inbox, by name (each name once)
+    readonly property var _incomingByName: {
+        const map = {};
+        for (const item of taildrop?.incoming ?? [])
+            if (!Object.prototype.hasOwnProperty.call(map, String(item.name)))
+                map[String(item.name)] = item;
+        return map;
+    }
     readonly property var _sendButton: TaildropTransferRules.sendButton(taildrop?.target ?? null, taildrop?.chosen.length ?? 0)
-    readonly property bool _anyEnded: _sends.some(transfer => transfer.checking !== true && TaildropTransferRules.transferState(transfer) !== "running")
+    // What fileOffers is asked with: the transfers past their check, the clock, the limits
+    readonly property var _ready: (taildrop?.transfers ?? []).filter(transfer => transfer.checking !== true)
+    readonly property var _offerOptions: ({ now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel,
+                                            progressKnown: taildrop?.progressKnown })
 
     visible: taildrop !== null && client.cli === "present"
     Layout.fillWidth: true
@@ -61,65 +69,49 @@ ColumnLayout {
         color: Api.theme.textSecondary
     }
 
-    // A transfer's line, or one of its files' rows, by its key in root._byKey
-    component TransferItem: ColumnLayout {
-        id: _sendItem
-        required property string modelData
-        readonly property var entry: root._byKey[modelData] ?? null
-        readonly property var transfer: entry?.transfer ?? null
-        readonly property var file: entry !== null && entry.index >= 0 ? entry.transfer.files[entry.index] ?? null : null
-        // A send's line; a save's title ("Saving 2 files")
-        readonly property var line: transfer === null || file !== null ? null
-            : transfer.kind === "save" ? { text: TaildropTransferRules.transferTitle(transfer), tone: "normal" } : TaildropTransferRules.sendLine(transfer)
-        readonly property var row: file !== null ? TaildropTransferRules.fileRow(transfer, file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
-        // Skip and "Send now" / "Fetch now", each label with its action
-        readonly property var offers: file !== null
-            ? TaildropTransferRules.fileOffers((root.taildrop?.transfers ?? []).filter(item => item.checking !== true), modelData,
-                                               { now: root.taildrop?.now ?? 0, stallMs: root.taildrop?.stallMs, maxParallel: root.taildrop?.maxParallel,
-                                                 progressKnown: root.taildrop?.progressKnown })
-            : []
+    // A file's row (TaildropTransferRules.fileRow or incomingRow): its name, its text, its
+    // buttons (each label with its action: fileOffers), then its bar
+    component FileRow: ColumnLayout {
+        id: _fileRow
+        property var row: null
+        property var offers: []
+        // Its key in root._byKey; "" for a file still coming in (no buttons)
+        property string fileKey: ""
         Layout.fillWidth: true
-        spacing: 0
+        spacing: 2
 
-        // A send's line: "Sending to laptop…", "Sent to laptop", why it stopped; "Saving 2 files"
-        Line {
-            objectName: "taildropSendState"
-            visible: _sendItem.line !== null && text !== "" && root._operator
-            text: _sendItem.line?.text ?? ""
-            color: _sendItem.line?.tone === "warning" ? Api.theme.warning : _sendItem.line?.tone === "muted" ? Api.theme.textMuted
-                : _sendItem.line?.tone === "success" ? Api.theme.success : Api.theme.textSecondary
-        }
-        // A file's row: its name, its percent, the stall line or how it ended, its buttons
         RowLayout {
-            visible: _sendItem.row !== null
             Layout.fillWidth: true
             spacing: 6
             Line {
-                objectName: "taildropSendFile"
+                objectName: "taildropFileName"
                 elide: Text.ElideMiddle
                 wrapMode: Text.NoWrap
-                text: _sendItem.row?.name ?? ""
+                text: _fileRow.row?.name ?? ""
                 color: Api.theme.textPrimary
             }
             Line {
-                objectName: "taildropSendFileState"
+                objectName: "taildropFileState"
                 Layout.fillWidth: false
+                Layout.maximumWidth: root.width * 0.5
+                elide: Text.ElideRight
                 wrapMode: Text.NoWrap
-                text: _sendItem.row?.text ?? ""
-                color: _sendItem.row?.bar?.kind === "danger" ? Api.theme.warning
-                    : _sendItem.row?.bar?.kind === "success" ? Api.theme.success : Api.theme.textSecondary
+                text: _fileRow.row?.text ?? ""
+                color: _fileRow.row?.bar?.kind === "danger" ? Api.theme.warning
+                    : _fileRow.row?.bar?.kind === "success" ? Api.theme.success
+                    : _fileRow.row?.bar === null ? Api.theme.textMuted : Api.theme.textSecondary
             }
             Repeater {
                 model: ScriptModel {
-                    values: _sendItem.offers.map(offer => offer.action)
+                    values: _fileRow.offers.map(offer => offer.action)
                 }
                 SmallButton {
                     required property string modelData
                     objectName: modelData === "skip" ? "taildropSkip" : "taildropNow"
                     size: "xs"
-                    label: _sendItem.offers.find(offer => offer.action === modelData)?.label ?? ""
+                    label: _fileRow.offers.find(offer => offer.action === modelData)?.label ?? ""
                     onClicked: {
-                        const place = TaildropTransferRules.parseKey(_sendItem.modelData);
+                        const place = TaildropTransferRules.parseKey(_fileRow.fileKey);
                         if (place === null)
                             return;
                         if (modelData === "skip")
@@ -129,6 +121,76 @@ ColumnLayout {
                     }
                 }
             }
+        }
+        ProgressBar {
+            objectName: "taildropFileBar"
+            visible: _fileRow.row?.bar != null
+            Layout.fillWidth: true
+            kind: _fileRow.row?.bar?.kind ?? "normal"
+            value: _fileRow.row?.bar?.value ?? 0
+        }
+    }
+
+    // A transfer's title line, or one of its files' rows, by its key in root._byKey
+    component TransferItem: ColumnLayout {
+        id: _item
+        required property string modelData
+        readonly property var entry: root._byKey[modelData] ?? null
+        readonly property var transfer: entry?.transfer ?? null
+        readonly property var file: entry !== null && entry.index >= 0 ? entry.transfer.files[entry.index] ?? null : null
+        readonly property bool isTitle: transfer !== null && file === null
+        // Cancel while running, Clear once ended (TaildropTransferRules.transferOffers)
+        readonly property var transferOffers: isTitle ? TaildropTransferRules.transferOffers(transfer) : []
+        objectName: "taildropTransferItem"
+        Layout.fillWidth: true
+        Layout.topMargin: isTitle ? 4 : 0
+        spacing: 0
+
+        RowLayout {
+            visible: _item.isTitle
+            Layout.fillWidth: true
+            spacing: 6
+            Line {
+                objectName: "taildropTransferTitle"
+                elide: Text.ElideMiddle
+                wrapMode: Text.NoWrap
+                text: _item.isTitle ? TaildropTransferRules.transferTitle(_item.transfer) : ""
+                color: Api.theme.textPrimary
+                font.bold: true
+            }
+            Line {
+                objectName: "taildropTransferState"
+                visible: text !== ""
+                Layout.fillWidth: false
+                Layout.maximumWidth: root.width * 0.5
+                elide: Text.ElideRight
+                wrapMode: Text.NoWrap
+                text: _item.isTitle ? TaildropTransferRules.transferText(_item.transfer) : ""
+                color: TaildropTransferRules.transferState(_item.transfer) === "failed" ? Api.theme.warning : Api.theme.textMuted
+            }
+            Repeater {
+                model: ScriptModel {
+                    values: _item.transferOffers.map(offer => offer.action)
+                }
+                SmallButton {
+                    required property string modelData
+                    objectName: modelData === "cancel" ? "taildropTransferCancel" : "taildropTransferClear"
+                    size: "xs"
+                    label: _item.transferOffers.find(offer => offer.action === modelData)?.label ?? ""
+                    onClicked: {
+                        if (modelData === "cancel")
+                            root.taildrop.cancelTransfer(_item.transfer.id);
+                        else
+                            root.taildrop.dismissTransfer(_item.transfer.id, "page");
+                    }
+                }
+            }
+        }
+        FileRow {
+            visible: _item.file !== null
+            fileKey: _item.modelData
+            row: _item.file !== null ? TaildropTransferRules.fileRow(_item.transfer, _item.file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
+            offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._ready, _item.modelData, root._offerOptions) : []
         }
     }
 
@@ -289,18 +351,6 @@ ColumnLayout {
             available: root._sendButton.available
             onClicked: root.taildrop.sendFiles()
         }
-        SmallButton {
-            objectName: "taildropCancel"
-            visible: root._pageRunning
-            label: "Cancel"
-            onClicked: root.taildrop.cancelSend("page")
-        }
-        SmallButton {
-            objectName: "taildropClear"
-            visible: root._anyEnded
-            label: "Clear"
-            onClicked: root.taildrop.dismissSend("page")
-        }
     }
     Line {
         objectName: "taildropSendError"
@@ -308,19 +358,8 @@ ColumnLayout {
         text: root.taildrop?.sendError ?? ""
         color: Api.theme.warning
     }
-    Repeater {
-        model: ScriptModel {
-            values: root._keys
-        }
-        TransferItem {}
-    }
 
     // ── Receive ──
-    Line {
-        objectName: "taildropIncoming"
-        visible: (root.taildrop?.incoming.length ?? 0) > 0
-        text: "Receiving " + (root.taildrop?.incoming ?? []).map(item => item.name + (item.size > 0 ? " " + TaildropRules.percent(item.received, item.size) + " %" : "")).join(", ")
-    }
     Line {
         objectName: "taildropWaiting"
         visible: text !== ""
@@ -349,28 +388,27 @@ ColumnLayout {
             onClicked: root.taildrop.openFolder()
         }
     }
-    Repeater {
-        model: ScriptModel {
-            values: root._saveKeys
-        }
-        TransferItem {}
-    }
     Notice {
         visible: text !== ""
         text: root.taildrop?.saveError ?? ""
     }
+
+    // ── Transfers: the files still coming in (rows without buttons), then sends and saves ──
     Repeater {
         model: ScriptModel {
-            values: (root.taildrop?.saved ?? []).map((item, index) => Object.assign({ key: index + "\n" + item.name + "\n" + item.savedAs + "\n" + item.outcome }, item))
-            objectProp: "key"
+            values: Object.keys(root._incomingByName)
         }
-        Line {
-            required property var modelData
-            objectName: "taildropSaved"
-            text: modelData.outcome === "saved" ? "Saved " + modelData.savedAs + (modelData.savedAs !== modelData.name ? " · sent as " + modelData.name : "")
-                : (modelData.outcome === "left" ? "Left waiting " : "Not saved ") + modelData.name + " · " + modelData.reason
-            color: modelData.outcome === "saved" ? Api.theme.textSecondary : Api.theme.warning
+        FileRow {
+            required property string modelData
+            objectName: "taildropIncoming"
+            row: TaildropTransferRules.incomingRow(root._incomingByName[modelData] ?? null)
         }
+    }
+    Repeater {
+        model: ScriptModel {
+            values: root._keys
+        }
+        TransferItem {}
     }
 
     // ── Where and how (the operator's) ──

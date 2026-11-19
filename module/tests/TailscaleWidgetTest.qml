@@ -255,13 +255,13 @@ TestCase {
             drop.transfers = [sendOf("sent")];
 
             // The page and the popup clear the result for themselves
-            assertEqual(find(section, "taildropSendState").text, "Sent to peer", "the popup's send shows on the page");
+            assert(shown(find(section, "taildropTransferTitle")) && find(section, "taildropTransferTitle").text === "To peer · 1 file", "the popup's send shows on the page");
             drop.dismissPopupSend("p1");
-            assertEqual(find(section, "taildropSendState").text, "Sent to peer", "… the popup's \"×\" leaves it on the page");
+            assert(shown(find(section, "taildropTransferTitle")), "… the popup's \"×\" leaves it on the page");
             same(TaildropRules.popupRow({}, TaildropTransferRules.popupSend(drop.transfers, "p1"), "p1"), null, "… gone from the popup");
             drop.transfers = [sendOf("sent")];
-            find(section, "taildropClear").clicked();
-            assert(!shown(find(section, "taildropSendState")), "the page's Clear: gone from the page");
+            find(section, "taildropTransferClear").clicked();
+            assert(!shown(find(section, "taildropTransferTitle")), "the page's Clear: gone from the page");
             assertEqual(TaildropRules.popupRow({}, TaildropTransferRules.popupSend(drop.transfers, "p1"), "p1")?.kind, "result", "… still in the popup");
             drop.dismissPopupSend("p1");
             same(drop.transfers, [], "cleared in both: gone");

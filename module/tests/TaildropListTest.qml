@@ -1,0 +1,219 @@
+import QtQuick
+import qs.api
+import qs.tests
+import ".."
+
+// The page's list of transfers (TaildropSection) on a stand-in client: a title per transfer
+// with Cancel while it runs and Clear once it ended, a row per file for every state (its
+// text, its bar, Skip, a send's "Send now", a save's "Fetch now"), each button calling the
+// client with its transfer and file; files still coming in as rows without buttons; a row
+// keeps its identity when transfers come and go around it (the model is keys); names from
+// other people's devices as plain text.
+TestCase {
+    id: suite
+    suiteName: "tailscale: Taildrop's list of transfers on the page"
+
+    readonly property string crafted: "<b>x</b><img src=\"http://example.invalid/\">"
+    readonly property real now: 1800000000000
+    readonly property real minute: 60000
+
+    property Component _section: Component {
+        TaildropSection {
+            width: 600
+        }
+    }
+
+    function same(actual, expected, message) {
+        assertEqual(JSON.stringify(actual), JSON.stringify(expected), message);
+    }
+
+    function findAll(item, name) {
+        const found = [];
+        const walk = node => {
+            if (!node)
+                return;
+            if (node.objectName === name)
+                found.push(node);
+            for (const child of node.children ?? [])
+                walk(child);
+        };
+        walk(item);
+        return found;
+    }
+
+    function shown(item) {
+        if (!item)
+            return false;
+        for (let node = item; node; node = node.parent)
+            if (node.visible === false)
+                return false;
+        return true;
+    }
+
+    function file(name, state, extra) {
+        return Object.assign({ name: name, path: "/home/user/" + name, size: 1000, bytes: 0, state: state, progressAt: suite.now, token: 1,
+                               extraSlot: false, reason: "", problem: "", savedAs: "", busId: "", runStartedAt: 0, endedAt: 0 }, extra ?? {});
+    }
+    function send(id, targetName, files, extra) {
+        return Object.assign({ id: id, kind: "send", targetId: "p-" + targetName, targetName: targetName, targetArgument: "100.64.0.9", origin: "page",
+                               checking: false, message: "", pageCleared: false, popupCleared: false, files: files }, extra ?? {});
+    }
+    function save(id, files, extra) {
+        return Object.assign({ id: id, kind: "save", targetId: "", targetName: "", origin: "page", message: "", pageCleared: false, popupCleared: false,
+                               files: files }, extra ?? {});
+    }
+
+    // A client with what the section reads; its taildrop a plain object whose calls are recorded
+    function fakeClient() {
+        return Qt.createQmlObject("import QtQuick\nQtObject { property string cli: \"present\"; property bool busy: false; property string operation: \"\"; "
+            + "property string userName: \"tester\"; property var view: ({ phase: \"running\" }); property var taildrop: null }", suite, "fakeClient");
+    }
+    function taildropOf(calls, transfers, extra) {
+        const record = name => (...args) => {
+            calls.push([name].concat(args));
+            return true;
+        };
+        return Object.assign({
+            isOperator: true, canSave: true, targets: [], target: null, targetId: "", chosen: [], inputProblems: [], sendError: "",
+            waitingCount: 0, waiting: [], busWaiting: false, incoming: [], saveError: "", folder: "/home/user/Downloads", folderIsDefault: true,
+            folderNote: "", conflict: "rename", autoSave: false, now: suite.now, stallMs: 2 * suite.minute, maxParallel: 4, progressKnown: true,
+            transfers: transfers,
+            skipFile: record("skip"), nowFile: record("now"), cancelTransfer: record("cancel"), dismissTransfer: record("clear")
+        }, extra ?? {});
+    }
+
+    // The delegate shown for `key`, null none
+    function itemOf(section, key) {
+        return findAll(section, "taildropTransferItem").find(item => item.modelData === key && shown(item)) ?? null;
+    }
+    // A file's row by its key → { text, bar, buttons [label…], button(label) }
+    function rowOf(section, key) {
+        const item = itemOf(section, key);
+        if (item === null)
+            return null;
+        const bar = findAll(item, "taildropFileBar")[0];
+        const buttons = findAll(item, "taildropSkip").concat(findAll(item, "taildropNow")).filter(button => shown(button));
+        return {
+            name: findAll(item, "taildropFileName")[0].text,
+            text: findAll(item, "taildropFileState")[0].text,
+            bar: shown(bar) ? [bar.kind, Math.round(bar.value * 100) / 100] : null,
+            buttons: buttons.map(button => button.label).sort(),
+            button: label => buttons.find(button => button.label === label) ?? null
+        };
+    }
+    function titleOf(section, key) {
+        const item = itemOf(section, key);
+        if (item === null)
+            return null;
+        const state = findAll(item, "taildropTransferState")[0];
+        const buttons = findAll(item, "taildropTransferCancel").concat(findAll(item, "taildropTransferClear")).filter(button => shown(button));
+        return { title: findAll(item, "taildropTransferTitle")[0].text, state: shown(state) ? state.text : "", buttons: buttons.map(button => button.label),
+                 button: label => buttons.find(button => button.label === label) ?? null };
+    }
+
+    function run() {
+        const calls = [];
+        const fake = fakeClient();
+        const sending = send("send-2", "laptop", [
+            file("a.txt", "sent"),
+            file("b.txt", "running", { bytes: 400, progressAt: suite.now - 3 * suite.minute - 5000 }),
+            file("c.txt", "queued"),
+            file("d.txt", "failed", { reason: "Not readable" }),
+            file("e.txt", "skipped")
+        ]);
+        const saving = save("save-1", [
+            file("f.bin", "saved", { savedAs: "f (1).bin" }),
+            file("g.bin", "left"),
+            file("h.bin", "running", { bytes: 0, progressAt: suite.now - 2 * suite.minute }),
+            file("i.bin", "queued")
+        ]);
+        const done = send("send-1", "phone", [file("j.txt", "sent"), file("k.txt", "cancelled")], { message: "Stopped: disconnected" });
+        fake.taildrop = taildropOf(calls, [sending, saving, done], { incoming: [{ name: "l.iso", size: 2000, received: 500 }] });
+        const section = _section.createObject(null, { client: fake });
+
+        // --- the titles: Cancel while running, Clear once ended ---
+        const keys = findAll(section, "taildropTransferItem").filter(item => shown(item)).map(item => item.modelData);
+        same(keys, ["send-2", "send-2/0", "send-2/1", "send-2/2", "send-2/3", "send-2/4", "save-1", "save-1/0", "save-1/1", "save-1/2", "save-1/3",
+                    "send-1", "send-1/0", "send-1/1"], "one list, newest first: a title, then its files");
+        const titles = ["send-2", "save-1", "send-1"].map(key => titleOf(section, key));
+        same(titles.map(title => [title.title, title.state, title.buttons]),
+             [["To laptop · 5 files", "", ["Cancel"]], ["Saving 4 files", "", ["Cancel"]], ["To phone · 2 files", "Stopped: disconnected", ["Clear"]]],
+             "titles, the stop's words, Cancel or Clear");
+
+        // --- the rows: texts, bars, buttons with their words ---
+        const rows = key => {
+            const row = rowOf(section, key);
+            return row === null ? null : [row.name, row.text, row.bar, row.buttons];
+        };
+        same(rows("send-2/0"), ["a.txt", "Sent", ["success", 1], []], "sent: full, green, no button");
+        same(rows("send-2/1"), ["b.txt", "No progress for 3 min", ["normal", 0.4], ["Send now", "Skip"]], "stalled send: the stall line, Skip and \"Send now\"");
+        same(rows("send-2/2"), ["c.txt", "Queued", null, ["Skip"]], "queued: no bar, Skip");
+        same(rows("send-2/3"), ["d.txt", "Not readable", ["danger", 1], []], "failed: why, a red bar");
+        same(rows("send-2/4"), ["e.txt", "Skipped", null, []], "skipped: no bar, no button");
+        same(rows("save-1/0"), ["f.bin", "Saved as f (1).bin", ["success", 1], []], "saved under another name");
+        same(rows("save-1/1"), ["g.bin", "Left waiting · name taken", null, []], "left waiting");
+        same(rows("save-1/2"), ["h.bin", "No progress for 2 min", ["normal", 0], ["Fetch now", "Skip"]], "stalled save: \"Fetch now\"");
+        same(rows("send-1/1"), ["k.txt", "Cancelled", null, []], "cancelled");
+
+        // Files still coming in: rows without buttons
+        const incoming = findAll(section, "taildropIncoming").filter(item => shown(item));
+        same(incoming.map(item => [findAll(item, "taildropFileName")[0].text, findAll(item, "taildropFileState")[0].text,
+                                   findAll(item, "taildropSkip").concat(findAll(item, "taildropNow")).filter(button => shown(button)).length]),
+             [["l.iso", "Receiving · 25 %", 0]], "a file coming in: its share, no button");
+
+        // --- every button calls the client with its transfer and file ---
+        rowOf(section, "send-2/1").button("Skip").clicked();
+        rowOf(section, "send-2/1").button("Send now").clicked();
+        rowOf(section, "save-1/2").button("Fetch now").clicked();
+        rowOf(section, "send-2/2").button("Skip").clicked();
+        titleOf(section, "save-1").button("Cancel").clicked();
+        titleOf(section, "send-1").button("Clear").clicked();
+        same(calls, [["skip", "send-2", 1], ["now", "send-2", 1], ["now", "save-1", 2], ["skip", "send-2", 2], ["cancel", "save-1"], ["clear", "send-1", "page"]],
+             "Skip, \"Send now\", \"Fetch now\", Cancel, Clear: each on its own transfer and file");
+
+        // --- a row keeps its identity while the list changes around it ---
+        const before = { title: itemOf(section, "send-2"), stalled: itemOf(section, "send-2/1"), saveRow: itemOf(section, "save-1/2") };
+        const moved = send("send-2", "laptop", sending.files.map((item, index) => index === 1 ? Object.assign({}, item, { bytes: 900, progressAt: suite.now }) : item));
+        const fresh = send("send-3", "desk", [file("m.txt", "queued")]);
+        fake.taildrop = taildropOf(calls, [fresh, moved, saving], { incoming: [] });
+        same(findAll(section, "taildropTransferItem").filter(item => shown(item)).map(item => item.modelData).slice(0, 4), ["send-3", "send-3/0", "send-2", "send-2/0"],
+             "a new transfer on top; the cleared one gone");
+        assert(itemOf(section, "send-1") === null && itemOf(section, "send-1/0") === null, "… its title and rows gone with it");
+        assert(itemOf(section, "send-2") === before.title && itemOf(section, "send-2/1") === before.stalled && itemOf(section, "save-1/2") === before.saveRow,
+               "… the others keep their rows (the same delegates)");
+        same(rows("send-2/1"), ["b.txt", "90 %", ["normal", 0.9], ["Skip"]], "… and show their file's news: moving again, no \"Send now\"");
+        same(rows("send-3/0"), ["m.txt", "Queued", null, ["Skip"]], "the new transfer's row");
+        same(findAll(section, "taildropIncoming").filter(item => shown(item)).length, 0, "the file that came in: its row gone");
+
+        // A send's progress unknown (the event stream down): "Sending…" and a bar of unknown length
+        fake.taildrop = taildropOf(calls, [moved], { progressKnown: false });
+        same(rows("send-2/1"), ["b.txt", "Sending…", ["normal", -1], ["Skip"]], "no progress readable: \"Sending…\", never a stall");
+        // Being checked: "Checking…", and Cancel
+        fake.taildrop = taildropOf(calls, [send("send-4", "laptop", [file("n.txt", "queued")], { checking: true })]);
+        same(["state", "buttons"].map(field => titleOf(section, "send-4")[field]), ["Checking…", ["Cancel"]], "being checked: said, Cancel offered");
+
+        // --- names from other people's devices: plain text ---
+        fake.taildrop = taildropOf(calls, [send("send-5", crafted, [file(crafted, "running", { bytes: 10 })])],
+                                   { incoming: [{ name: crafted, size: -1, received: 0 }] });
+        const texts = [];
+        const walk = node => {
+            if (!node)
+                return;
+            if (node instanceof Text && shown(node) && String(node.text).indexOf("<img") >= 0)
+                texts.push(node);
+            for (const child of node.children ?? [])
+                walk(child);
+        };
+        walk(section);
+        assert(texts.length >= 3, "the crafted device and file names shown: title, row, incoming (" + texts.length + ")");
+        for (const text of texts)
+            assert(text.textFormat === Text.PlainText && text.text.indexOf(crafted) >= 0, "… as plain text, kept literally: " + String(text.text).slice(0, 60));
+
+        // Cleared from the page: not listed
+        fake.taildrop = taildropOf(calls, [send("send-6", "laptop", [file("o.txt", "sent")], { pageCleared: true, origin: "popup" })]);
+        same(findAll(section, "taildropTransferItem").filter(item => shown(item)).length, 0, "cleared on the page (still in the popup): not listed");
+
+        section.destroy();
+        fake.destroy();
+    }
+}

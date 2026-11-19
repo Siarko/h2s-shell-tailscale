@@ -572,13 +572,6 @@ QtObject {
         return true;
     }
 
-    // The page's Clear: every ended send gone from the page
-    function dismissSend(view) {
-        for (const transfer of transfers.slice())
-            if (transfer.kind === "send")
-                dismissTransfer(transfer.id, view);
-    }
-
     // The bus's progress for the running send files: bytes, size, and when they last grew.
     // Which entry is whose: TaildropTransferRules.assignBus (an ended file takes its own
     // entry too, so that the next run of its name never does)

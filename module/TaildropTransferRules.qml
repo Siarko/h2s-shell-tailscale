@@ -278,6 +278,19 @@ Singleton {
         return { name: name, text: words[state] ?? "", bar: null };
     }
 
+    // A file still coming from a peer into Tailscale's inbox (the bus's incoming entry
+    // { name, size, received }) → a row as fileRow's, without buttons: "Receiving · 40 %", or
+    // "Receiving…" while its size is unknown
+    function incomingRow(item) {
+        if (!_isObject(item))
+            return { name: "", text: "", bar: null };
+        const size = _number(item.size, -1);
+        const received = Math.max(0, _number(item.received, 0));
+        const percent = TaildropRules.percent(received, size);
+        return { name: TaildropRules.displayName(item.name), text: percent >= 0 ? "Receiving · " + percent + " %" : "Receiving…",
+                 bar: { kind: "normal", value: size > 0 ? Math.min(1, received / size) : -1 } };
+    }
+
     // ---- A transfer ----
 
     // A transfer's counts and bytes → { count, queued, running, ended, sent, saved, left,
@@ -339,9 +352,19 @@ Singleton {
         return "To " + TaildropRules.displayName(transfer?.targetName ?? "") + " · " + _filesWord(count);
     }
 
-    // A transfer's state line: "Cancelled" after Cancel, else "" (its files say the rest)
+    // A transfer's state line beside its title: "Checking…" while a send's files are checked;
+    // after Cancel or a stop, the stop's words ("Cancelled", "Stopped: disconnected"); a send
+    // whose files all failed the check, why ("Nothing to send"); else "" (its files say the rest)
     function transferText(transfer) {
-        return transferState(transfer) === "cancelled" ? "Cancelled" : "";
+        if (!_isObject(transfer))
+            return "";
+        if (transfer.checking === true)
+            return "Checking…";
+        const state = transferState(transfer);
+        const message = TaildropRules.displayName(transfer.message ?? "");
+        if (state === "cancelled")
+            return message || "Cancelled";
+        return state === "failed" ? message : "";
     }
 
     // A transfer's buttons → [{ action: "cancel" | "clear", label }]: Cancel while running,
@@ -430,29 +453,6 @@ Singleton {
         if (!_isObject(result) || result.failedToStart === true || String(result.error ?? "") !== "")
             return notStarted;
         return TaildropRules.sendError(result.code, result.stderr).message;
-    }
-
-    // A send's line on the page → { text, tone: normal | success | warning | muted }:
-    // "Checking…" while its files are checked, "Sending to laptop…", "Sent to laptop", "Sent 2
-    // of 3 to laptop", the stop's words ("Cancelled", "Stopped: disconnected"), why it failed
-    function sendLine(transfer) {
-        if (!_isObject(transfer))
-            return { text: "", tone: "normal" };
-        const name = TaildropRules.displayName(transfer.targetName ?? "");
-        if (transfer.checking === true)
-            return { text: "Checking…", tone: "normal" };
-        const state = transferState(transfer);
-        if (state === "running")
-            return { text: "Sending to " + name + "…", tone: "normal" };
-        if (state === "done")
-            return { text: "Sent to " + name, tone: "success" };
-        const message = TaildropRules.displayName(transfer.message ?? "");
-        if (state === "cancelled")
-            return { text: message || "Cancelled", tone: "muted" };
-        const count = totals(transfer);
-        if (count.sent > 0)
-            return { text: "Sent " + count.sent + " of " + count.count + " to " + name, tone: "warning" };
-        return { text: message || "Not sent", tone: "warning" };
     }
 
     // Whether a view still shows a send: running, or ended and not cleared in it ("page" or
