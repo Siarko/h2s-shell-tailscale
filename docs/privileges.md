@@ -119,13 +119,17 @@ shell's `timeout`, `-k 3`, inside pkexec.
 After 60 s a bare `up` stops waiting. The daemon keeps trying by itself. Disconnect stops it.
 
 A Taildrop send (`tailscale file cp`, one run per file, as you) has no limit. A file with no
-progress for 2 minutes is shown as such; you stop it with Skip or Cancel. Disconnect, logout,
-an account switch and the module stopping end every send.
+progress for 2 minutes is shown as such; you stop it with Skip or Cancel. Disconnect, logging
+in or out, an account switch, the module stopping and the shell ending end every send.
 
-Saving a received file (one script per file, as you, with `curl` on the LocalAPI socket) has no
-limit either, except its last step: removing the saved file from Tailscale's inbox may take 30 s,
-after which the file counts as saved and its inbox copy stays. A file with no progress for 2 minutes is shown as such; Skip stops it and leaves it
-waiting in Tailscale's inbox. Logout, an account switch and the module stopping end every save.
+Saving a received file (one script per file, as you, with `curl` on the local API socket) has
+no limit either, except its last step: removing the saved file from Tailscale's inbox may take
+30 s, after which the file counts as saved and its inbox copy stays. The script fetches the
+file into a private staging folder inside the save folder and renames it into place, so
+nothing half-written ever carries the file's name; Skip before the rename removes the staging
+copy and leaves the file waiting in Tailscale's inbox. A file with no progress for 2 minutes
+is shown as such. Logging out, an account switch, the module stopping and the shell ending end
+every save; Disconnect does not.
 
 ## The operator
 

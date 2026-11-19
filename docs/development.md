@@ -125,6 +125,7 @@ Some cases of the stand-in `curl`.
 |---|---|
 | `TS_FAKE_FETCH_DELAY=<seconds>` | a fetch of a received file (`GET files/<name> -o <path>`) writes it in four steps, this long apart |
 | `TS_FAKE_FETCH_STALL=<name>` | the fetch of that file writes half of it and holds until killed, or until a file `fetch-release` shows up in the state dir |
+| `TS_FAKE_DELETE_HANG=1` | removing a file from the inbox (`DELETE files/<name>`) does not answer: it holds until killed, or for `--max-time` seconds and then fails as `curl` does (exit 28), the file left in the inbox |
 
 ## Fixtures
 

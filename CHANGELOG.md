@@ -27,12 +27,11 @@ Needs h2s-shell with module API 1.33.
 - Web interface, app connector, source NAT, stateful filtering, peer relay, posture reports.
 - Tailscale's SSH server switch.
 - Update checks and automatic updates.
-- Taildrop: send files, save received ones by hand or automatically.
-- Taildrop sends: one file at a time per device, to several devices at once; a second send to a device waits instead of being refused. Sends have no time limit: a file with no progress shows "No progress for N min" with Skip and "Send now". IPC `cancelTransfer`, `skipFile`, `nowFile`.
-- Taildrop saves: each received file on its own, with progress on the page and no time limit; Disconnect and other changes no longer wait for a save. A file with no progress shows "No progress for N min" with Skip (it stays waiting) and "Fetch now". Logging out or switching accounts stops the saves; Save is off while it runs.
-- Taildrop on the page: sends and saves in one list of transfers, a title with Cancel or Clear per transfer, a row per file with its bar, its state, Skip and "Send now" / "Fetch now"; files still coming in as rows too. The page's Cancel and Clear for all sends and its lines of saved files are gone.
-- Taildrop on the page: several devices at once — the device buttons turn on and off, Send says "Send to laptop" or "Send to 3 devices", one transfer per device with the same files.
-- Taildrop in the bar popup: with more than 2 files in its transfers, a second panel beside the first, as the calendar's, with a header per device and a row per file (sends from the page too), and "Received files"; with fewer, the lines under the devices and the received files show a stalled file with Skip and "Send now" / "Fetch now". The saves show "Saving 2 of 5" with a bar. A second send to a device shows on its line, and Cancel stops both; "Send file…" works while a send to the device runs.
+- Taildrop: send files to one or more devices, save received ones by hand or automatically.
+- Taildrop's transfers in one list on the page, sends and saves together: a row per file with its progress bar, Cancel or Clear per transfer. One file at a time goes to a device, devices side by side; a second send to a device waits for the first.
+- Taildrop has no time limit on sends or saves. A file with no progress shows "No progress for N min" with Skip and "Send now" / "Fetch now". A skipped received file stays waiting; one already in the folder shows "Saved".
+- Taildrop in the bar popup: "Send file…" under each device, also while a send to it runs, then its sends' progress and Cancel. With more than 2 files, a second panel beside the first, with a row per file under each device and "Received files".
+- IPC `cancelTransfer`, `skipFile`, `nowFile`; `taildrop` lists the transfers.
 - Serve and Funnel: share local ports over HTTPS or TCP, Funnel per share, remove, stop all.
 - HTTPS certificate for this device's MagicDNS name.
 - Tailnet lock status.
@@ -63,9 +62,8 @@ Needs h2s-shell with module API 1.33.
 - A login cancelled while it waits for the password says "Login cancelled." Only one already running as administrator says it runs on until its time limit.
 - Links and the Taildrop folder open through the shell.
 - IP forwarding, the download folder and the data folder come from the shell's system facts.
-- The notification of received Taildrop files lists one name per line.
 - IPC `state`: `testMode` in place of `toolsMode`; `tools` names `tailscale`, `timeout`, `curl`, `systemctl`.
-- Commands run through the shell's command runner, each with its time limit. The card no longer warns when coreutils `timeout` is missing: the shell then keeps the limits itself, but it can stop only the command it started, not what that command started in turn. Getting a certificate and saving Taildrop files keep their own `timeout` where it is found, so those end on time either way.
+- Commands run through the shell's command runner, each with its time limit. The card no longer warns when coreutils `timeout` is missing: the shell then keeps the limits itself, but it can stop only the command it started, not what that command started in turn. Getting a certificate keeps its own `timeout` where it is found, so it ends on time either way.
 - The popup shows as many devices as the preset of the bar entry that opened it, as the shell tells it.
 - Certificates are kept in the module's data folder (`…/h2s-shell/module-data/tailscale/certs`). Certificates got before stay in `…/h2s-shell/tailscale/certs`; they are not moved.
 - A notification for received files lists the names on one line, separated by commas, as plain text.
@@ -76,10 +74,10 @@ Needs h2s-shell with module API 1.33.
 - Log lines through the shell's module log: a changed reason reads "failed: <reason>" again rather than "still failing, now: <reason>".
 - Its row in the network popup and its part of the VPN card are the manifest's `anchors` (the places under its row and in its opened card) instead of `slots`; the shell no longer lists them as deprecated.
 - Sizes, times ("5 min ago") and addresses use the shell's helpers; the state follows the shell's minute clock, and an exit node's offline grace ends on time.
-- "Send file…" in the bar popup stays in the popup: the shell's file chooser, then a row under the device with the files, Send and "×", then the shell's progress bar with Cancel and the result (the bar sliding while no size is known, full in the success colour when sent, in the danger colour when the send failed). Each device keeps its own files. The settings window no longer opens.
+- "Send file…" in the bar popup stays in the popup: the shell's file chooser, then a row under the device with the files, Send and "×". Each device keeps its own files. The settings window no longer opens.
 - Taildrop's files and its folder for received files are chosen in the shell's file chooser instead of the module's own dialogs.
+- Saving received Taildrop files no longer holds up Disconnect and other changes. Logging out or switching accounts stops it.
 - Taildrop's sends and saves and the event stream end with the shell: a crashed or restarted shell leaves none running.
-- A Taildrop file stopped (Skip, Cancel, logging out) after it was already moved into the folder shows "Saved", not "Skipped".
 - The exit node per network is set on the network's own card (Settings → System → Network, a saved Wi-Fi or Ethernet network, opened): "Tailscale exit node". While the network routes through an exit node (a node or "Automatic", not "No exit node"), the card's name line shows the exit-node mark, with the choice in the shell's tooltip. The table on the Tailscale page is gone. Choices made before are kept.
 - A choice in the exit node chooser is for now, once Tailscale made the change (not when it failed or the password prompt was dismissed): it wins over the networks' choices until "Default", a wake from sleep or a restart, and the network's choice then applies again; with no network's choice up, no exit node is used. The chooser shows "Default" while a choice is for now, with what it brings back, and its header says "for now" or "for <network>" (only while that network's exit node is still the one in use).
 - Exit node names from other devices show on one line: line breaks and invisible direction marks are dropped.
