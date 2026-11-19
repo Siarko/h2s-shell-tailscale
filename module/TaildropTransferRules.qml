@@ -430,12 +430,35 @@ Singleton {
         return result;
     }
 
-    // The label and state of the page's Send → { label, available }: "Send to laptop" for an
-    // available device and files chosen; the chosen files move into the transfer at the
-    // click, so a second click has nothing to send again
-    function sendButton(target, chosenCount) {
-        const label = _isObject(target) ? "Send to " + TaildropRules.displayName(target.name ?? "") : "Send";
-        return { label: label, available: _isObject(target) && target.available === true && _number(chosenCount, 0) > 0 };
+    // The page's choice of devices: the ids picked (`pickedIds`) that are still among
+    // `targets` (TaildropRules.targets) and available, in the targets' order — a device gone
+    // from the tailnet or unavailable drops out of it
+    function pickedTargets(targets, pickedIds) {
+        const ids = (Array.isArray(pickedIds) ? pickedIds : []).map(id => String(id ?? ""));
+        return _list(targets).filter(target => target.available === true && ids.includes(String(target.id ?? "")));
+    }
+
+    // A pill's click → the new choice: the device added or taken out (an unavailable or
+    // unknown one never added); what dropped out of the choice stays out
+    function toggleTarget(targets, pickedIds, id) {
+        const key = String(id ?? "");
+        const picked = pickedTargets(targets, pickedIds).map(target => String(target.id));
+        if (picked.includes(key))
+            return picked.filter(item => item !== key);
+        return pickedTargets(targets, picked.concat([key])).map(target => String(target.id));
+    }
+
+    // The page's Send, its label with its action → { label, available, targetIds }: "Send to
+    // laptop" for one device, "Send to 3 devices" for several, "Send" for none; on with a
+    // device and files chosen; `targetIds` the devices a click sends to (pickedTargets). The
+    // chosen files move into the transfers at the click, so a second click has nothing to
+    // send again
+    function sendButton(targets, pickedIds, chosenCount) {
+        const picked = pickedTargets(targets, pickedIds);
+        const label = picked.length === 0 ? "Send"
+            : picked.length === 1 ? "Send to " + TaildropRules.displayName(picked[0].name ?? "")
+            : "Send to " + picked.length + " devices";
+        return { label: label, available: picked.length > 0 && _number(chosenCount, 0) > 0, targetIds: picked.map(target => String(target.id)) };
     }
 
     // The bus's entries kept by the client: `fresh` (one Notify's OutgoingFiles) over `known`,

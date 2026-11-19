@@ -8,7 +8,8 @@ import ".."
 // text, its bar, Skip, a send's "Send now", a save's "Fetch now"), each button calling the
 // client with its transfer and file; files still coming in as rows without buttons; a row
 // keeps its identity when transfers come and go around it (the model is keys); names from
-// other people's devices as plain text.
+// other people's devices as plain text; the device pills as toggles, Send's label and the
+// devices it sends to from one rule.
 TestCase {
     id: suite
     suiteName: "tailscale: Taildrop's list of transfers on the page"
@@ -74,11 +75,12 @@ TestCase {
             return true;
         };
         return Object.assign({
-            isOperator: true, canSave: true, targets: [], target: null, targetId: "", chosen: [], inputProblems: [], sendError: "",
+            isOperator: true, canSave: true, targets: [], targetIds: [], sendButton: TaildropTransferRules.sendButton([], [], 0), chosen: [], inputProblems: [], sendError: "",
             waitingCount: 0, waiting: [], busWaiting: false, incoming: [], saveError: "", folder: "/home/user/Downloads", folderIsDefault: true,
             folderNote: "", conflict: "rename", autoSave: false, now: suite.now, stallMs: 2 * suite.minute, maxParallel: 4, progressKnown: true,
             transfers: transfers,
-            skipFile: record("skip"), nowFile: record("now"), cancelTransfer: record("cancel"), dismissTransfer: record("clear")
+            skipFile: record("skip"), nowFile: record("now"), cancelTransfer: record("cancel"), dismissTransfer: record("clear"),
+            toggleTarget: record("toggle"), sendFiles: record("send")
         }, extra ?? {});
     }
 
@@ -212,6 +214,40 @@ TestCase {
         // Cleared from the page: not listed
         fake.taildrop = taildropOf(calls, [send("send-6", "laptop", [file("o.txt", "sent")], { pageCleared: true, origin: "popup" })]);
         same(findAll(section, "taildropTransferItem").filter(item => shown(item)).length, 0, "cleared on the page (still in the popup): not listed");
+
+        // --- several devices: the pills are toggles, Send's label and devices one decision ---
+        const devices = [{ id: "p1", name: "laptop", note: "", available: true, argument: "100.64.0.1" },
+                         { id: "p2", name: "phone", note: "", available: true, argument: "100.64.0.2" },
+                         { id: "p3", name: "tablet", note: "", available: true, argument: "100.64.0.3" },
+                         { id: "p4", name: "desk", note: "offline", available: false, argument: "100.64.0.4" }];
+        const chosenOnce = ["/home/user/a.txt", "/home/user/b.txt"];
+        const pickedState = picked => taildropOf(calls, [], { targets: devices, targetIds: picked, chosen: chosenOnce,
+                                                              sendButton: TaildropTransferRules.sendButton(devices, picked, chosenOnce.length) });
+        const pills = () => findAll(section, "taildropTarget").filter(pill => shown(pill));
+        const sendButton = () => findAll(section, "taildropSend").find(button => shown(button));
+        calls.length = 0;
+        fake.taildrop = pickedState([]);
+        same(pills().map(pill => [pill.label, pill.picked, pill.enabled]),
+             [["laptop", false, true], ["phone", false, true], ["tablet", false, true], ["desk · offline", false, false]], "a pill per device, none picked, the offline one off");
+        same([sendButton().label, sendButton().available], ["Send", false], "… Send: no device, off");
+        pills()[0].clicked();
+        pills()[2].clicked();
+        same(calls, [["toggle", "p1"], ["toggle", "p3"]], "a pill's click toggles its device in the client");
+        fake.taildrop = pickedState(["p2"]);
+        same([sendButton().label, pills().map(pill => pill.picked)], ["Send to phone", [false, true, false, false]], "one picked: \"Send to phone\"");
+        fake.taildrop = pickedState(["p1", "p2", "p3"]);
+        same([sendButton().label, sendButton().available, pills().map(pill => pill.picked)], ["Send to 3 devices", true, [true, true, true, false]],
+             "three picked: \"Send to 3 devices\", three pills lit");
+        calls.length = 0;
+        sendButton().clicked();
+        same(calls, [["send"]], "… one click, one request for all three: the client sends the files chosen once to sendButton's devices");
+        same(fake.taildrop.sendButton.targetIds, ["p1", "p2", "p3"], "… which are the three the label counts");
+        fake.taildrop = pickedState(["p1", "p4"]);
+        same([sendButton().label, pills().map(pill => pill.picked)], ["Send to laptop", [true, false, false, false]], "an unavailable device drops out of the label and the pills");
+        fake.taildrop = taildropOf(calls, [send("send-7", "laptop", [file("a.txt", "queued")]), send("send-8", "phone", [file("a.txt", "queued")]),
+                                           send("send-9", "tablet", [file("a.txt", "queued")])]);
+        same(findAll(section, "taildropTransferTitle").filter(title => shown(title)).map(title => title.text),
+             ["To laptop · 1 file", "To phone · 1 file", "To tablet · 1 file"], "three transfers from one Send: a title each");
 
         section.destroy();
         fake.destroy();

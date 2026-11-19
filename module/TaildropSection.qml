@@ -6,11 +6,12 @@ import qs.api
 // The page's "Taildrop" (step 4). Taildrop needs this user to be Tailscale's operator (the
 // LocalAPI's write access; nothing of it runs through pkexec): not the operator, the section
 // says so and offers becoming it. The operator sends files (the shell's file chooser, pasted
-// absolute paths, or dropped here — the last two work without the dialog) to a device that can
-// receive, and saves received files into a folder. Anyone sees that files arrived. Sends and
-// saves are one list of transfers: a transfer's title with Cancel or Clear, then a row per
-// file with its bar, its text, Skip and "Send now" / "Fetch now". Everything it does is
-// TaildropClient's; every decision TaildropTransferRules'.
+// absolute paths, or dropped here — the last two work without the dialog) to the devices
+// picked among those that can receive (one transfer each), and saves received files into a
+// folder. Anyone sees that files arrived. Sends and saves are one list of transfers: a
+// transfer's title with Cancel or Clear, then a row per file with its bar, its text, Skip and
+// "Send now" / "Fetch now". Everything it does is TaildropClient's; every decision
+// TaildropTransferRules'.
 ColumnLayout {
     id: root
 
@@ -50,7 +51,8 @@ ColumnLayout {
                 map[String(item.name)] = item;
         return map;
     }
-    readonly property var _sendButton: TaildropTransferRules.sendButton(taildrop?.target ?? null, taildrop?.chosen.length ?? 0)
+    // Send's label and the devices it sends to: one decision (TaildropTransferRules.sendButton)
+    readonly property var _sendButton: taildrop?.sendButton ?? TaildropTransferRules.sendButton([], [], 0)
     // What fileOffers is asked with: the transfers past their check, the clock, the limits
     readonly property var _ready: (taildrop?.transfers ?? []).filter(transfer => transfer.checking !== true)
     readonly property var _offerOptions: ({ now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel,
@@ -245,10 +247,11 @@ ColumnLayout {
                 objectName: "taildropTarget"
                 size: "s"
                 label: modelData.name + (modelData.note !== "" ? " · " + modelData.note : "")
-                picked: root.taildrop?.targetId === modelData.id
+                // A toggle: several devices may be picked, one transfer each
+                picked: root._sendButton.targetIds.includes(modelData.id)
                 enabled: modelData.available
                 opacity: modelData.available ? 1 : 0.5
-                onClicked: root.taildrop.targetId = modelData.id
+                onClicked: root.taildrop.toggleTarget(modelData.id)
             }
         }
     }

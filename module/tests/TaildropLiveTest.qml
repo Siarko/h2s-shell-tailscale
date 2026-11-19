@@ -7,7 +7,8 @@ import "liveSuites.js" as LiveSuites
 
 // Taildrop's live side (TaildropClient, on TailscaleClient's runner) against the stand-ins
 // (tests/stand-in, each client's ScenarioHandle): sending — the user-side check, one `file cp
-// --` per file as the user, two devices side by side each with its own progress, a second
+// --` per file as the user, two devices side by side each with its own progress, two devices
+// picked on the page's pills (one Send, one check for both), a second
 // send to one device queued, Disconnect stopping every send, a file that does not move (the
 // page's stall line, Skip, "Send now", a late bus line), Cancel, a program that cannot start,
 // an offline device, the daemon's refusal — and receiving — the bus's
@@ -49,6 +50,22 @@ TestCase {
     property Component _moduleComponent: Component {
         ScenarioHandle {}
     }
+    // A runner handed to a scenario's client (TailscaleClient.runner) that keeps every argv it
+    // starts, then runs it on a real CommandRunner
+    property Component _spyRunnerComponent: Component {
+        QtObject {
+            property var started: []
+            readonly property int running: _inner.running
+            property CommandRunner _inner: CommandRunner {}
+            function start(argv, options) {
+                started.push(argv.slice());
+                return _inner.start(argv, options);
+            }
+            function cancelAll() {
+                _inner.cancelAll();
+            }
+        }
+    }
     property Component _sectionComponent: Component {
         TaildropSection {
             width: 480
@@ -83,6 +100,8 @@ TestCase {
                     module: s.module, environment: s.env, readDebounceMs: 100, streamBackoffMinMs: 200, streamBackoffMaxMs: 800, pollMs: 5000,
                     readRetryMinMs: 300, readRetryMaxMs: 1200
                 });
+                if (s.options.spyRunner)
+                    s.client.runner = s.spy = _spyRunnerComponent.createObject(suite);
                 s.client.taildrop.defaultFolder = dir + "/downloads";
                 if (s.options.stallMs)
                     s.client.taildrop.stallMs = s.options.stallMs;
@@ -318,6 +337,7 @@ TestCase {
             s.popup?.destroy();
             s.section?.destroy();
             s.client?.destroy();
+            s.spy?.destroy();
         }
         _shell.run(["rm", "-rf", "--", base], () => suite.finish());
     }
@@ -331,7 +351,7 @@ TestCase {
         // ---- Not the operator: nothing runs, never a prompt ----
         const notOpSend = scenario("send-not-operator", { setup: ["printf 'hello' > \"$1/files/a.txt\""] });
         then(notOpSend, "devices read", () => busReady(notOpSend) && drop(notOpSend).targets.length > 0, () => {
-            drop(notOpSend).targetId = "nPEER4CNTRL";
+            drop(notOpSend).targetIds = ["nPEER4CNTRL"];
             drop(notOpSend).addPaths(notOpSend.dir + "/files/a.txt");
             assert(!drop(notOpSend).canSend, "not the operator: cannot send");
             assert(!drop(notOpSend).sendFiles(), "send refused");
@@ -351,7 +371,7 @@ TestCase {
             const targets = drop(send).targets;
             assert(targets.some(item => item.id === "nPEER4CNTRL" && item.available && item.argument === "100.64.0.4"), "peer4 (TaildropTarget 1) can receive, by its IPv4 address");
             assert(targets.some(item => item.id === "nPEER2CNTRL" && !item.available && item.note === "offline"), "peer2 (TaildropTarget 5) listed, offline, not offered");
-            drop(send).targetId = "nPEER4CNTRL";
+            drop(send).targetIds = ["nPEER4CNTRL"];
             const added = drop(send).addPaths([send.dir + "/files/a.txt", "file://" + encodeURI(send.dir + "/files/with space.pdf"), send.dir + "/files/link.txt",
                 send.dir + "/files/folder", send.dir + "/files/secret", send.dir + "/files/missing", "relative.txt", send.dir + "/files/../files/a.txt"]);
             assertEqual(added, 6, "six absolute paths taken (a drop's file URL decoded), a relative one and one with \"..\" refused");
@@ -398,6 +418,35 @@ TestCase {
             assertEqual(count(twoDevices.logLines, /^file cp -- \S+big\.bin 100\.64\.0\.10:$/), 1, "one run to peer10");
         });
 
+        // ---- Several devices from the page: the pills as toggles, one Send, one check ----
+        const pills = scenario("page-devices", { spyRunner: true, env: operator, setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.txt\"", "printf 'bbbb' > \"$1/files/b.txt\""] });
+        then(pills, "devices read", () => busReady(pills) && pills.client.canChange && drop(pills).targets.filter(item => item.available).length === 2, () => {
+            const pill = id => findAll(sectionOf(pills), "taildropTarget").find(item => shown(item) && item.label.startsWith(drop(pills).targets.find(target => target.id === id).name)) ?? null;
+            const sendButton = () => findAll(sectionOf(pills), "taildropSend")[0];
+            assert(!pill("nPEER2CNTRL").enabled, "the offline device's pill: off");
+            pill("nPEER4CNTRL").clicked();
+            pill("nPEER10CNTRL").clicked();
+            same([pill("nPEER4CNTRL").picked, pill("nPEER10CNTRL").picked, pill("nPEER2CNTRL").picked], [true, true, false], "two pills picked: toggles, not one choice");
+            drop(pills).addPaths([pills.dir + "/files/a.txt", pills.dir + "/files/b.txt"]);
+            same([sendButton().label, sendButton().available], ["Send to 2 devices", true], "Send names both");
+            pills.checksBefore = pills.spy.started.filter(argv => argv[0] === "find").length;
+            sendButton().clicked();
+            same(sends(pills).map(transfer => transfer.targetId).sort(), ["nPEER10CNTRL", "nPEER4CNTRL"], "… a transfer per device");
+            for (const transfer of sends(pills))
+                same(transfer.files.map(file => file.path), [pills.dir + "/files/a.txt", pills.dir + "/files/b.txt"], "… the files chosen once, in each: " + transfer.targetId);
+            same(drop(pills).chosen, [], "… moved into the transfers");
+        });
+        then(pills, "both sent", () => sends(pills).length === 2 && sends(pills).every(transfer => stateOf(transfer) === "done"), () => {
+            const checks = pills.spy.started.filter(argv => argv[0] === "find");
+            assertEqual(checks.length - pills.checksBefore, 1, "the `find -P` check ran once for both devices");
+            same(checks[checks.length - 1].slice(0, 4), ["find", "-P", pills.dir + "/files/a.txt", pills.dir + "/files/b.txt"], "… over the files chosen");
+        });
+        logs(pills, "after both", () => {
+            for (const name of ["a.txt", "b.txt"])
+                for (const address of ["100.64.0.4", "100.64.0.10"])
+                    assertEqual(count(pills.logLines, new RegExp("^file cp -- \\S+" + rx(name) + " " + rx(address) + ":$")), 1, name + " sent to " + address + " once");
+        });
+
         // ---- A second send to the same device waits for the first ----
         const queued = scenario("queued", { env: Object.assign({ TS_FAKE_SEND_DELAY: "1" }, operator), setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.txt\"", "printf 'bbbb' > \"$1/files/b.txt\""] });
         then(queued, "devices read", () => busReady(queued) && queued.client.canChange && drop(queued).targets.length > 0, () => {
@@ -431,7 +480,7 @@ TestCase {
         const stall = scenario("stall-skip", { stallMs: 1500, env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin" }, operator),
                                                setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.bin\"", "printf 'bbbb' > \"$1/files/b.bin\""] });
         then(stall, "devices read", () => busReady(stall) && stall.client.canChange && drop(stall).targets.length > 0, () => {
-            drop(stall).targetId = "nPEER4CNTRL";
+            drop(stall).targetIds = ["nPEER4CNTRL"];
             drop(stall).addPaths([stall.dir + "/files/a.bin", stall.dir + "/files/b.bin"]);
             assert(drop(stall).sendFiles(), "send two files");
         });
@@ -517,11 +566,11 @@ TestCase {
         const refused = scenario("refused", { env: Object.assign({ TS_FAKE_SEND_REFUSE: "target's OS does not support Taildrop" }, operator),
                                               setup: [operatorPrefs, "printf 'x' > \"$1/files/a.txt\""] });
         then(refused, "devices read", () => busReady(refused) && refused.client.canChange && drop(refused).targets.length > 0, () => {
-            drop(refused).targetId = "nPEER2CNTRL";
+            drop(refused).targetIds = ["nPEER2CNTRL"];
             drop(refused).addPaths(refused.dir + "/files/a.txt");
             assert(!drop(refused).sendFiles(), "an offline device: not started");
             assertEqual(drop(refused).sendError, "Device is offline", "… said so");
-            drop(refused).targetId = "nPEER4CNTRL";
+            drop(refused).targetIds = ["nPEER4CNTRL"];
             assert(drop(refused).sendFiles(), "send to peer4");
             assertEqual(drop(refused).sendError, "", "… the refusal gone");
         });

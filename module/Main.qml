@@ -205,9 +205,9 @@ QtObject {
         }
 
         // Step 4, Taildrop — its state without names, paths or addresses: { targets (devices that
-        // can receive), available (online ones), targetSet, chosen (paths chosen), sendState
-        // (the newest send: checking | sending | done | failed | cancelled; failed too when the
-        // last request was refused, "" none), sendOutcomes [its files' states], transfers [{ id,
+        // can receive), available (online ones), targetSet (the page has a device picked),
+        // chosen (paths chosen), sendState (the newest send: checking | sending | done | failed |
+        // cancelled; failed too when the last request was refused, "" none), sendOutcomes [its files' states], transfers [{ id,
         // kind, state, files [states], stalled (files with no progress for the stall time) }],
         // waitingCount (-1 unknown: not the operator), busWaiting, incoming, saved [outcomes:
         // saved | left | failed], saveError, operator, canSave, folderSet, conflict, autoSave,
@@ -218,7 +218,7 @@ QtObject {
             const legacy = { running: "sending", done: "done", failed: "failed", cancelled: "cancelled" };
             const now = Date.now();
             return JSON.stringify({
-                targets: drop.targets.length, available: drop.targets.filter(item => item.available).length, targetSet: drop.target !== null,
+                targets: drop.targets.length, available: drop.targets.filter(item => item.available).length, targetSet: drop.sendButton.targetIds.length > 0,
                 chosen: drop.chosen.length,
                 sendState: drop.sendError !== "" ? "failed" : newest === null ? "" : newest.checking ? "checking" : legacy[TaildropTransferRules.transferState(newest)],
                 sendOutcomes: drop.sendError !== "" || newest === null ? [] : newest.files.map(file => file.state),

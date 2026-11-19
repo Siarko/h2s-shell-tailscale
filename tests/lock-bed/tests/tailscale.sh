@@ -381,7 +381,7 @@ check "… the file's outcome: sent" drop_is sendOutcomes sent
 check "… \`file cp -- <path> 100.64.0.4:\` as the user" grep -qxF "file cp -- $WORK/send-me.txt 100.64.0.4:" "$tools/log"
 check "… never through pkexec" test "$(grep -c 'file' "$tools/pkexec.log")" = 0
 check "… the stand-in daemon got the very file" test "$(cat "$WORK/send-me.txt")" = "$(cat "$tools/state/sent/send-me.txt" 2> /dev/null)"
-show_item taildropSendState
+show_item taildropTransferTitle
 screenshot settings-tailscale-taildrop-sent
 check "… saving offered" drop_is canSave true
 shell_ipc tailscale saveReceived > /dev/null
@@ -392,7 +392,7 @@ check "… the contents as sent" test "$(cat "$downloads/holiday.jpg")" = "jpeg 
 check "… nothing else in the folder (no staging left)" test "$(ls -A "$downloads" | wc -l)" = 2
 check_within 5 "… Tailscale's inbox emptied" drop_is waitingCount 0
 check "… never through pkexec, never \`file get\`" test "$(grep -c 'file.get\|localapi' "$tools/pkexec.log")|$(grep -c '^file get' "$tools/log")" = "0|0"
-show_item taildropSaved
+show_item taildropTransferTitle
 screenshot settings-tailscale-taildrop-saved
 check "… the page built without an error or a warning" test "$(module_errors)" = "[]"
 

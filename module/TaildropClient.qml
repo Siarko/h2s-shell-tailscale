@@ -141,8 +141,10 @@ QtObject {
     // ---- Sending ----
 
     readonly property var targets: TaildropRules.targets(client?.devices ?? [])
-    property string targetId: ""
-    readonly property var target: targets.find(item => item.id === targetId) ?? null
+    // The page's choice of devices (its pills); a device gone or unavailable drops out
+    // (TaildropTransferRules.pickedTargets). Its Send, label and devices: `sendButton`
+    property var targetIds: []
+    readonly property var sendButton: TaildropTransferRules.sendButton(targets, targetIds, chosen.length)
     property var chosen: []
     property var inputProblems: []
     // The transfers, newest first (TaildropTransferRules: a transfer and its files). A send:
@@ -292,11 +294,16 @@ QtObject {
             dismissTransfer(send.id, "popup");
     }
 
-    // The page's "Choose files…", and a device row's "Send file…" there (that device as the
-    // target): the files chosen join the list
+    // A pill on the page: the device added to the choice or taken out of it
+    function toggleTarget(deviceId) {
+        targetIds = TaildropTransferRules.toggleTarget(targets, targetIds, deviceId);
+    }
+
+    // The page's "Choose files…", and a device row's "Send file…" there (that device the only
+    // one chosen): the files chosen join the list
     function chooseFor(deviceId) {
         if (deviceId !== undefined && deviceId !== null && String(deviceId) !== "")
-            targetId = String(deviceId);
+            targetIds = [String(deviceId)];
         return _choose({ mode: "openMany", title: "Files to send" }, result => {
             const paths = TaildropRules.chosenPaths(result);
             if (paths.length > 0)
@@ -358,15 +365,15 @@ QtObject {
         _change(id, transfer => ({ files: transfer.files.map((file, i) => i === index ? Object.assign({}, file, changes) : file) }));
     }
 
-    // Sends files, as this user (the operator); never a prompt. `request` { targetIds (or
-    // targetId), paths, origin }: the popup's or IPC's; none: the page's `chosen` to
-    // `targetId`. One transfer per device, the user-side check once for all of them. → true
-    // when taken (sendError says why not)
+    // Sends files, as this user (the operator); never a prompt. `request` { targetIds, paths,
+    // origin }: the popup's or IPC's; none: the page's `chosen` to the devices its Send names
+    // (`sendButton.targetIds`). One transfer per device, the user-side check once for all of
+    // them. → true when taken (sendError says why not)
     function sendFiles(request) {
         if (!running)
             return false;
         const origin = ["popup", "ipc"].includes(request?.origin) ? request.origin : "page";
-        const wantedIds = request ? (Array.isArray(request.targetIds) ? request.targetIds : [request.targetId]).map(id => String(id ?? "")) : [targetId];
+        const wantedIds = (request ? (Array.isArray(request.targetIds) ? request.targetIds : []) : sendButton.targetIds).map(id => String(id ?? ""));
         const wanted = request ? (Array.isArray(request.paths) ? request.paths : []) : chosen;
         const refuse = message => {
             sendError = message;
@@ -375,6 +382,10 @@ QtObject {
         if (!canSend)
             return refuse("Needs the operator");
         const devices = wantedIds.filter((id, index) => id !== "" && wantedIds.indexOf(id) === index).map(id => targets.find(item => item.id === id) ?? null);
+        // The page's choice holds only available devices: one picked and now offline says so
+        const offlinePicked = !request && targetIds.some(id => targets.some(item => item.id === String(id) && !item.available));
+        if (devices.length === 0 && offlinePicked)
+            return refuse("Device is offline");
         if (devices.length === 0 || devices.some(device => device === null))
             return refuse("Choose a device");
         if (devices.some(device => !device.available))

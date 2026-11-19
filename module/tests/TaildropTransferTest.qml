@@ -325,10 +325,23 @@ TestCase {
              { name: "a.bin", text: "Sending…", bar: { kind: "normal", value: -1 } }, "… the row says \"Sending…\", a bar of unknown length, no old percent");
         same(rules.fileOffers([send("t1", "laptop", [stuck, file("b.bin", "queued")])], "t1/0", { now: suite.now + 10 * minute, progressKnown: false }).map(offer => offer.action),
              ["skip"], "… Skip only, no \"Send now\"");
-        same(rules.sendButton({ name: "laptop", available: true }, 2), { label: "Send to laptop", available: true }, "Send: to the device, files chosen");
-        same(rules.sendButton({ name: "laptop", available: true }, 0), { label: "Send to laptop", available: false }, "… nothing chosen (they moved into the transfer): off");
-        same(rules.sendButton({ name: "laptop", available: false }, 2).available, false, "… an offline device: off");
-        same(rules.sendButton(null, 2), { label: "Send", available: false }, "… no device: off");
+        const devices = [{ id: "p1", name: "laptop", available: true }, { id: "p2", name: "phone", available: true },
+                         { id: "p3", name: "tablet", available: true }, { id: "p4", name: "desk", available: false }];
+        same(rules.sendButton(devices, [], 2), { label: "Send", available: false, targetIds: [] }, "Send: no device picked → off");
+        same(rules.sendButton(devices, ["p2"], 2), { label: "Send to phone", available: true, targetIds: ["p2"] }, "… one device, files chosen: to it");
+        same(rules.sendButton(devices, ["p3", "p1", "p2"], 2), { label: "Send to 3 devices", available: true, targetIds: ["p1", "p2", "p3"] },
+             "… three devices: one label, the action to all three");
+        same(rules.sendButton(devices, ["p1", "p4"], 2), { label: "Send to laptop", available: true, targetIds: ["p1"] },
+             "… one of two unavailable: it drops out of the label and of the action");
+        same(rules.sendButton(devices, ["p4"], 2), { label: "Send", available: false, targetIds: [] }, "… only an unavailable one: off");
+        same(rules.sendButton(devices, ["gone", "p1"], 2).targetIds, ["p1"], "… a device gone from the tailnet: nothing sent to it");
+        same(rules.sendButton(devices, ["p1", "p2"], 0), { label: "Send to 2 devices", available: false, targetIds: ["p1", "p2"] },
+             "… nothing chosen (they moved into the transfers): off");
+        same(rules.sendButton(null, ["p1"], 2), { label: "Send", available: false, targetIds: [] }, "… no targets read: off");
+        same(rules.toggleTarget(devices, ["p1"], "p3"), ["p1", "p3"], "a pill: added");
+        same(rules.toggleTarget(devices, ["p1", "p3"], "p1"), ["p3"], "… taken out");
+        same(rules.toggleTarget(devices, ["p1"], "p4"), ["p1"], "… an unavailable one never added");
+        same(rules.toggleTarget(devices, ["gone", "p4", "p1"], "p2"), ["p1", "p2"], "… what dropped out stays out");
 
         same(rules.sendReason({ ok: false, failedToStart: true, code: -1, stderr: "", error: "" }), rules.notStarted, "a program that cannot start: the sentence");
         same(rules.sendReason({ ok: false, failedToStart: false, code: -1, stderr: "", error: "argv" }), rules.notStarted, "… one the runner would not run as well");
