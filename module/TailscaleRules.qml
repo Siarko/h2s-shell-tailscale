@@ -116,11 +116,9 @@ Singleton {
     //   login     the time a person gets to finish the login in the browser
     //   diagnose  netcheck: it probes every relay region (a few seconds when healthy)
     //   ping      one `ping --timeout=3s`, with room for the CLI to start and ask
-    //   send      `file cp`, as the user: 6 hours — about 10 GB at 0.5 MB/s over a relay. A stalled
-    //             send is stopped long before by TaildropClient (no bus progress for 2 minutes)
     //   save      each LocalAPI request of the save script (one received file each)
     //   killAfter KILL this long after TERM, for a program that ignores TERM (the runner's killAfterMs)
-    readonly property var timeLimits: ({ read: 15, change: 60, up: 60, login: 600, diagnose: 30, ping: 10, send: 21600, save: 600, cert: 180, killAfter: 5 })
+    readonly property var timeLimits: ({ read: 15, change: 60, up: 60, login: 600, diagnose: 30, ping: 10, save: 600, cert: 180, killAfter: 5 })
     // An account (profile) id from `switch --list`: never starting with "-", which the CLI
     // would read as a flag
     readonly property var accountIdPattern: /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
@@ -2311,7 +2309,7 @@ Singleton {
     }
 
     // timeLimit: the timeLimits key it runs under ("read" for what changes nothing, else
-    // "change"; `up` and `login` their own)
+    // "change"; `up` and `login` their own; "none": no limit, `file cp`)
     function _command(name, argv, changes, privileged, description, extra) {
         return Object.assign({ ok: true, error: "", name: name, argv: argv, changes: changes, privileged: privileged,
             description: description, writesAsRoot: false, longRunning: false, timeLimit: changes ? "change" : "read" }, extra ?? {});
@@ -2567,9 +2565,10 @@ Singleton {
             if (!validTarget(target) || target.includes(":"))
                 return _refused(name, "not a device's name or IPv4 address");
             // "--" before the paths (absolute anyway); no address in the description: it reaches
-            // notifications. Its limit: timeLimits.send. Run as the user only (TaildropClient)
+            // notifications. No time limit: TaildropClient shows a file that does not move and the
+            // user stops it. One file per run, as the user only (TaildropClient)
             return _command(name, ["tailscale", "file", "cp", "--"].concat(files, [target + ":"]), false, true,
-                files.length === 1 ? "Sending a file with Taildrop" : "Sending " + files.length + " files with Taildrop", { longRunning: true, timeLimit: "send" });
+                files.length === 1 ? "Sending a file with Taildrop" : "Sending " + files.length + " files with Taildrop", { longRunning: true, timeLimit: "none" });
         }
         case "fileTargets":
             return _command(name, ["tailscale", "file", "cp", "--targets"], false, false, "Listing devices that can receive files");

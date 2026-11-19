@@ -219,6 +219,34 @@ run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 TS_FAKE_BUS_FILE="$work/bus-o
 check "file cp as the operator: ok, both files at the stand-in daemon" test "$status" = 0 -a -f "$TS_FAKE_STATE_DIR/sent/with space"
 check "file cp: paths arrive as separate arguments (after --)" grep -qF "file cp -- $work/a $work/with space 100.64.0.4:" "$work/log"
 check "file cp: OutgoingFiles on the bus, finished and succeeded" grep -q '"PeerID":"nPEER4CNTRL","Name":"with space".*"Finished":true,"Succeeded":true' "$work/bus-out"
+# TS_FAKE_SEND_STALL: that file holds after its first bus line, until killed or released
+waitfor() { # waitfor <command…>: up to 10 s, looking every 0.1 s
+    local i
+    for i in $(seq 100); do
+        "$@" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+rm -rf "$TS_FAKE_STATE_DIR/sent"
+env TS_FAKE_OPERATOR=1 TS_FAKE_SEND_STALL=a TS_FAKE_BUS_FILE="$work/bus-stall" "$TS" file cp -- "$work/a" 100.64.0.10: > /dev/null 2>&1 &
+stalled=$!
+check "file cp, the stalled file: its first bus line, for its own peer" waitfor grep -qs '"PeerID":"nPEER10CNTRL","Name":"a",.*"Sent":0,"Finished":false' "$work/bus-stall"
+check "… still running, nothing finished" test -d "/proc/$stalled" -a ! -f "$TS_FAKE_STATE_DIR/sent/a"
+touch "$TS_FAKE_STATE_DIR/send-release"
+wait "$stalled"
+status=$?
+check "… released: goes on and finishes" test "$status" = 0 -a -f "$TS_FAKE_STATE_DIR/sent/a"
+check "… its last line finished and succeeded" grep -q '"Name":"a",.*"Finished":true,"Succeeded":true' "$work/bus-stall"
+rm -f "$TS_FAKE_STATE_DIR/send-release" "$TS_FAKE_STATE_DIR/sent/a"
+: > "$work/bus-stall"
+env TS_FAKE_OPERATOR=1 TS_FAKE_SEND_STALL=a TS_FAKE_BUS_FILE="$work/bus-stall" "$TS" file cp -- "$work/a" 100.64.0.4: > /dev/null 2>&1 &
+stalled=$!
+check "a stalled file cp: its first line" waitfor grep -qs '"Name":"a",.*"Finished":false' "$work/bus-stall"
+kill -TERM "$stalled"
+wait "$stalled"
+status=$?
+check "… TERM ends it (143), nothing sent, no finished line" test "$status" = 143 -a ! -f "$TS_FAKE_STATE_DIR/sent/a" -a "$(grep -c '"Finished":true' "$work/bus-stall")" = 0
 run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 "$TS" file cp -- "$work" 100.64.0.4:
 check "file cp of a folder: refused as the CLI does" grep -q "^directories not supported$" "$work/err"
 run "$work/out" "$work/err" "$TS" file cp /tmp/a laptop

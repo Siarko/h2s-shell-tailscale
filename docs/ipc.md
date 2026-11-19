@@ -86,9 +86,12 @@ stand-ins and nothing reaches a real pkexec. This lets tests drive the stand-in 
 
 | Function | Effect |
 |---|---|
-| `taildrop` | JSON: targets, send state and per-file outcomes, waiting count (`-1` if unknown), saves, operator, folder, conflict policy, auto-save |
-| `sendFile <device id> <absolute path>` | send one file to a device by its stable id (operator) |
-| `cancelSend` | stop the running send |
+| `taildrop` | JSON: targets, the newest send's state and its files' states (`sendState` `failed` too when the last request was refused), `transfers` (id, kind, state, files' states, how many stalled), waiting count (`-1` if unknown), saves, operator, folder, conflict policy, auto-save |
+| `sendFile <device id> <absolute path>` | send one file to a device by its stable id (operator); queued behind a send to the same device |
+| `cancelSend` | stop every running send |
+| `cancelTransfer <transfer id>` | stop one transfer (its id from `taildrop`) |
+| `skipFile <transfer id> <index>` | Skip one file of a transfer: stop it, the next goes on |
+| `nowFile <transfer id> <index>` | "Send now" on a stalled file: the next file to its device starts beside it |
 | `saveReceived` | save waiting files (operator) |
 
 ## Serve and Funnel

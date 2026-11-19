@@ -13,7 +13,9 @@ ColumnLayout {
     property var taildrop: null
     property string deviceId: ""
 
-    readonly property var row: TaildropRules.popupRow(taildrop?.popupChoices ?? null, taildrop?.send ?? null, deviceId, taildrop?.sending === true)
+    // The device's newest send from the popup (TaildropTransferRules.popupSend), null none
+    readonly property var send: TaildropTransferRules.popupSend(taildrop?.transfers ?? [], deviceId)
+    readonly property var row: TaildropRules.popupRow(taildrop?.popupChoices ?? null, send, deviceId)
     readonly property string note: String(taildrop?.popupNotes?.[deviceId] ?? "")
 
     // Api.theme names no spacing: it follows the small type (never a user's padding setting)
@@ -65,7 +67,7 @@ ColumnLayout {
             visible: root.row?.canCancel === true
             label: "Cancel"
             size: "xs"
-            onClicked: root.taildrop.cancelSend()
+            onClicked: root.taildrop.cancelTransfer(root.send?.id ?? "")
         }
         SmallButton {
             objectName: "taildropPopupDrop"

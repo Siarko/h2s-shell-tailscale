@@ -242,25 +242,29 @@ TestCase {
             assert(drop.chooseForPopup("p1"), "p1 again");
             asked[4].done(answer({ cancelled: true }));
             same(drop.popupChoices.p1, ["/home/u/first.txt"], "… closed: its choice stays");
-            drop.send = { state: "sending", targetName: "peer", targetId: "p1", origin: "popup", files: [], message: "", startedAt: 0, pageCleared: false, popupCleared: false };
+            const sendFile = state => ({ name: "first.txt", path: "/home/u/first.txt", size: 10, bytes: 0, state: state, progressAt: 0, token: 1, extraSlot: false,
+                                         reason: "", problem: "", busId: "", runStartedAt: 0 });
+            const sendOf = state => ({ id: "send-1", kind: "send", targetId: "p1", targetName: "peer", targetArgument: "100.64.0.1", origin: "popup", checking: false,
+                                       message: "", pageCleared: false, popupCleared: false, files: [sendFile(state)] });
+            drop.transfers = [sendOf("running")];
             assert(!drop.chooseForPopup("p1"), "p1's send from the popup runs: not asked");
             assertEqual(asked.length, 5, "… the chooser not opened");
             assertEqual(drop.popupNotes.p1, "A send to this device is running", "… said under the device");
             same(drop.popupKept, ["p1", "p2"], "the popup keeps both devices shown");
             drop.dropPopupNote("p1");
-            drop.send = { state: "done", targetName: "peer", targetId: "p1", origin: "popup", files: [], message: "", startedAt: 0, pageCleared: false, popupCleared: false };
+            drop.transfers = [sendOf("sent")];
 
             // The page and the popup clear the result for themselves
             assertEqual(find(section, "taildropSendState").text, "Sent to peer", "the popup's send shows on the page");
             drop.dismissPopupSend("p1");
             assertEqual(find(section, "taildropSendState").text, "Sent to peer", "… the popup's \"×\" leaves it on the page");
-            same(TaildropRules.popupRow({}, drop.send, "p1", false), null, "… gone from the popup");
-            drop.send = Object.assign({}, drop.send, { popupCleared: false });
+            same(TaildropRules.popupRow({}, TaildropTransferRules.popupSend(drop.transfers, "p1"), "p1"), null, "… gone from the popup");
+            drop.transfers = [sendOf("sent")];
             find(section, "taildropClear").clicked();
             assert(!shown(find(section, "taildropSendState")), "the page's Clear: gone from the page");
-            assertEqual(TaildropRules.popupRow({}, drop.send, "p1", false)?.kind, "result", "… still in the popup");
+            assertEqual(TaildropRules.popupRow({}, TaildropTransferRules.popupSend(drop.transfers, "p1"), "p1")?.kind, "result", "… still in the popup");
             drop.dismissPopupSend("p1");
-            assertEqual(drop.send.state, "", "cleared in both: gone");
+            same(drop.transfers, [], "cleared in both: gone");
 
             // Another module's chooser open, a lock, an error
             chooser.open = { foreign: true };

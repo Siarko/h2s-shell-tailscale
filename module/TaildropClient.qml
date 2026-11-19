@@ -1,7 +1,8 @@
 import QtQuick
 import qs.api
 
-// Taildrop's live side (delivery step 4): I/O only, every decision TaildropRules'. Made by
+// Taildrop's live side (delivery step 4): I/O only, every decision TaildropRules' and
+// TaildropTransferRules'. Made by
 // the live client (TailscaleClient.taildrop), on its process runner (ended with the module).
 //
 // WHO: Taildrop — sending and receiving — needs this user to be Tailscale's operator. The
@@ -11,16 +12,19 @@ import qs.api
 // read), and a root `file get` would leave root's files in the user's folder. Not the
 // operator: the page offers becoming it.
 //
-// SENDING — `tailscale file cp -- <paths…> <IPv4>:` as the user, OUTSIDE the client's change
-// lock (a long send must not block Disconnect or the settings): one send at a time, its own
-// process. A user-side `find -P` first, only for a clear message (links, folders, unreadable,
-// missing). Progress from the bus's OutgoingFiles. Cancel kills it (the user's own process);
-// so do Disconnect, logout, an account switch and the module going away. Limits: no progress
-// on the bus for idleLimitMs (2 minutes) → stopped as stalled; overall TailscaleRules'
-// timeLimits.send. Files come from the shell's chooser (module.chooseFiles): the page's list
-// (`chosen`, also pasted or dropped paths) or the bar popup's choices, one per device
-// (`popupChoices`), each sent from the row under its device, which shows the send's progress.
-// The page and the popup each clear the send's result for themselves (pageCleared,
+// SENDING — one transfer per device a send goes to, its files each one `tailscale file cp --
+// <path> <IPv4>:` as the user, OUTSIDE the client's change lock (a long send must not block
+// Disconnect or the settings), without a time limit. TaildropTransferRules.schedule decides
+// which file starts: one at a time per device (a second send to it queues), devices side by
+// side up to maxParallel. A user-side `find -P` first, once per request, only for a clear
+// message (links, folders, unreadable, missing). Progress from the bus's OutgoingFiles, per
+// file and peer. A file with no progress for stallMs says so and waits for the user: Skip
+// (its process stopped, the next starts), "Send now" (the next starts beside it); nothing is
+// stopped by time. Cancel stops a transfer; Disconnect, logout, an account switch and the
+// module going away stop all. Files come from the shell's chooser (module.chooseFiles): the
+// page's list (`chosen`, also pasted or dropped paths) or the bar popup's choices, one per
+// device (`popupChoices`), each sent from the row under its device, which shows that send.
+// The page and the popup each clear an ended transfer for themselves (pageCleared,
 // popupCleared).
 //
 // RECEIVING — anyone sees that files arrived (the bus's IncomingFiles with Done, FilesWaiting):
@@ -37,8 +41,6 @@ QtObject {
     // The default save folder ("" = the system's download folder: Api.system's, through the
     // client — TaildropRules.defaultFolder)
     property string defaultFolder: ""
-    // A send with no progress on the bus for this long is stopped (only while the bus is up)
-    property int idleLimitMs: 120000
 
     readonly property bool running: client !== null && client.running && client.cli === "present"
     readonly property var module: client?.module ?? null
@@ -130,16 +132,29 @@ QtObject {
     readonly property var target: targets.find(item => item.id === targetId) ?? null
     property var chosen: []
     property var inputProblems: []
-    // { state: "" | "checking" | "sending" | "done" | "failed" | "cancelled", targetName,
-    //   targetId, files [{ path, name, size, problem, sent, percent, outcome }], message }
-    // origin: "page" | "popup" (whose Send started it); pageCleared, popupCleared: that view's
-    // Clear or "×" took its result away (only there)
-    property var send: ({ state: "", targetName: "", targetId: "", origin: "", files: [], message: "", startedAt: 0, pageCleared: false, popupCleared: false })
-    readonly property bool sending: send.state === "checking" || send.state === "sending"
-    // The send's run (the runner's handle: the check, then `file cp`), null none
-    property var _sendRun: null
-    property int _sendToken: 0
-    property real _progressAt: 0
+    // The transfers, newest first (TaildropTransferRules: a transfer and its files). A send:
+    // { id, kind: "send", targetId, targetName, targetArgument, origin: "page" | "popup" | "ipc",
+    //   checking (the user-side check runs), message (why it stopped or failed as a whole),
+    //   pageCleared, popupCleared, files [{ name, path, size, bytes, state, progressAt, token,
+    //   extraSlot, reason, problem (refused by the check), busId, runStartedAt }] }
+    property var transfers: []
+    // Some send is being checked or runs
+    readonly property bool sending: transfers.some(transfer => _running(transfer))
+    // Why the last send request was not taken (no operator, no device, offline, no files);
+    // "" once one is
+    property string sendError: ""
+    // A running file with no progress for this long says so (and offers Skip and "Send now");
+    // nothing is stopped by time
+    property int stallMs: TaildropTransferRules.stallMs
+    // Files running at once across all devices
+    property int maxParallel: TaildropTransferRules.maxParallel
+    // The time the views judge a stall by, moved by _clock while a file runs
+    property real now: Date.now()
+    property int _transferSerial: 0
+    property int _fileToken: 0
+    // The runner's handle per running file ({ <file key>: { token, handle } }; not shown)
+    property var _runs: ({})
+    // The bus's OutgoingFiles entries, merged by id (TaildropTransferRules.mergeOutgoing)
     property var _outgoing: []
     // The bar popup's choices: the files picked for each device there, waiting for its Send
     // ({ <device id>: paths }; TaildropRules.popupRow says what the row under a device shows),
@@ -147,7 +162,7 @@ QtObject {
     property var popupChoices: ({})
     property var popupNotes: ({})
     // The device ids the popup keeps in its list past its cap
-    readonly property var popupKept: TaildropRules.popupKept(popupChoices, popupNotes, send)
+    readonly property var popupKept: TaildropRules.popupKept(popupChoices, popupNotes, TaildropTransferRules.popupSends(transfers))
     // The page's note for the received-files folder's chooser
     property string folderNote: ""
     // The chooser this client asked for and the shell opened (one for the whole shell), null
@@ -209,7 +224,7 @@ QtObject {
         const id = String(deviceId ?? "");
         if (id === "" || !running)
             return false;
-        if (sending && send.origin === "popup" && send.targetId === id) {
+        if (["checking", "sending"].includes(TaildropTransferRules.popupSend(transfers, id)?.state)) {
             _setPopupNote(id, "A send to this device is running");
             return false;
         }
@@ -237,22 +252,23 @@ QtObject {
         popupNotes = {};
     }
 
-    // The popup row's Send: the device's choice becomes the send (one at a time); the row
-    // then shows its progress and result
+    // The popup row's Send: the device's choice becomes a send (queued behind a send to the
+    // same device, beside sends to others); the row then shows its progress and result
     function sendChoice(deviceId) {
         const id = String(deviceId ?? "");
         const paths = TaildropRules.popupPaths(popupChoices, id);
-        if (!running || sending || paths.length === 0)
+        if (!running || paths.length === 0)
             return false;
-        const request = { targetId: id, paths: paths.slice(), origin: "popup" };
+        const request = { targetIds: [id], paths: paths.slice(), origin: "popup" };
         dropChoice(id);
         return sendFiles(request);
     }
 
     // The popup row's "×" on a result: cleared there only (the page keeps showing it)
     function dismissPopupSend(deviceId) {
-        if (send.origin === "popup" && send.targetId === String(deviceId ?? ""))
-            dismissSend("popup");
+        const send = TaildropTransferRules.popupSend(transfers, deviceId);
+        if (send !== null)
+            dismissTransfer(send.id, "popup");
     }
 
     // The page's "Choose files…", and a device row's "Send file…" there (that device as the
@@ -302,163 +318,262 @@ QtObject {
         inputProblems = [];
     }
 
-    function _setSend(changes) {
-        send = Object.assign({}, send, changes);
+    function _running(transfer) {
+        return transfer?.checking === true || TaildropTransferRules.transferState(transfer) === "running";
     }
 
-    // Sends files to a device, as this user (the operator); never a prompt. `request`
-    // { targetId, paths, origin }: the popup's; none: the page's `chosen` to `targetId`
+    function _transfer(id) {
+        return transfers.find(transfer => transfer.id === String(id ?? "")) ?? null;
+    }
+
+    // Replaces transfer `id` with changes(transfer) → its new object (the list stays newest
+    // first; ended ones past TaildropTransferRules.maxEndedKept and ones no view shows go)
+    function _change(id, changes) {
+        const next = transfers.map(transfer => transfer.id === id ? Object.assign({}, transfer, changes(transfer)) : transfer);
+        transfers = TaildropTransferRules.kept(next.filter(transfer => !TaildropTransferRules.cleared(transfer)));
+    }
+
+    function _changeFile(id, index, changes) {
+        _change(id, transfer => ({ files: transfer.files.map((file, i) => i === index ? Object.assign({}, file, changes) : file) }));
+    }
+
+    // Sends files, as this user (the operator); never a prompt. `request` { targetIds (or
+    // targetId), paths, origin }: the popup's or IPC's; none: the page's `chosen` to
+    // `targetId`. One transfer per device, the user-side check once for all of them. → true
+    // when taken (sendError says why not)
     function sendFiles(request) {
-        if (!running || sending)
+        if (!running)
             return false;
-        const origin = request?.origin === "popup" ? "popup" : "page";
-        const wantedId = request ? String(request.targetId ?? "") : targetId;
+        const origin = ["popup", "ipc"].includes(request?.origin) ? request.origin : "page";
+        const wantedIds = request ? (Array.isArray(request.targetIds) ? request.targetIds : [request.targetId]).map(id => String(id ?? "")) : [targetId];
         const wanted = request ? (Array.isArray(request.paths) ? request.paths : []) : chosen;
-        const failed = message => _setSend({ state: "failed", message: message, files: [], origin: origin, targetId: wantedId, targetName: "",
-                                             pageCleared: false, popupCleared: false });
-        if (!canSend) {
-            failed("Needs the operator");
+        const refuse = message => {
+            sendError = message;
             return false;
-        }
-        const device = targets.find(item => item.id === wantedId) ?? null;
-        if (device === null || !device.available) {
-            failed(device === null ? "Choose a device" : "Device is offline");
-            return false;
-        }
-        if (wanted.length === 0) {
-            failed("Choose files");
-            return false;
-        }
+        };
+        if (!canSend)
+            return refuse("Needs the operator");
+        const devices = wantedIds.filter((id, index) => id !== "" && wantedIds.indexOf(id) === index).map(id => targets.find(item => item.id === id) ?? null);
+        if (devices.length === 0 || devices.some(device => device === null))
+            return refuse("Choose a device");
+        if (devices.some(device => !device.available))
+            return refuse("Device is offline");
+        if (wanted.length === 0)
+            return refuse("Choose files");
+        sendError = "";
         const paths = wanted.slice();
-        const token = ++_sendToken;
-        _setSend({ state: "checking", targetName: device.name, targetId: device.id, origin: origin, message: "", startedAt: Date.now(),
-                   pageCleared: false, popupCleared: false,
-                   files: paths.map(path => ({ path: path, name: TaildropRules.displayName(TaildropRules.baseName(path)), size: 0, problem: "", sent: 0, percent: -1, outcome: "" })) });
+        const made = devices.map(device => ({
+            id: "send-" + (++_transferSerial), kind: "send", targetId: device.id, targetName: device.name, targetArgument: device.argument,
+            origin: origin, checking: true, message: "", pageCleared: false, popupCleared: false,
+            files: paths.map(path => ({ name: TaildropRules.baseName(path), path: path, size: -1, bytes: 0, state: "queued", progressAt: 0, token: 0,
+                                        extraSlot: false, reason: "", problem: "", busId: "", runStartedAt: 0 }))
+        }));
+        const ids = made.map(transfer => transfer.id);
+        transfers = TaildropTransferRules.kept(made.slice().reverse().concat(transfers));
         // Only for a clear message (the CLI opens the files itself, as this user)
-        _sendRun = client._run(TaildropRules.checkArgv(paths), TaildropRules.checkLimitMs, result => {
-            if (token !== _sendToken)
-                return;
-            _sendRun = null;
-            const checked = TaildropRules.parseCheck(result.stdout, paths).map(file => Object.assign(file, { sent: 0, percent: -1, outcome: file.ok ? "" : "refused" }));
-            const good = checked.filter(file => file.ok);
-            if (good.length === 0) {
-                _setSend({ state: "failed", files: checked, message: "Nothing to send" });
-                return;
+        client._run(TaildropRules.checkArgv(paths), TaildropRules.checkLimitMs, result => {
+            const checked = TaildropRules.parseCheck(result.stdout, paths);
+            for (const id of ids) {
+                // Cancelled or stopped meanwhile: its files already ended
+                if (_transfer(id)?.checking !== true)
+                    continue;
+                _change(id, transfer => {
+                    const files = transfer.files.map((file, index) => checked[index].ok ? Object.assign({}, file, { size: checked[index].size })
+                        : Object.assign({}, file, { state: "failed", reason: checked[index].problem, problem: checked[index].problem }));
+                    return { checking: false, files: files, message: files.some(file => file.problem === "") ? "" : "Nothing to send" };
+                });
             }
-            const command = TailscaleRules.commandFor("fileCp", TaildropRules.sendCommandArgs(good.map(file => file.path), device));
-            if (!command.ok || client.tailscalePath === "") {
-                _setSend({ state: "failed", files: checked, message: "Not sent" });
-                return;
-            }
-            _setSend({ state: "sending", files: checked, startedAt: Date.now() });
-            _progressAt = Date.now();
-            _applyProgress();
-            const seconds = client._limit("send");
-            _sendRun = client._run(client._tailscaleArgv(command), seconds * 1000, sendResult => {
-                if (token !== _sendToken)
-                    return;
-                _sendRun = null;
-                _sendEnded(sendResult, seconds);
-            });
-            _idleCheck.start();
+            _pump();
         });
         return true;
     }
 
-    function _applyProgress() {
-        if (send.state !== "sending" && send.state !== "done" && send.state !== "failed")
-            return;
-        const names = send.files.filter(file => file.ok).map(file => TaildropRules.baseName(file.path));
-        const progress = TaildropRules.sendProgress(_outgoing, send.targetId, names, send.startedAt);
-        let changed = false;
-        const files = send.files.map(file => {
-            const entry = progress[TaildropRules.baseName(file.path)];
-            if (!file.ok || !entry)
-                return file;
-            const size = entry.size > 0 ? entry.size : file.size;
-            const next = Object.assign({}, file, { sent: entry.sent, percent: TaildropRules.percent(entry.finished && entry.succeeded ? size : entry.sent, size),
-                outcome: entry.finished ? (entry.succeeded ? "sent" : "failed") : (file.outcome === "" || file.outcome === "sending" ? "sending" : file.outcome) });
-            changed = changed || JSON.stringify(next) !== JSON.stringify(file);
-            return next;
-        });
-        if (changed) {
-            if (send.state === "sending")
-                _progressAt = Date.now();
-            _setSend({ files: files });
+    // Starts the files the scheduler says may start (TaildropTransferRules.schedule)
+    function _pump() {
+        if (running) {
+            const ready = transfers.filter(transfer => transfer.kind === "send" && transfer.checking !== true);
+            for (const key of TaildropTransferRules.schedule(ready, maxParallel))
+                _startFile(key);
         }
+        _clock.running = transfers.some(transfer => transfer.files.some(file => TaildropTransferRules.isActive(file.state)));
     }
 
-    function _sendEnded(result, seconds) {
-        _idleCheck.stop();
-        if (send.state !== "sending")
+    // One file: `tailscale file cp -- <path> <IPv4>:` as the user, without a time limit
+    function _startFile(key) {
+        const place = TaildropTransferRules.parseKey(key);
+        const transfer = place ? _transfer(place.transferId) : null;
+        const file = transfer?.files[place.index] ?? null;
+        if (file === null || file.state !== "queued")
             return;
+        const token = ++_fileToken;
+        const command = TailscaleRules.commandFor("fileCp", TaildropRules.sendCommandArgs([file.path], { argument: transfer.targetArgument }));
+        if (!command.ok || client.tailscalePath === "") {
+            _changeFile(transfer.id, place.index, { state: "failed", token: token, reason: TaildropTransferRules.notStarted });
+            Qt.callLater(root._pump);
+            return;
+        }
+        const startedAt = Date.now();
+        _changeFile(transfer.id, place.index, { state: "running", token: token, bytes: 0, progressAt: startedAt, runStartedAt: startedAt, busId: "" });
+        const handle = client._run(client._tailscaleArgv(command), 0, result => _fileEnded(transfer.id, place.index, token, result));
+        _runs[key] = { token: token, handle: handle };
         _applyProgress();
-        if (result.ok) {
-            _setSend({ state: "done", message: "",
-                       files: send.files.map(file => file.ok ? Object.assign({}, file, { outcome: "sent", percent: 100, sent: file.size }) : file) });
-            if (send.origin === "page")
-                chosen = chosen.filter(path => !send.files.some(file => file.ok && file.path === path));
+    }
+
+    function _fileEnded(id, index, token, result) {
+        const key = TaildropTransferRules.fileKey(id, index);
+        if (_runs[key]?.token === token)
+            delete _runs[key];
+        _applyProgress();
+        const transfer = _transfer(id);
+        const file = transfer?.files[index] ?? null;
+        if (!TaildropTransferRules.answerCounts(file, token, result.ok ? "sent" : "failed"))
             return;
+        if (result.ok) {
+            _changeFile(id, index, { state: "sent", bytes: Math.max(0, file.size) });
+            // The page's list loses what it sent
+            if (transfer.origin === "page")
+                chosen = chosen.filter(path => path !== file.path);
+        } else {
+            _changeFile(id, index, { state: "failed", reason: TaildropTransferRules.sendReason(result) });
         }
-        const error = result.timedOut === true ? { message: "Took too long, stopped" }
-            : result.failedToStart === true || result.error !== "" ? { message: "Not sent" } : TaildropRules.sendError(result.code, result.stderr);
-        _setSend({ state: "failed", message: error.message, files: _unsent() });
+        _pump();
     }
 
-    function _unsent() {
-        return send.files.map(file => file.ok && file.outcome !== "sent" ? Object.assign({}, file, { outcome: file.outcome === "failed" ? "failed" : "not sent" }) : file);
+    // Stops a file's process (TERM, KILL 5 s later: the runner's cancel) — this user's own
+    function _kill(id, index) {
+        const key = TaildropTransferRules.fileKey(id, index);
+        _runs[key]?.handle?.cancel();
+        delete _runs[key];
     }
 
-    // Kills the send (this user's own process) → true when one was running
-    function _stopSend(state, message) {
-        if (!sending)
+    // Ends every file of a transfer not ended yet as `state` (cancelled), with `message`
+    function _endTransfer(id, state, message) {
+        const transfer = _transfer(id);
+        if (transfer === null || !_running(transfer))
             return false;
-        _sendToken++;
-        _idleCheck.stop();
-        _sendRun?.cancel();
-        _sendRun = null;
-        _setSend({ state: state, message: message, files: _unsent() });
+        transfer.files.forEach((file, index) => {
+            if (TaildropTransferRules.isActive(file.state))
+                _kill(id, index);
+        });
+        _change(id, current => ({ checking: false, message: message,
+                                  files: current.files.map(file => TaildropTransferRules.isEnded(file.state) ? file : Object.assign({}, file, { state: state })) }));
         return true;
     }
 
+    // ---- What the views and IPC do (transfer ids and file indices) ----
+
+    // Skip: the file's process stopped (or a queued file never starts); the next one starts
+    function skipFile(transferId, index) {
+        const transfer = _transfer(transferId);
+        const file = transfer?.files[index] ?? null;
+        if (file === null || !(file.state === "queued" || TaildropTransferRules.isActive(file.state)))
+            return false;
+        _kill(transfer.id, index);
+        _changeFile(transfer.id, index, { state: "skipped" });
+        _pump();
+        return true;
+    }
+
+    // "Send now" on a stalled file: the next file of its device starts beside it (only when
+    // TaildropTransferRules.fileOffers offers it)
+    function nowFile(transferId, index) {
+        const key = TaildropTransferRules.fileKey(String(transferId ?? ""), index);
+        const offers = TaildropTransferRules.fileOffers(transfers.filter(transfer => transfer.checking !== true), key,
+                                                        { now: Date.now(), stallMs: stallMs, maxParallel: maxParallel });
+        if (!offers.some(offer => offer.action === "now"))
+            return false;
+        _changeFile(String(transferId), index, { extraSlot: true });
+        _pump();
+        return true;
+    }
+
+    // Cancel on one transfer: every file not ended stops
+    function cancelTransfer(transferId) {
+        const stopped = _endTransfer(String(transferId ?? ""), "cancelled", "");
+        _pump();
+        return stopped;
+    }
+
+    // Cancel every running send → true when one was running
     function cancelSend() {
-        return _stopSend("cancelled", "Cancelled");
+        return _stopSends("");
     }
 
-    // A view's "×" or Clear on the send's result: gone from that view ("page", the default, or
-    // "popup") only; once neither shows it, gone
+    function _stopSends(message) {
+        let stopped = false;
+        for (const transfer of transfers.slice())
+            if (transfer.kind === "send")
+                stopped = _endTransfer(transfer.id, "cancelled", message) || stopped;
+        _pump();
+        return stopped;
+    }
+
+    // A view's "×" or Clear on an ended transfer: gone from that view ("page", the default, or
+    // "popup") only; once no view shows it, gone
+    function dismissTransfer(transferId, view) {
+        const transfer = _transfer(transferId);
+        if (transfer === null || _running(transfer))
+            return false;
+        _change(transfer.id, () => view === "popup" ? { popupCleared: true } : { pageCleared: true });
+        return true;
+    }
+
+    // The page's Clear: every ended send gone from the page
     function dismissSend(view) {
-        if (sending)
-            return;
-        const changes = view === "popup" ? { popupCleared: true } : { pageCleared: true };
-        const next = Object.assign({}, send, changes);
-        if (next.pageCleared && (next.popupCleared || next.origin !== "popup"))
-            _setSend({ state: "", files: [], message: "", origin: "", pageCleared: false, popupCleared: false });
-        else
-            _setSend(changes);
+        for (const transfer of transfers.slice())
+            if (transfer.kind === "send")
+                dismissTransfer(transfer.id, view);
     }
 
-    // No progress on the bus for idleLimitMs: stalled (only judged while the bus is up — without
-    // it there is no progress to see, and the overall limit applies)
-    property Timer _idleCheck: Timer {
-        interval: Math.max(200, Math.min(5000, Math.floor(root.idleLimitMs / 4)))
+    // The bus's progress for the running send files: bytes, size, and when they last grew
+    function _applyProgress() {
+        const claimed = [];
+        for (const transfer of transfers)
+            for (const file of transfer.files)
+                if (file.busId !== "" && file.busId !== undefined)
+                    claimed.push(file.busId);
+        const at = Date.now();
+        let changed = false;
+        const next = transfers.map(transfer => {
+            if (transfer.kind !== "send")
+                return transfer;
+            let touched = false;
+            const files = transfer.files.map(file => {
+                if (!TaildropTransferRules.isActive(file.state))
+                    return file;
+                const entry = TaildropTransferRules.busEntry(_outgoing, transfer.targetId, file, claimed);
+                if (entry === null)
+                    return file;
+                if (file.busId === "")
+                    claimed.push(entry.id);
+                const size = entry.size > 0 ? entry.size : file.size;
+                const moved = TaildropTransferRules.progressed(file, entry.finished && entry.succeeded ? size : entry.sent, at);
+                if (entry.id === file.busId && size === file.size && moved.bytes === file.bytes && moved.progressAt === file.progressAt)
+                    return file;
+                touched = true;
+                return Object.assign({}, file, { busId: entry.id, size: size, bytes: moved.bytes, progressAt: moved.progressAt });
+            });
+            changed = changed || touched;
+            return touched ? Object.assign({}, transfer, { files: files }) : transfer;
+        });
+        if (changed)
+            transfers = next;
+    }
+
+    // The clock the stall line reads; runs while a file runs
+    property Timer _clock: Timer {
+        interval: Math.max(200, Math.min(5000, Math.floor(root.stallMs / 4)))
         repeat: true
-        onTriggered: {
-            if (!root.sending) {
-                stop();
-                return;
-            }
-            if (root.client.streamUp && Date.now() - root._progressAt > root.idleLimitMs)
-                root._stopSend("failed", "Stalled, stopped");
-        }
+        onTriggered: root.now = Date.now()
+        onRunningChanged: root.now = Date.now()
     }
 
-    // Disconnecting, logging out or switching accounts ends a send
+    // Disconnecting, logging out or switching accounts ends every send
     property Connections _operations: Connections {
         target: root.client
         function onOperationChanged() {
             if (["disconnect", "logout", "account", "login", "addAccount"].includes(root.client.operation))
-                root._stopSend("cancelled", "Stopped: disconnected");
+                root._stopSends("Stopped: disconnected");
             // The popup's choices name another account's devices
             if (["logout", "account", "login", "addAccount"].includes(root.client.operation))
                 root._dropPopupChoices();
@@ -475,7 +590,7 @@ QtObject {
         else if (!files.initial)
             busWaiting = false;
         if (files.outgoing !== null) {
-            _outgoing = files.outgoing;
+            _outgoing = TaildropTransferRules.mergeOutgoing(_outgoing, files.outgoing);
             _applyProgress();
         }
         let arrivedAny = false;
@@ -670,7 +785,8 @@ QtObject {
             _listAgain = false;
             _autoPending = false;
             _autoStartChecked = false;
-            _stopSend("cancelled", "Stopped");
+            _stopSends("Stopped");
+            _outgoing = [];
             _chooserEpoch++;
             _chooser?.cancel();
             _chooser = null;
@@ -679,7 +795,7 @@ QtObject {
     }
     onCanSaveChanged: refreshWaiting()
     Component.onDestruction: {
-        _stopSend("cancelled", "Stopped");
+        _stopSends("Stopped");
         _chooserEpoch++;
         _chooser?.cancel();
     }

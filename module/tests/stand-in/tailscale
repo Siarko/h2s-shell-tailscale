@@ -56,9 +56,14 @@
 #   TS_FAKE_SEND_DELAY   seconds between a `file cp` file's bus updates (0 none: started, then finished)
 #   TS_FAKE_SEND_FAIL    1: the first file fails halfway (Finished, not Succeeded; exit 1)
 #   TS_FAKE_SEND_REFUSE  a reason: `file cp` is refused with "cannot send files: <reason>"
+#   TS_FAKE_SEND_STALL   a file name: that file stops after its first bus line and holds until
+#                        killed — or until a file "send-release" shows up in the state dir,
+#                        then goes on as any other
 #   Taildrop: `file cp -- <files…> <100.64.0.N>:` checks the files, needs write access (root or
-#   the operator), appends OutgoingFiles lines to TS_FAKE_BUS_FILE and copies each file into
-#   the state dir's sent/; the inbox (receiving) is the stand-in curl's files/
+#   the operator), appends OutgoingFiles lines to TS_FAKE_BUS_FILE — one line per update, each
+#   with the peer's id and an ID unique to the file's run, so runs to several peers at once
+#   interleave as the daemon's per-send updates do — and copies each file into the state dir's
+#   sent/; the inbox (receiving) is the stand-in curl's files/
 #   SSH_CLIENT           from a 100.x address: `set --ssh=<change>` asks for the lose-ssh risk
 #                        and, with no terminal, aborts (as the real CLI)
 #   TS_FAKE_CERT_DELAY   seconds `cert` takes to "issue" (after its checks, before writing)
@@ -1639,13 +1644,16 @@ case $command in
                     name=${file##*/}
                     size=$(wc -c < "$file" | tr -d ' ')
                     started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-                    id=f$index$$
+                    id=$peer-f$index-$$
                     outgoing() { # sent finished succeeded
                         [ -n "${TS_FAKE_BUS_FILE:-}" ] || return 0
                         printf '{"OutgoingFiles":[{"ID":"%s","PeerID":"%s","Name":"%s","Started":"%s","DeclaredSize":%s,"Sent":%s,"Finished":%s,"Succeeded":%s}]}\n' \
                             "$id" "$peer" "$(json_string "$name")" "$started" "$size" "$1" "$2" "$3" >> "$TS_FAKE_BUS_FILE"
                     }
                     outgoing 0 false false
+                    if [ -n "${TS_FAKE_SEND_STALL:-}" ] && [ "$name" = "$TS_FAKE_SEND_STALL" ]; then
+                        while [ ! -e "$STATE_DIR/send-release" ]; do pause 0.2; done
+                    fi
                     if [ "${TS_FAKE_SEND_DELAY:-0}" != 0 ]; then
                         pause "$TS_FAKE_SEND_DELAY"
                         outgoing $((size / 2)) false false

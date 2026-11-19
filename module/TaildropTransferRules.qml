@@ -329,6 +329,130 @@ Singleton {
         return _list(transfers).filter(transfer => transferState(transfer) === "running" || ++ended <= maxEndedKept);
     }
 
+    // ---- Sending ----
+
+    // How far a send's start time on the bus may lie before the file's own start: the
+    // daemon's clock is this machine's, and Started may be cut to whole seconds
+    readonly property int busSlackMs: 1000
+
+    // The bus's entry for a running send file (TaildropRules.notifyFiles' outgoing entries) →
+    // the entry, or null. Once a file has one (`busId`) only that entry counts; before, the
+    // newest entry for its peer and name that started with the file's run (`runStartedAt`) and
+    // that no other file took (`claimed`: the bus ids files hold) — so an entry of an earlier,
+    // stopped run of the same name never moves this one, and progress never crosses devices.
+    function busEntry(outgoing, peerId, file, claimed) {
+        if (!_isObject(file) || String(peerId ?? "") === "")
+            return null;
+        const taken = Array.isArray(claimed) ? claimed : [];
+        const own = String(file.busId ?? "");
+        const since = _number(file.runStartedAt, 0) - busSlackMs;
+        let found = null;
+        for (const entry of Array.isArray(outgoing) ? outgoing : []) {
+            if (!_isObject(entry) || entry.peerId !== peerId || entry.name !== file.name)
+                continue;
+            if (own !== "" ? entry.id !== own : (taken.includes(entry.id) || _number(entry.started, 0) < since))
+                continue;
+            if (found === null || _number(entry.started, 0) >= _number(found.started, 0))
+                found = entry;
+        }
+        return found;
+    }
+
+    // The bus's entries kept by the client: `fresh` (one Notify's OutgoingFiles) over `known`,
+    // by id — a message may carry only some of the files being sent — newest last, at most 512
+    function mergeOutgoing(known, fresh) {
+        const list = (Array.isArray(known) ? known : []).filter(entry => _isObject(entry));
+        const incoming = (Array.isArray(fresh) ? fresh : []).filter(entry => _isObject(entry));
+        const ids = incoming.map(entry => entry.id);
+        return list.filter(entry => !ids.includes(entry.id)).concat(incoming).slice(-512);
+    }
+
+    // Why a send file's run failed, in one short sentence: the program not started (or not
+    // run at all) → notStarted; else what the CLI said (TaildropRules.sendError)
+    function sendReason(result) {
+        if (!_isObject(result) || result.failedToStart === true || String(result.error ?? "") !== "")
+            return notStarted;
+        return TaildropRules.sendError(result.code, result.stderr).message;
+    }
+
+    // A send's line on the page → { text, tone: normal | success | warning | muted }:
+    // "Checking…" while its files are checked, "Sending to laptop…", "Sent to laptop", "Sent 2
+    // of 3 to laptop", the stop's words ("Cancelled", "Stopped: disconnected"), why it failed
+    function sendLine(transfer) {
+        if (!_isObject(transfer))
+            return { text: "", tone: "normal" };
+        const name = TaildropRules.displayName(transfer.targetName ?? "");
+        if (transfer.checking === true)
+            return { text: "Checking…", tone: "normal" };
+        const state = transferState(transfer);
+        if (state === "running")
+            return { text: "Sending to " + name + "…", tone: "normal" };
+        if (state === "done")
+            return { text: "Sent to " + name, tone: "success" };
+        const message = TaildropRules.displayName(transfer.message ?? "");
+        if (state === "cancelled")
+            return { text: message || "Cancelled", tone: "muted" };
+        const count = totals(transfer);
+        if (count.sent > 0)
+            return { text: "Sent " + count.sent + " of " + count.count + " to " + name, tone: "warning" };
+        return { text: message || "Not sent", tone: "warning" };
+    }
+
+    // Whether a view still shows a send: running, or ended and not cleared in it ("page" or
+    // "popup"; the popup shows only the sends it started)
+    function shownIn(transfer, view) {
+        if (!_isObject(transfer))
+            return false;
+        if (view === "popup" && transfer.origin !== "popup")
+            return false;
+        if (transfer.checking === true || transferState(transfer) === "running")
+            return true;
+        return view === "popup" ? transfer.popupCleared !== true : transfer.pageCleared !== true;
+    }
+
+    // An ended send no view shows any more: dropped from the list
+    function cleared(transfer) {
+        return !shownIn(transfer, "page") && !shownIn(transfer, "popup");
+    }
+
+    // The bar popup's row under a device reads a send as one object (TaildropRules.popupRow):
+    // the newest send the popup started to `deviceId` → { id, state: checking | sending | done
+    // | failed | cancelled, targetId, origin, popupCleared, message, files [{ path, name, ok,
+    // size, sent, outcome: sending | sent | failed | refused | not sent, problem }] }, null none.
+    // Files the check refused (`problem`) do not count against "done".
+    function popupSend(transfers, deviceId) {
+        const id = String(deviceId ?? "");
+        const transfer = _list(transfers).find(item => item.kind === "send" && item.origin === "popup" && String(item.targetId ?? "") === id) ?? null;
+        if (transfer === null || id === "")
+            return null;
+        const files = _files(transfer).filter(file => _isObject(file)).map(file => {
+            const problem = String(file.problem ?? "");
+            const state = String(file.state ?? "");
+            const outcome = problem !== "" ? "refused" : state === "sent" ? "sent" : state === "failed" ? "failed"
+                : state === "queued" || isActive(state) ? "sending" : "not sent";
+            return { path: String(file.path ?? ""), name: TaildropRules.displayName(file.name), ok: problem === "", size: Math.max(0, _number(file.size, 0)),
+                     sent: Math.max(0, _number(file.bytes, 0)), outcome: outcome, problem: problem };
+        });
+        const good = files.filter(file => file.ok);
+        const overall = transferState(transfer);
+        const state = transfer.checking === true ? "checking" : overall === "running" ? "sending" : overall === "cancelled" ? "cancelled"
+            : good.length > 0 && good.every(file => file.outcome === "sent") ? "done" : "failed";
+        const failedFile = _files(transfer).find(file => _isObject(file) && file.state === "failed" && String(file.problem ?? "") === "");
+        const message = state === "cancelled" ? (String(transfer.message ?? "") || "Cancelled")
+            : state === "failed" ? (String(transfer.message ?? "") || String(failedFile?.reason ?? "") || "Not sent") : "";
+        return { id: String(transfer.id), state: state, targetId: id, origin: "popup", popupCleared: transfer.popupCleared === true,
+                 message: message, files: files };
+    }
+
+    // popupSend for every device the popup sent to (TaildropRules.popupKept reads them)
+    function popupSends(transfers) {
+        const ids = [];
+        for (const transfer of _list(transfers))
+            if (transfer.kind === "send" && transfer.origin === "popup" && !ids.includes(String(transfer.targetId ?? "")))
+                ids.push(String(transfer.targetId ?? ""));
+        return ids.map(id => popupSend(transfers, id)).filter(send => send !== null);
+    }
+
     // ---- The bar popup ----
 
     // Whether the bar popup shows its files in a second panel: more than 2 files in all in the

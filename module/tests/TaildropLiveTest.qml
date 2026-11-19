@@ -6,8 +6,11 @@ import ".."
 import "liveSuites.js" as LiveSuites
 
 // Taildrop's live side (TaildropClient, on TailscaleClient's runner) against the stand-ins
-// (tests/stand-in, each client's ScenarioHandle): sending — the user-side check, `file cp --` plainly, denied → pkexec, the
-// bus's progress, cancel, a dismissed prompt, an offline device — and receiving — the bus's
+// (tests/stand-in, each client's ScenarioHandle): sending — the user-side check, one `file cp
+// --` per file as the user, two devices side by side each with its own progress, a second
+// send to one device queued, Disconnect stopping every send, a file that does not move (the
+// page's stall line, Skip, "Send now", a late bus line), Cancel, a program that cannot start,
+// an offline device, the daemon's refusal — and receiving — the bus's
 // arrivals for a user who is not the operator (a notice, no listing, no save), the operator's
 // listing and save with adversarial names into a real folder (sanitised, owned by the user,
 // numbered, overwritten, left waiting), a folder that is a link, saving by itself, giving the
@@ -42,6 +45,11 @@ TestCase {
     property Component _moduleComponent: Component {
         ScenarioHandle {}
     }
+    property Component _sectionComponent: Component {
+        TaildropSection {
+            width: 480
+        }
+    }
     property Component _popupComponent: Component {
         TailscalePopup {
             width: 320
@@ -72,8 +80,8 @@ TestCase {
                     readRetryMinMs: 300, readRetryMaxMs: 1200
                 });
                 s.client.taildrop.defaultFolder = dir + "/downloads";
-                if (s.options.idleLimitMs)
-                    s.client.taildrop.idleLimitMs = s.options.idleLimitMs;
+                if (s.options.stallMs)
+                    s.client.taildrop.stallMs = s.options.stallMs;
                 s.client.failed.connect((what, reason) => s.failures.push({ what: what, reason: reason }));
                 s.client.running = true;
                 s.ready = true;
@@ -146,6 +154,39 @@ TestCase {
 
     function drop(s) {
         return s.client.taildrop;
+    }
+
+    // The scenario's sends, newest first, and a transfer's state ("checking" while checked)
+    function sends(s) {
+        return drop(s).transfers.filter(transfer => transfer.kind === "send");
+    }
+    function stateOf(transfer) {
+        return !transfer ? "" : transfer.checking ? "checking" : TaildropTransferRules.transferState(transfer);
+    }
+    function popSend(s, deviceId) {
+        return TaildropTransferRules.popupSend(drop(s).transfers, deviceId);
+    }
+
+    // The page's Taildrop section on the scenario's client, and a file's row there by its name
+    // → { state (its text), skip, now (its buttons) }, null none
+    function sectionOf(s) {
+        if (!s.section)
+            s.section = _sectionComponent.createObject(null, { client: s.client });
+        return s.section;
+    }
+    function fileRowOf(s, name) {
+        const label = findAll(sectionOf(s), "taildropSendFile").find(item => item.text === name && shown(item)) ?? null;
+        if (label === null)
+            return null;
+        return { state: inRow(label.parent, "taildropSendFileState")?.text ?? "", skip: inRow(label.parent, "taildropSkip"), now: inRow(label.parent, "taildropNow") };
+    }
+
+    // Waits until no `tailscale file cp` of this scenario runs (one grep over every environ,
+    // then the command lines of this scenario's processes)
+    function noSendsLeft(s) {
+        thenShellUntil(s, "no send process left",
+            "for f in $(grep -lzx \"TS_FAKE_STATE_DIR=$1/state\" /proc/[0-9]*/environ 2> /dev/null); do p=${f%/environ}; tr '\\0' ' ' < \"$p/cmdline\" 2> /dev/null | grep -q 'tailscale file cp' && echo \"$p\"; done | wc -l",
+            "sendsLeft", "0", left => assertEqual(left, "0", "no send process left"));
     }
 
     // The bar popup on the scenario's client and handle, its Repeaters built
@@ -249,6 +290,7 @@ TestCase {
         ModuleTestKit.setChooserLocked(false);
         for (const s of _all) {
             s.popup?.destroy();
+            s.section?.destroy();
             s.client?.destroy();
         }
         _shell.run(["rm", "-rf", "--", base], () => suite.finish());
@@ -267,14 +309,15 @@ TestCase {
             drop(notOpSend).addPaths(notOpSend.dir + "/files/a.txt");
             assert(!drop(notOpSend).canSend, "not the operator: cannot send");
             assert(!drop(notOpSend).sendFiles(), "send refused");
-            assertEqual(drop(notOpSend).send.message, "Needs the operator", "… said in a few words");
+            assertEqual(drop(notOpSend).sendError, "Needs the operator", "… said in a few words");
+            same(drop(notOpSend).transfers, [], "… no transfer");
         });
         logs(notOpSend, "nothing ran", () => {
             assertEqual(count(notOpSend.logLines, /^file /), 0, "no `file cp`");
             assertEqual(notOpSend.pkexecLines.length, 0, "nothing through pkexec");
         });
 
-        // ---- The operator sends: checked for the message, `file cp --` as the user ----
+        // ---- The operator sends: checked for the message, one `file cp --` per file as the user ----
         const send = scenario("send", { env: operator, setup: [operatorPrefs,
             "printf 'hello' > \"$1/files/a.txt\"", "printf 'pdfpdfpdf' > \"$1/files/with space.pdf\"",
             "ln -s /etc/hostname \"$1/files/link.txt\"", "mkdir \"$1/files/folder\"", "printf 'x' > \"$1/files/secret\" && chmod 000 \"$1/files/secret\""] });
@@ -288,66 +331,157 @@ TestCase {
             assertEqual(added, 6, "six absolute paths taken (a drop's file URL decoded), a relative one and one with \"..\" refused");
             assertEqual(drop(send).inputProblems.length, 2, "… the two refused shown");
             assert(drop(send).sendFiles(), "send starts");
+            assertEqual(sends(send).length, 1, "… one transfer");
         });
-        then(send, "sent", () => drop(send).send.state === "done", () => {
-            same(drop(send).send.files.map(file => file.outcome), ["sent", "sent", "refused", "refused", "refused", "refused"],
+        then(send, "sent", () => stateOf(sends(send)[0]) !== "running" && stateOf(sends(send)[0]) !== "checking", () => {
+            same(sends(send)[0].files.map(file => file.state), ["sent", "sent", "failed", "failed", "failed", "failed"],
                  "two sent; the link, the folder, the unreadable and the missing file left out");
-            same(drop(send).send.files.slice(2).map(file => file.problem), ["Link", "Folder", "Not readable", "Not found"], "… each with its reason");
+            same(sends(send)[0].files.slice(2).map(file => file.reason), ["Link", "Folder", "Not readable", "Not found"], "… each with its reason");
+            assertEqual(TaildropTransferRules.sendLine(sends(send)[0]).text, "Sent 2 of 6 to peer4", "the page's line counts them");
             same(drop(send).chosen, [send.dir + "/files/link.txt", send.dir + "/files/folder", send.dir + "/files/secret", send.dir + "/files/missing"],
                  "the sent files leave the list, the refused stay");
             assertEqual(send.failures.length, 0, "no failure notification");
         });
         logs(send, "after the send", () => {
-            assertEqual(count(send.logLines, new RegExp("^file cp -- " + rx(send.dir + "/files/a.txt") + " " + rx(send.dir + "/files/with space.pdf") + " 100\\.64\\.0\\.4:$")), 1,
-                        "`file cp -- <the two checked files> 100.64.0.4:` once, as the user");
+            assertEqual(count(send.logLines, new RegExp("^file cp -- " + rx(send.dir + "/files/a.txt") + " 100\\.64\\.0\\.4:$")), 1, "`file cp -- <a.txt> 100.64.0.4:` once, as the user");
+            assertEqual(count(send.logLines, new RegExp("^file cp -- " + rx(send.dir + "/files/with space.pdf") + " 100\\.64\\.0\\.4:$")), 1, "… and one for the other file");
+            assertEqual(count(send.logLines, /^file cp /), 2, "… one run per file, none for the refused");
             assertEqual(send.pkexecLines.length, 0, "never through pkexec");
         });
         thenShell(send, "what arrived", "cat \"$1/state/sent/a.txt\"; echo; cat \"$1/state/sent/with space.pdf\"", "arrived", lines => {
             same(lines, ["hello", "pdfpdfpdf"], "the stand-in daemon got both files' contents");
         });
 
-        // ---- A send holds no change lock; Disconnect ends it ----
-        const slow = scenario("slow", { env: Object.assign({ TS_FAKE_SEND_DELAY: "2" }, operator), setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/big.bin\""] });
-        then(slow, "devices read", () => busReady(slow) && slow.client.canChange && drop(slow).targets.length > 0, () => {
-            drop(slow).targetId = "nPEER4CNTRL";
-            drop(slow).addPaths(slow.dir + "/files/big.bin");
-            assert(drop(slow).sendFiles(), "send starts");
+        // ---- Two devices from one request: side by side, each its own progress ----
+        const twoDevices = scenario("two-devices", { env: Object.assign({ TS_FAKE_SEND_DELAY: "2" }, operator), setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/big.bin\""] });
+        then(twoDevices, "devices read", () => busReady(twoDevices) && twoDevices.client.canChange && drop(twoDevices).targets.filter(item => item.available).length === 2, () => {
+            assert(drop(twoDevices).sendFiles({ targetIds: ["nPEER4CNTRL", "nPEER10CNTRL"], paths: [twoDevices.dir + "/files/big.bin"], origin: "page" }), "one request, two devices");
+            same(sends(twoDevices).map(transfer => transfer.targetId).sort(), ["nPEER10CNTRL", "nPEER4CNTRL"], "… a transfer each");
         });
-        then(slow, "progress from the bus", () => (drop(slow).send.files[0]?.percent ?? -1) >= 50, () => {
-            assertEqual(drop(slow).send.state, "sending", "still sending at 50 % (the bus's OutgoingFiles: Sent 2000 of 4000)");
-            assertEqual(slow.client.operation, "", "… not the client's operation");
+        then(twoDevices, "both running at once", () => sends(twoDevices).length === 2 && sends(twoDevices).every(transfer => transfer.files[0].state === "running" && transfer.files[0].bytes >= 2000), () => {
+            for (const transfer of sends(twoDevices))
+                assert(transfer.files[0].busId.startsWith(transfer.targetId + "-"), "each moved by its own peer's bus entry: " + transfer.targetId + " ← " + transfer.files[0].busId);
+            assertEqual(twoDevices.client.operation, "", "… not the client's operation");
+        });
+        then(twoDevices, "both sent", () => sends(twoDevices).every(transfer => stateOf(transfer) === "done"), () => {});
+        logs(twoDevices, "after both", () => {
+            assertEqual(count(twoDevices.logLines, /^file cp -- \S+big\.bin 100\.64\.0\.4:$/), 1, "one run to peer4");
+            assertEqual(count(twoDevices.logLines, /^file cp -- \S+big\.bin 100\.64\.0\.10:$/), 1, "one run to peer10");
+        });
+
+        // ---- A second send to the same device waits for the first ----
+        const queued = scenario("queued", { env: Object.assign({ TS_FAKE_SEND_DELAY: "1" }, operator), setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.txt\"", "printf 'bbbb' > \"$1/files/b.txt\""] });
+        then(queued, "devices read", () => busReady(queued) && queued.client.canChange && drop(queued).targets.length > 0, () => {
+            assert(drop(queued).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [queued.dir + "/files/a.txt"], origin: "page" }), "the first send");
+            assert(drop(queued).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [queued.dir + "/files/b.txt"], origin: "page" }), "a second one to the same device: taken, not refused");
+        });
+        then(queued, "the second queued", () => sends(queued).length === 2 && sends(queued).every(transfer => !transfer.checking) && sends(queued)[1].files[0].state === "running", () => {
+            assertEqual(sends(queued)[0].files[0].state, "queued", "the second waits while the first runs");
+        });
+        then(queued, "both sent", () => sends(queued).every(transfer => stateOf(transfer) === "done"), () => {});
+        thenShell(queued, "what arrived", "ls \"$1/state/sent\"", "arrived", lines => same(lines, ["a.txt", "b.txt"], "both files sent, one after the other"));
+
+        // ---- A send holds no change lock; Disconnect ends every send ----
+        const slow = scenario("slow", { env: Object.assign({ TS_FAKE_SEND_DELAY: "2" }, operator), setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/big.bin\"", "printf 'x' > \"$1/files/c.txt\""] });
+        then(slow, "devices read", () => busReady(slow) && slow.client.canChange && drop(slow).targets.filter(item => item.available).length === 2, () => {
+            assert(drop(slow).sendFiles({ targetIds: ["nPEER4CNTRL", "nPEER10CNTRL"], paths: [slow.dir + "/files/big.bin"], origin: "page" }), "two devices");
+            assert(drop(slow).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [slow.dir + "/files/c.txt"], origin: "page" }), "… and one more to peer4, queued");
+        });
+        then(slow, "progress from the bus", () => sends(slow).filter(transfer => transfer.files[0].state === "running" && transfer.files[0].bytes >= 2000).length === 2, () => {
+            assertEqual(slow.client.operation, "", "still sending at 50 % (the bus's OutgoingFiles: Sent 2000 of 4000), not the client's operation");
             assert(!slow.client.busy && !slow.client.entry.busy, "… the entry not busy: other changes are free");
             assert(slow.client.disconnect("user"), "Disconnect meanwhile");
-            assertEqual(drop(slow).send.state, "cancelled", "… ends the send");
-            assertEqual(drop(slow).send.message, "Stopped: disconnected", "… said so");
+            same(sends(slow).map(transfer => stateOf(transfer)), ["cancelled", "cancelled", "cancelled"], "… ends every send, the queued one too");
+            assertEqual(TaildropTransferRules.sendLine(sends(slow)[0]).text, "Stopped: disconnected", "… said so");
         });
         then(slow, "disconnected", () => !slow.client.busy && slow.client.status?.backendState === "Stopped", () => {});
-        thenShell(slow, "nothing completed", "ls \"$1/state/sent\" 2> /dev/null | wc -l", "completed", lines => same(lines, ["0"], "the killed send never completed"));
+        noSendsLeft(slow);
+        thenShell(slow, "nothing completed", "ls \"$1/state/sent\" 2> /dev/null | wc -l", "completed", lines => same(lines, ["0"], "the killed sends never completed"));
 
-        // ---- Cancel kills it; a stalled send stops ----
-        const cancel = scenario("cancel", { env: Object.assign({ TS_FAKE_SEND_DELAY: "3" }, operator), setup: [operatorPrefs, "printf 'abc' > \"$1/files/a.txt\""] });
-        then(cancel, "devices read", () => busReady(cancel) && cancel.client.canChange && drop(cancel).targets.length > 0, () => {
-            drop(cancel).targetId = "nPEER4CNTRL";
-            drop(cancel).addPaths(cancel.dir + "/files/a.txt");
-            drop(cancel).sendFiles();
-        });
-        then(cancel, "sending", () => drop(cancel).send.state === "sending" && drop(cancel).send.files[0]?.outcome === "sending", () => {
-            assert(drop(cancel).cancelSend(), "cancel");
-            same([drop(cancel).send.state, drop(cancel).send.files[0].outcome], ["cancelled", "not sent"], "… cancelled, not sent");
-        });
-        // One grep over every environ, then the command lines of this scenario's processes
-        thenShellUntil(cancel, "the send's process gone",
-            "for f in $(grep -lzx \"TS_FAKE_STATE_DIR=$1/state\" /proc/[0-9]*/environ 2> /dev/null); do p=${f%/environ}; tr '\\0' ' ' < \"$p/cmdline\" 2> /dev/null | grep -q 'tailscale file cp' && echo \"$p\"; done | wc -l",
-            "sendsLeft", "0", left => assertEqual(left, "0", "the send's process ended"));
-        thenShell(cancel, "killed", "ls \"$1/state/sent\" 2> /dev/null | wc -l", "killed", lines => same(lines, ["0"], "the process was killed: nothing arrived"));
-        const stall = scenario("stall", { idleLimitMs: 1200, env: Object.assign({ TS_FAKE_SEND_DELAY: "6" }, operator), setup: [operatorPrefs, "printf 'abc' > \"$1/files/a.txt\""] });
+        // ---- A file that does not move: the stall line on the page, Skip; a late bus line changes nothing ----
+        const stall = scenario("stall-skip", { stallMs: 1500, env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin" }, operator),
+                                               setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.bin\"", "printf 'bbbb' > \"$1/files/b.bin\""] });
         then(stall, "devices read", () => busReady(stall) && stall.client.canChange && drop(stall).targets.length > 0, () => {
             drop(stall).targetId = "nPEER4CNTRL";
-            drop(stall).addPaths(stall.dir + "/files/a.txt");
-            drop(stall).sendFiles();
+            drop(stall).addPaths([stall.dir + "/files/a.bin", stall.dir + "/files/b.bin"]);
+            assert(drop(stall).sendFiles(), "send two files");
         });
-        then(stall, "stalled", () => drop(stall).send.state === "failed", () => {
-            assertEqual(drop(stall).send.message, "Stalled, stopped", "no progress on the bus: stopped");
+        then(stall, "the first holds", () => sends(stall)[0]?.files[0].state === "running" && sends(stall)[0].files[0].busId !== "", () => {
+            assertEqual(sends(stall)[0].files[1].state, "queued", "the second waits behind it (one at a time per device)");
+            assert(fileRowOf(stall, "a.bin") !== null, "the page shows its row");
+        });
+        then(stall, "the stall line", () => fileRowOf(stall, "a.bin")?.state === "No progress for 1 min", () => {
+            const row = fileRowOf(stall, "a.bin");
+            assert(shown(row.skip), "… Skip offered on the row");
+            assert(shown(row.now) && row.now.label === "Send now", "… and \"Send now\"");
+            assertEqual(sends(stall)[0].files[0].state, "running", "nothing stopped by time");
+            row.skip.clicked();
+            assertEqual(sends(stall)[0].files[0].state, "skipped", "Skip: the file skipped");
+        });
+        then(stall, "the next one sent", () => sends(stall)[0].files[1].state === "sent", () => {
+            same(sends(stall)[0].files.map(file => file.state), ["skipped", "sent"], "the first skipped, the second sent");
+            assertEqual(fileRowOf(stall, "a.bin")?.state, "Skipped", "the page says so");
+            assert(!shown(fileRowOf(stall, "a.bin")?.skip ?? null), "… no Skip on an ended file");
+            const file = sends(stall)[0].files[0];
+            stall.lateId = file.busId;
+            stall.lateBytes = file.bytes;
+            const line = JSON.stringify({ OutgoingFiles: [{ ID: file.busId, PeerID: "nPEER4CNTRL", Name: "a.bin", Started: new Date(file.runStartedAt).toISOString(),
+                                                            DeclaredSize: 4, Sent: 4, Finished: true, Succeeded: true }] });
+            _shell.run(["sh", "-c", "printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", stall.dir, line], () => {});
+        });
+        then(stall, "a late bus line for the skipped file", () => drop(stall)._outgoing.some(entry => entry.id === stall.lateId && entry.finished), () => {
+            same([sends(stall)[0].files[0].state, sends(stall)[0].files[0].bytes], ["skipped", stall.lateBytes], "changes nothing");
+        });
+        noSendsLeft(stall);
+        thenShell(stall, "what arrived", "ls \"$1/state/sent\"", "arrived", lines => same(lines, ["b.bin"], "only the second arrived"));
+
+        // ---- "Send now": the next file beside the stuck one, which may still finish ----
+        const now = scenario("send-now", { stallMs: 1500, env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin", TS_FAKE_SEND_DELAY: "1" }, operator),
+                                           setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.bin\"", "printf 'bbbb' > \"$1/files/b.bin\""] });
+        then(now, "devices read", () => busReady(now) && now.client.canChange && drop(now).targets.length > 0, () => {
+            assert(drop(now).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [now.dir + "/files/a.bin", now.dir + "/files/b.bin"], origin: "page" }), "send two files");
+        });
+        then(now, "stalled", () => {
+            const transfer = sends(now)[0];
+            return transfer?.checking === false && TaildropTransferRules.stalledFor(transfer.files[0], Date.now(), drop(now).stallMs) > 0;
+        }, () => {
+            assert(!drop(now).nowFile(sends(now)[0].id, 1), "\"Send now\" only on the stalled file");
+            assert(drop(now).nowFile(sends(now)[0].id, 0), "\"Send now\" on it");
+            same(sends(now)[0].files.map(file => file.state), ["running", "running"], "… the second starts beside it");
+        });
+        then(now, "the second sent", () => sends(now)[0].files[1].state === "sent", () => {
+            assertEqual(sends(now)[0].files[0].state, "running", "the stuck one still runs");
+            _shell.run(["sh", "-c", "touch \"$1/state/send-release\"", "sh", now.dir], () => {});
+        });
+        then(now, "the stuck one finishes", () => stateOf(sends(now)[0]) === "done", () => {
+            same(sends(now)[0].files.map(file => file.state), ["sent", "sent"], "both sent");
+        });
+
+        // ---- Cancel: every file of the transfer stopped, no process left ----
+        const cancel = scenario("cancel", { stallMs: 1500, env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin", TS_FAKE_SEND_DELAY: "20" }, operator),
+                                            setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.bin\"", "printf 'bbbb' > \"$1/files/b.bin\""] });
+        then(cancel, "devices read", () => busReady(cancel) && cancel.client.canChange && drop(cancel).targets.length > 0, () => {
+            drop(cancel).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [cancel.dir + "/files/a.bin", cancel.dir + "/files/b.bin"], origin: "page" });
+        });
+        then(cancel, "stalled", () => sends(cancel)[0]?.checking === false && TaildropTransferRules.stalledFor(sends(cancel)[0].files[0], Date.now(), drop(cancel).stallMs) > 0, () => {
+            assert(drop(cancel).nowFile(sends(cancel)[0].id, 0), "\"Send now\": both run");
+        });
+        then(cancel, "both running", () => sends(cancel)[0].files.every(file => file.state === "running" && file.busId !== ""), () => {
+            assert(drop(cancel).cancelTransfer(sends(cancel)[0].id), "Cancel");
+            same(sends(cancel)[0].files.map(file => file.state), ["cancelled", "cancelled"], "… both stopped");
+            assertEqual(TaildropTransferRules.sendLine(sends(cancel)[0]).text, "Cancelled", "… said so");
+        });
+        noSendsLeft(cancel);
+        thenShell(cancel, "killed", "ls \"$1/state/sent\" 2> /dev/null | wc -l", "killed", lines => same(lines, ["0"], "the processes were killed: nothing arrived"));
+
+        // ---- The program cannot be started ----
+        const missing = scenario("not-started", { env: operator, setup: [operatorPrefs, "printf 'x' > \"$1/files/a.txt\""] });
+        then(missing, "devices read", () => busReady(missing) && missing.client.canChange && drop(missing).targets.length > 0, () => {
+            missing.client.tailscalePath = missing.dir + "/gone/tailscale";
+            assert(drop(missing).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [missing.dir + "/files/a.txt"], origin: "page" }), "send");
+        });
+        then(missing, "failed", () => stateOf(sends(missing)[0]) === "failed", () => {
+            assertEqual(sends(missing)[0].files[0].reason, "The program could not be started.", "the sentence");
         });
 
         // ---- Offline device; the daemon's refusal ----
@@ -357,12 +491,13 @@ TestCase {
             drop(refused).targetId = "nPEER2CNTRL";
             drop(refused).addPaths(refused.dir + "/files/a.txt");
             assert(!drop(refused).sendFiles(), "an offline device: not started");
-            assertEqual(drop(refused).send.message, "Device is offline", "… said so");
+            assertEqual(drop(refused).sendError, "Device is offline", "… said so");
             drop(refused).targetId = "nPEER4CNTRL";
             assert(drop(refused).sendFiles(), "send to peer4");
+            assertEqual(drop(refused).sendError, "", "… the refusal gone");
         });
-        then(refused, "refused by the daemon", () => drop(refused).send.state === "failed", () => {
-            assertEqual(drop(refused).send.message, "Device can't receive files", "the daemon's refusal, in a few words");
+        then(refused, "refused by the daemon", () => stateOf(sends(refused)[0]) === "failed", () => {
+            assertEqual(sends(refused)[0].files[0].reason, "Device can't receive files", "the daemon's refusal, in a few words");
         });
 
         // ---- One change at a time: never replaced, never lost ----
@@ -605,11 +740,11 @@ TestCase {
             assertEqual(inRow(row, "taildropPopupSend").tooltip, "one.bin, two.bin", "… the names on the Send button's tooltip");
             inRow(row, "taildropPopupSend").clicked();
             same(drop(pop).popupChoices[peer] ?? [], [], "Send: the choice became the send");
-            assertEqual(drop(pop).send.origin, "popup", "… the popup's send");
+            assertEqual(popSend(pop, peer)?.origin, "popup", "… the popup's send");
         });
         then(pop, "the bar moves", () => {
             const fraction = sendRowOf(pop, peer)?.row?.fraction ?? -1;
-            return drop(pop).send.state === "sending" && fraction > 0 && fraction < 1;
+            return popSend(pop, peer)?.state === "sending" && fraction > 0 && fraction < 1;
         }, () => {
             const row = sendRowOf(pop, peer);
             assertEqual(row.row.kind, "sending", "while it runs: the send's row");
@@ -621,7 +756,7 @@ TestCase {
             assert(bar.value > 0 && bar.value < 1, "… the bar filled part way: " + bar.value);
             assertEqual(bar.kind, "normal", "… in the normal colour");
         });
-        then(pop, "sent", () => drop(pop).send.state === "done", () => {
+        then(pop, "sent", () => popSend(pop, peer)?.state === "done", () => {
             const row = sendRowOf(pop, peer);
             same([row.row.kind, inRow(row, "taildropPopupState").text], ["result", "Sent"], "the row says sent");
             same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind, inRow(row, "taildropPopupProgress").value], [true, "success", 1],
@@ -642,8 +777,8 @@ TestCase {
         });
         thenShell(pop, "what arrived", "ls \"$1/state/sent\"", "arrived", lines => same(lines, ["one.bin", "two.bin"], "both files sent"));
         logs(pop, "after the popup's send", () => {
-            assertEqual(count(pop.logLines, new RegExp("^file cp -- " + rx(pop.dir + "/files/one.bin") + " " + rx(pop.dir + "/files/two.bin") + " 100\\.64\\.0\\.4:$")), 1,
-                        "one `file cp` for both, as the user");
+            assertEqual(count(pop.logLines, new RegExp("^file cp -- " + rx(pop.dir + "/files/one.bin") + " 100\\.64\\.0\\.4:$")), 1, "one `file cp` per file, as the user");
+            assertEqual(count(pop.logLines, new RegExp("^file cp -- " + rx(pop.dir + "/files/two.bin") + " 100\\.64\\.0\\.4:$")), 1, "… for the second too");
             assertEqual(pop.pkexecLines.length, 0, "never through pkexec");
         });
 
@@ -653,7 +788,7 @@ TestCase {
             drop(popCancel).popupChoices = { [peer]: [popCancel.dir + "/files/a.txt"] };
             inRow(sendRowOf(popCancel, peer), "taildropPopupSend").clicked();
         });
-        then(popCancel, "sending", () => drop(popCancel).send.state === "sending" && shown(inRow(sendRowOf(popCancel, peer), "taildropPopupCancel")), () => {
+        then(popCancel, "sending", () => popSend(popCancel, peer)?.state === "sending" && shown(inRow(sendRowOf(popCancel, peer), "taildropPopupCancel")), () => {
             inRow(sendRowOf(popCancel, peer), "taildropPopupCancel").clicked();
             const row = sendRowOf(popCancel, peer);
             same([row.row.kind, inRow(row, "taildropPopupState").text], ["result", "Cancelled"], "Cancel: the row says cancelled");
@@ -664,7 +799,7 @@ TestCase {
             drop(popFail).popupChoices = { [peer]: [popFail.dir + "/files/missing.txt"] };
             inRow(sendRowOf(popFail, peer), "taildropPopupSend").clicked();
         });
-        then(popFail, "nothing to send", () => drop(popFail).send.state === "failed", () => {
+        then(popFail, "nothing to send", () => popSend(popFail, peer)?.state === "failed", () => {
             const row = sendRowOf(popFail, peer);
             assertEqual(inRow(row, "taildropPopupState").text, "Nothing to send · Not found", "a missing file: the row says why");
             assertEqual(inRow(row, "taildropPopupFiles").text, "missing.txt", "… naming it");
@@ -672,7 +807,7 @@ TestCase {
             assertEqual(sendRowOf(popFail, peer).row.kind, "choice", "a new choice replaces the result");
             inRow(sendRowOf(popFail, peer), "taildropPopupSend").clicked();
         });
-        then(popFail, "failed", () => drop(popFail).send.state === "failed" && drop(popFail).send.files.some(file => file.ok), () => {
+        then(popFail, "failed", () => popSend(popFail, peer)?.state === "failed" && popSend(popFail, peer).files.some(file => file.ok), () => {
             const row = sendRowOf(popFail, peer);
             assertEqual(row.row.tone, "warning", "the daemon's failure: in the warning colour");
             same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind], [true, "danger"], "… the bar in the danger colour");

@@ -81,8 +81,8 @@ TestCase {
         same(rules.parseCheck("file\t1\t/x\nfile\t1\t/y", ["/y"]).length, 1, "only what was asked");
         const command = TailscaleRules.commandFor("fileCp", rules.sendCommandArgs(["/a", "/b c"], { argument: "100.64.0.4" }));
         same(command.argv, ["tailscale", "file", "cp", "--", "/a", "/b c", "100.64.0.4:"], "`file cp -- <paths> <address>:`");
-        assertEqual(command.timeLimit, "send", "… its own limit (TaildropClient runs it as the user, never through pkexec)");
-        assertEqual(TailscaleRules.timeLimits.send, 21600, "… 6 hours overall (a stalled send is stopped after 2 minutes without progress)");
+        assertEqual(command.timeLimit, "none", "… no time limit (TaildropClient runs it as the user, never through pkexec; a file that does not move is shown, not stopped)");
+        assert(!("send" in TailscaleRules.timeLimits), "… and no send limit left among the time limits");
         assert(!/100\.64/.test(command.description), "… no address in the description (it reaches notifications)");
     }
 
@@ -92,7 +92,7 @@ TestCase {
              "Device can't receive files", "the daemon's refusal");
         same(rules.sendError(1, "can't send to 100.64.0.9: unknown target; not in your Tailnet").message, "Unknown device", "an unknown target");
         same(rules.sendError(1, "directories not supported").kind, "folder", "a folder");
-        same(rules.sendError(124, "").kind, "timeout", "timeout(1)'s 124");
+        same(rules.sendError(124, "").kind, "error", "no time limit: an exit status of 124 is no timeout");
         same(rules.sendError(1, "500 Internal Server Error: \u001b[31mpeer 100.64.0.7 gone").message, "500 Internal Server Error: [31mpeer [address] gone",
              "anything else: its last line, control characters and addresses removed");
     }
@@ -213,29 +213,29 @@ TestCase {
     function popupRows() {
         const choice = { p1: ["/home/u/report.pdf"] };
         const idle = { state: "", targetId: "", origin: "", files: [], message: "" };
-        same(rules.popupRow({}, idle, "p1", false), null, "nothing chosen, nothing sent: no row");
-        const picked = rules.popupRow(choice, idle, "p1", false);
+        same(rules.popupRow({}, idle, "p1"), null, "nothing chosen, nothing sent: no row");
+        const picked = rules.popupRow(choice, idle, "p1");
         same([picked.kind, picked.label, picked.canSend, picked.canDrop, picked.canCancel], ["choice", "report.pdf", true, true, false], "one file picked: its name, Send and \"×\"");
-        same(rules.popupRow(choice, idle, "p2", false), null, "… only under its own device");
-        assertEqual(rules.popupRow(choice, idle, "p1", true).canSend, false, "… Send waits while another send runs");
-        const several = rules.popupRow({ p1: ["/a/one.txt", "/b/<two>.txt"] }, idle, "p1", false);
+        same(rules.popupRow(choice, idle, "p2"), null, "… only under its own device");
+        assertEqual(rules.popupRow(choice, idle, "p1").canSend, true, "… Send stays on: a send to the same device queues, to another runs beside it");
+        const several = rules.popupRow({ p1: ["/a/one.txt", "/b/<two>.txt"] }, idle, "p1");
         same([several.label, several.names], ["2 files", "one.txt, <two>.txt"], "several: \"2 files\", the names for the tooltip");
 
         const file = (name, changes) => Object.assign({ path: "/f/" + name, name: name, ok: true, size: 1000, sent: 0, outcome: "sending", problem: "" }, changes);
         const sending = { state: "sending", targetId: "p1", origin: "popup", message: "", files: [file("a", { sent: 500 }), file("b", { size: 3000 })] };
-        const running = rules.popupRow(null, sending, "p1", true);
+        const running = rules.popupRow(null, sending, "p1");
         same([running.kind, running.fraction, running.text, running.canCancel, running.canDrop], ["sending", 0.125, "12 %", true, false],
              "a send runs: its bytes over all files (500 of 4000), Cancel");
         same(running.bar, { kind: "normal", value: 0.125 }, "… the bar: its share, in the normal colour");
         same(picked.bar, null, "a choice: no bar");
-        same(rules.popupRow(choice, sending, "p1", true).kind, "sending", "… a choice made meanwhile waits behind it");
-        same(rules.popupRow(null, Object.assign({}, sending, { origin: "page" }), "p1", true), null, "the page's send: not the popup's row");
-        same(rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1", true).text, "Checking…", "the check first: no bar yet");
-        same(rules.popupRow(null, Object.assign({}, sending, { files: [file("a", { size: 0 })] }), "p1", true).fraction, -1, "no size known: no share");
-        same([rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1", true).bar, rules.popupRow(null, Object.assign({}, sending, { files: [file("a", { size: 0 })] }), "p1", true).bar],
+        same(rules.popupRow(choice, sending, "p1").kind, "sending", "… a choice made meanwhile waits behind it");
+        same(rules.popupRow(null, Object.assign({}, sending, { origin: "page" }), "p1"), null, "the page's send: not the popup's row");
+        same(rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1").text, "Checking…", "the check first: no bar yet");
+        same(rules.popupRow(null, Object.assign({}, sending, { files: [file("a", { size: 0 })] }), "p1").fraction, -1, "no size known: no share");
+        same([rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1").bar, rules.popupRow(null, Object.assign({}, sending, { files: [file("a", { size: 0 })] }), "p1").bar],
              [{ kind: "normal", value: -1 }, { kind: "normal", value: -1 }], "… checking, or no size known: a bar of unknown length");
 
-        const ended = (state, changes) => rules.popupRow(null, Object.assign({}, sending, { state: state }, changes), "p1", false);
+        const ended = (state, changes) => rules.popupRow(null, Object.assign({}, sending, { state: state }, changes), "p1");
         same([ended("done").kind, ended("done").text, ended("done").tone, ended("done").canDrop], ["result", "Sent", "success", true], "sent: said so, \"×\" clears it");
         same(ended("done", { files: [file("a"), file("b", { ok: false, problem: "Folder" })] }).text, "Sent 1 of 2", "… one left out: counted");
         same([ended("failed", { message: "Device can't receive files" }).text, ended("failed").tone], ["Device can't receive files", "warning"], "failed: why");
@@ -244,14 +244,14 @@ TestCase {
         same([ended("cancelled", { message: "Cancelled" }).text, ended("cancelled").tone], ["Cancelled", "muted"], "cancelled");
         same([ended("done").bar, ended("failed").bar, ended("cancelled").bar], [{ kind: "success", value: 1 }, { kind: "danger", value: 1 }, null],
              "the bar at the end: full in the success colour, full in the danger colour, none when cancelled");
-        same(rules.popupRow(choice, Object.assign({}, sending, { state: "done" }), "p1", false).kind, "choice", "a new choice replaces the last result");
+        same(rules.popupRow(choice, Object.assign({}, sending, { state: "done" }), "p1").kind, "choice", "a new choice replaces the last result");
         same(rules.sendTotals([file("a", { outcome: "sent", sent: 0 }), file("b", { sent: 5000 })]), { sent: 2000, total: 2000, fraction: 1 },
              "totals: a sent file counts whole, no more than its size");
-        same(rules.popupRow(choice, idle, "", false), null, "no device: no row");
+        same(rules.popupRow(choice, idle, ""), null, "no device: no row");
         const both = { p1: ["/a/one.txt"], p2: ["/b/two.txt"] };
-        same([rules.popupRow(both, idle, "p1", false).label, rules.popupRow(both, idle, "p2", false).label], ["one.txt", "two.txt"], "a choice per device");
+        same([rules.popupRow(both, idle, "p1").label, rules.popupRow(both, idle, "p2").label], ["one.txt", "two.txt"], "a choice per device");
         same(ended("done", { popupCleared: true }), null, "a result the popup's \"×\" cleared: no row");
-        same(rules.popupRow(null, Object.assign({}, sending, { popupCleared: true }), "p1", true).kind, "sending", "… a running send always shows");
+        same(rules.popupRow(null, Object.assign({}, sending, { popupCleared: true }), "p1").kind, "sending", "… a running send always shows");
 
         // The devices the popup keeps past its cap
         same(rules.popupKept(both, {}, idle), ["p1", "p2"], "kept: devices with files picked");
@@ -261,6 +261,8 @@ TestCase {
         same(rules.popupKept({}, {}, Object.assign({}, sending, { state: "failed", popupCleared: true })), [], "… until cleared there");
         same(rules.popupKept({}, {}, Object.assign({}, sending, { origin: "page" })), [], "… not the page's send");
         same(rules.popupKept(null, null, null), [], "… nothing: none");
+        same(rules.popupKept({}, {}, [Object.assign({}, sending, { targetId: "p2" }), Object.assign({}, sending, { state: "done", popupCleared: true }), sending]),
+             ["p2", "p1"], "… a list of sends: every device with one shown, once");
 
         // What the place that asked says about the chooser's answer
         const answer = changes => Object.assign({ paths: [], cancelled: false, blocked: "", error: "" }, changes);

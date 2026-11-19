@@ -221,8 +221,6 @@ Singleton {
             return { kind: "folder", message: "Folders can't be sent" };
         if (/no such file or directory/i.test(text))
             return { kind: "missing", message: "A file is gone" };
-        if (code === 124 || code === 137)
-            return { kind: "timeout", message: "Took too long, stopped" };
         const last = text.split("\n").map(line => line.trim()).filter(line => line !== "" && !line.startsWith("#")).pop() ?? "";
         return { kind: "error", message: last !== "" ? _plain(last, 200) : "Send failed" };
     }
@@ -385,18 +383,19 @@ Singleton {
     }
 
     // The row under a device in the bar popup and what its buttons do. `choices` { <device
-    // id>: paths }: the files picked there per device, not sent yet; `send`: TaildropClient's
-    // send (`origin` "popup" when the popup started it, `popupCleared` once the popup's "×"
-    // cleared its result); `busy`: some send runs. → null (no row), or { kind, label, names,
+    // id>: paths }: the files picked there per device, not sent yet; `send`: the device's
+    // newest send from the popup (TaildropTransferRules.popupSend; `popupCleared` once the
+    // popup's "×" cleared its result). → null (no row), or { kind, label, names,
     // fraction, bar, text, tone, canSend, canCancel, canDrop }. `bar`: null (none), or { kind,
     // value } for the public ProgressBar — a send running "normal", its share sent (-1 while
     // checking or no size is known: of unknown length); sent "success", full; failed
     // "danger", full (it ended, not sent); none for a choice or a send cancelled:
     //   "sending"  this device's send from the popup runs: the bar, Cancel
-    //   "choice"   files picked for it: Send (while no send runs), "×" drops them
+    //   "choice"   files picked for it: Send (a send to another device running or not: sends
+    //              to one device queue, to others run beside it), "×" drops them
     //   "result"   its send from the popup ended (sent, failed and why, cancelled): "×" clears it
     // A run outranks a choice; a choice outranks the last result.
-    function popupRow(choices, send, deviceId, busy) {
+    function popupRow(choices, send, deviceId) {
         const id = String(deviceId ?? "");
         if (id === "")
             return null;
@@ -414,7 +413,7 @@ Singleton {
         const paths = popupPaths(choices, id);
         if (paths.length > 0)
             return { kind: "choice", label: filesLabel(paths), names: names(paths), fraction: -1, bar: null, text: "", tone: "normal",
-                     canSend: busy !== true, canCancel: false, canDrop: true };
+                     canSend: true, canCancel: false, canDrop: true };
         if (!ours || send.popupCleared === true || !["done", "failed", "cancelled"].includes(send.state))
             return null;
         const good = files.filter(file => file.ok === true);
@@ -437,8 +436,9 @@ Singleton {
     }
 
     // The devices the popup keeps in its list past its cap: those with files picked, a note,
-    // or the popup's send (running, or its result not cleared there)
-    function popupKept(choices, notes, send) {
+    // or a send the popup started (running, or its result not cleared there). `sends`: one
+    // send or a list of them (TaildropTransferRules.popupSends)
+    function popupKept(choices, notes, sends) {
         const kept = [];
         const add = id => {
             if (id !== "" && !kept.includes(id))
@@ -450,9 +450,10 @@ Singleton {
         for (const id of Object.keys(_isObject(notes) ? notes : {}))
             if (String(notes[id] ?? "") !== "")
                 add(id);
-        if (_isObject(send) && send.origin === "popup" && send.state !== ""
-                && (send.state === "checking" || send.state === "sending" || send.popupCleared !== true))
-            add(String(send.targetId ?? ""));
+        for (const send of Array.isArray(sends) ? sends : [sends])
+            if (_isObject(send) && send.origin === "popup" && send.state !== ""
+                    && (send.state === "checking" || send.state === "sending" || send.popupCleared !== true))
+                add(String(send.targetId ?? ""));
         return kept;
     }
 

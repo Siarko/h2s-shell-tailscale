@@ -205,15 +205,28 @@ QtObject {
         }
 
         // Step 4, Taildrop — its state without names, paths or addresses: { targets (devices that
-        // can receive), available (online ones), targetSet, chosen (paths chosen), sendState,
-        // sendOutcomes [per file], waitingCount (-1 unknown: not the operator),
-        // busWaiting, incoming, saved [outcomes], saveError, operator, canSave, folderSet,
-        // conflict, autoSave, notices (arrival notifications made) }
+        // can receive), available (online ones), targetSet, chosen (paths chosen), sendState
+        // (the newest send: checking | sending | done | failed | cancelled; failed too when the
+        // last request was refused, "" none), sendOutcomes [its files' states], transfers [{ id,
+        // kind, state, files [states], stalled (files with no progress for the stall time) }],
+        // waitingCount (-1 unknown: not the operator), busWaiting, incoming, saved [outcomes],
+        // saveError, operator, canSave, folderSet, conflict, autoSave, notices (arrival
+        // notifications made) }
         function taildrop(): string {
             const drop = main.client.taildrop;
+            const newest = drop.transfers.find(transfer => transfer.kind === "send") ?? null;
+            const legacy = { running: "sending", done: "done", failed: "failed", cancelled: "cancelled" };
+            const now = Date.now();
             return JSON.stringify({
                 targets: drop.targets.length, available: drop.targets.filter(item => item.available).length, targetSet: drop.target !== null,
-                chosen: drop.chosen.length, sendState: drop.send.state, sendOutcomes: drop.send.files.map(file => file.outcome),
+                chosen: drop.chosen.length,
+                sendState: drop.sendError !== "" ? "failed" : newest === null ? "" : newest.checking ? "checking" : legacy[TaildropTransferRules.transferState(newest)],
+                sendOutcomes: drop.sendError !== "" || newest === null ? [] : newest.files.map(file => file.state),
+                transfers: drop.transfers.map(transfer => ({
+                    id: transfer.id, kind: transfer.kind, state: transfer.checking ? "checking" : TaildropTransferRules.transferState(transfer),
+                    files: transfer.files.map(file => file.state),
+                    stalled: transfer.files.filter(file => TaildropTransferRules.stalledFor(file, now, drop.stallMs) > 0).length
+                })),
                 waitingCount: drop.waitingCount, busWaiting: drop.busWaiting,
                 incoming: drop.incoming.length, saved: drop.saved.map(item => item.outcome), saveError: drop.saveError !== "",
                 operator: drop.isOperator, canSave: drop.canSave, folderSet: drop.folder !== "", conflict: drop.conflict,
@@ -222,17 +235,32 @@ QtObject {
         }
 
         // Sends one file (an absolute path) to a device by its stable id — the operator only, as
-        // this user: never a password prompt
+        // this user: never a password prompt. Queued behind a send to the same device; the
+        // page's list is left alone
         function sendFile(deviceId: string, path: string): void {
             const drop = main.client.taildrop;
-            drop.targetId = deviceId;
-            drop.clearPaths();
-            if (drop.addPaths(path) > 0)
-                drop.sendFiles();
+            const parsed = TaildropRules.parsePaths(path);
+            drop.sendFiles({ targetIds: [deviceId], paths: parsed.paths.slice(0, 1), origin: "ipc" });
         }
 
+        // Stops every running send
         function cancelSend(): void {
             main.client.taildrop.cancelSend();
+        }
+
+        // Cancel on one transfer (its id from `taildrop`)
+        function cancelTransfer(transferId: string): void {
+            main.client.taildrop.cancelTransfer(transferId);
+        }
+
+        // Skip on one file of a transfer (its index in that transfer's files)
+        function skipFile(transferId: string, index: int): void {
+            main.client.taildrop.skipFile(transferId, index);
+        }
+
+        // "Send now" on a stalled file: the next file to its device starts beside it
+        function nowFile(transferId: string, index: int): void {
+            main.client.taildrop.nowFile(transferId, index);
         }
 
         // Saves the waiting files — only ever without a prompt (the operator, as this user)

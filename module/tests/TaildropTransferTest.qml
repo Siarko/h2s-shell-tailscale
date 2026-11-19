@@ -5,7 +5,8 @@ import ".."
 // TaildropTransferRules: every file state's buttons and words (a send's "Send now", a save's
 // "Fetch now"), the stall line's times, the scheduler's pools, extra slots, limit across
 // pools and same-name rule, late answers, a transfer's totals and lines, the popup's split,
-// the per-file save argv and its output lines.
+// a send file's bus entry (its own run and peer only), why a send failed, a send's page line,
+// which view shows it, the popup row's view of it, the per-file save argv and its output lines.
 TestCase {
     id: suite
     suiteName: "tailscale: Taildrop transfer rules"
@@ -42,6 +43,7 @@ TestCase {
         transfers();
         lateAnswers();
         popup();
+        sending();
         saveArgv();
         saveLines();
     }
@@ -276,6 +278,70 @@ TestCase {
         assert(rules.popupSplit([save("s1", [file("w1", "running"), file("w2", "queued")]), send("t1", "laptop", [file("a", "running")])]),
                "a running save counted with the sends");
         assert(!rules.popupSplit([]) && !rules.popupSplit(null), "nothing: one panel");
+    }
+
+    function sending() {
+        const entry = (id, peerId, name, started, extra) => Object.assign({ id: id, peerId: peerId, name: name, started: started, size: 1000, sent: 0,
+                                                                            finished: false, succeeded: false }, extra ?? {});
+        const running = file("a.bin", "running", { runStartedAt: suite.now, busId: "" });
+        const old = entry("e-old", "laptop", "a.bin", suite.now - 60000, { sent: 900 });
+        const mine = entry("e1", "laptop", "a.bin", suite.now + 50, { sent: 100 });
+        const other = entry("e2", "phone", "a.bin", suite.now + 80, { sent: 700 });
+        same(rules.busEntry([old, mine, other], "laptop", running, [])?.id, "e1", "its own run's entry, for its own peer");
+        same(rules.busEntry([old, other], "laptop", running, []), null, "an earlier run's entry, or another device's, never counts");
+        same(rules.busEntry([entry("e3", "laptop", "a.bin", suite.now - 800)], "laptop", running, [])?.id, "e3",
+             "Started cut to whole seconds: up to busSlackMs before the run counts");
+        same(rules.busEntry([mine], "laptop", running, ["e1"]), null, "an entry another file holds is not taken");
+        same(rules.busEntry([mine, entry("e4", "laptop", "a.bin", suite.now + 900)], "laptop", Object.assign({}, running, { busId: "e1" }), [])?.id, "e1",
+             "once matched, only its own entry");
+        same(rules.busEntry([mine], "laptop", file("b.bin", "running", { runStartedAt: suite.now }), []), null, "another name: none");
+        same(rules.busEntry([mine], "", running, []), null, "no peer: none");
+        same(rules.mergeOutgoing([old, mine], [Object.assign({}, mine, { sent: 500 }), other]).map(item => item.id + ":" + item.sent),
+             ["e-old:900", "e1:500", "e2:700"], "the bus's entries merged by id, the newest data kept");
+
+        same(rules.sendReason({ ok: false, failedToStart: true, code: -1, stderr: "", error: "" }), rules.notStarted, "a program that cannot start: the sentence");
+        same(rules.sendReason({ ok: false, failedToStart: false, code: -1, stderr: "", error: "argv" }), rules.notStarted, "… one the runner would not run as well");
+        same(rules.sendReason({ ok: false, failedToStart: false, code: 1, stderr: "can't send to 100.64.0.9: cannot send files: no", error: "" }),
+             "Device can't receive files", "the CLI's refusal, in a few words");
+        same(rules.notStarted, "The program could not be started.", "the module's words");
+
+        const line = (files, extra) => rules.sendLine(send("t1", "laptop", files, extra));
+        same(line([file("a", "queued")], { checking: true }), { text: "Checking…", tone: "normal" }, "being checked");
+        same(line([file("a", "running"), file("b", "queued")]).text, "Sending to laptop…", "running");
+        same(line([file("a", "sent"), file("b", "sent")]), { text: "Sent to laptop", tone: "success" }, "all sent");
+        same(line([file("a", "sent"), file("b", "failed", { reason: "Link", problem: "Link" })]), { text: "Sent 1 of 2 to laptop", tone: "warning" }, "one left out: counted");
+        same(line([file("a", "sent"), file("b", "skipped")]).text, "Sent to laptop", "a skipped file: the rest sent");
+        same(line([file("a", "cancelled")]), { text: "Cancelled", tone: "muted" }, "Cancel");
+        same(line([file("a", "cancelled")], { message: "Stopped: disconnected" }).text, "Stopped: disconnected", "… a stop says why");
+        same(line([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }).text, "Nothing to send", "nothing passed the check");
+        same(line([file("a", "failed", { reason: rules.notStarted })]).text, "Not sent", "failed, nothing sent");
+        same(rules.sendLine(null).text, "", "no send: nothing");
+
+        const ended = send("t1", "laptop", [file("a", "sent")], { origin: "popup" });
+        assert(rules.shownIn(ended, "page") && rules.shownIn(ended, "popup"), "an ended send from the popup: in both views");
+        assert(!rules.shownIn(Object.assign({}, ended, { popupCleared: true }), "popup") && rules.shownIn(Object.assign({}, ended, { popupCleared: true }), "page"),
+               "the popup's \"×\": gone there only");
+        assert(rules.cleared(Object.assign({}, ended, { popupCleared: true, pageCleared: true })), "cleared in both: gone");
+        assert(!rules.shownIn(Object.assign({}, ended, { origin: "page" }), "popup"), "the page's send: never in the popup");
+        assert(rules.cleared(Object.assign({}, ended, { origin: "page", pageCleared: true })), "… cleared on the page: gone");
+        assert(rules.shownIn(send("t1", "laptop", [file("a", "running")], { origin: "popup", popupCleared: true, pageCleared: true }), "popup"),
+               "a running send always shows");
+
+        const popupSend = (files, extra) => rules.popupSend([send("t1", "p1", files, Object.assign({ origin: "popup" }, extra ?? {}))], "p1");
+        same(popupSend([file("a", "queued")], { checking: true }).state, "checking", "the popup's view: checking");
+        same(popupSend([file("a", "running", { bytes: 400 })]).files[0], { path: "/home/user/a", name: "a", ok: true, size: 1000, sent: 400, outcome: "sending", problem: "" },
+             "… a running file, its bytes");
+        same(popupSend([file("a", "sent"), file("b", "failed", { problem: "Link", reason: "Link" })]).state, "done", "… a file the check refused does not make it failed");
+        same([popupSend([file("a", "failed", { reason: "Device can't receive files" })]).state, popupSend([file("a", "failed", { reason: "Device can't receive files" })]).message],
+             ["failed", "Device can't receive files"], "… failed, with the file's reason");
+        same(popupSend([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }).message, "Nothing to send", "… nothing passed the check");
+        same([popupSend([file("a", "cancelled")]).state, popupSend([file("a", "skipped"), file("b", "cancelled")]).files.map(item => item.outcome)],
+             ["cancelled", ["not sent", "not sent"]], "… cancelled; skipped and cancelled files not sent");
+        same(rules.popupSend([send("t1", "p1", [file("a", "sent")], { origin: "page" })], "p1"), null, "the page's send: not the popup's");
+        same(rules.popupSend([send("t2", "p1", [file("b", "queued")], { origin: "popup" }), send("t1", "p1", [file("a", "sent")], { origin: "popup" })], "p1").id, "t2",
+             "the newest send to the device");
+        same(rules.popupSends([send("t3", "p2", [file("c", "sent")], { origin: "popup" }), send("t2", "p1", [file("b", "queued")], { origin: "popup" }),
+                               send("t1", "p1", [file("a", "sent")], { origin: "popup" })]).map(item => item.id), ["t3", "t2"], "one per device");
     }
 
     function saveArgv() {
