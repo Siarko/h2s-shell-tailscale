@@ -29,7 +29,7 @@ Needs h2s-shell with module API 1.32.
 - Update checks and automatic updates.
 - Taildrop: send files, save received ones by hand or automatically.
 - Taildrop sends: one file at a time per device, to several devices at once; a second send to a device waits instead of being refused. Sends have no time limit: a file with no progress shows "No progress for N min" with Skip and "Send now". IPC `cancelTransfer`, `skipFile`, `nowFile`.
-- Taildrop saves: each received file on its own, with progress on the page and no time limit; Disconnect and other changes no longer wait for a save. A file with no progress shows "No progress for N min" with Skip (it stays waiting) and "Fetch now". Logging out or switching accounts stops the saves.
+- Taildrop saves: each received file on its own, with progress on the page and no time limit; Disconnect and other changes no longer wait for a save. A file with no progress shows "No progress for N min" with Skip (it stays waiting) and "Fetch now". Logging out or switching accounts stops the saves; Save is off while it runs.
 - Serve and Funnel: share local ports over HTTPS or TCP, Funnel per share, remove, stop all.
 - HTTPS certificate for this device's MagicDNS name.
 - Tailnet lock status.

@@ -167,11 +167,11 @@ TestCase {
         const options = { curl: "/bin/curl", socket: "/run/ts.sock", policy: "rename", folder: "/home/u/Downloads/", file: files[1] };
         const prepared = transfer.saveFileArgv(options);
         assert(prepared.ok, "a waiting file's save argv");
-        same(prepared.argv.slice(0, 2).concat(prepared.argv.slice(3)), ["sh", "-c", "sh", "/bin/curl", "/run/ts.sock", "rename", "/home/u/Downloads", ".bashrc", "bashrc"],
+        same(prepared.argv.slice(0, 2).concat(prepared.argv.slice(3)), ["sh", "-c", "sh", "/bin/curl", "/run/ts.sock", "rename", "/home/u/Downloads", ".bashrc", "bashrc", "30"],
              "sh -c <constant script> with every value an argument (never in the script's text): the escaped name, the name to save as");
         assertEqual(prepared.argv[2], transfer.saveFileScript, "the script is the constant one");
         same(files.map(file => transfer.saveFileArgv(Object.assign({}, options, { file: file })).ok), files.map(() => true), "every listed file has its argv");
-        same(transfer.saveFileArgv(Object.assign({}, options, { file: files[3] })).argv.slice(-2), ["report%20(1).pdf", "report (1).pdf"], "a name escaped for the URL");
+        same(transfer.saveFileArgv(Object.assign({}, options, { file: files[3] })).argv.slice(-3, -1), ["report%20(1).pdf", "report (1).pdf"], "a name escaped for the URL");
         const script = transfer.saveFileScript;
         assert(script.indexOf("-L \"$dir\"") >= 0 && script.indexOf("-O \"$dir\"") >= 0, "the script refuses a link and a folder this user does not own");
         assert(script.indexOf("mv -n -T") >= 0 && script.indexOf("mv -f -T") >= 0, "… moves by rename, never into a directory");

@@ -39,6 +39,21 @@ Singleton {
     readonly property int maxEndedKept: 20
     // The sentence for a run whose program could not be started, sends and saves alike
     readonly property string notStarted: "The program could not be started."
+    // How long the save script waits for Tailscale to remove a saved file from its inbox (the
+    // DELETE only, never the transfer); past it the file is reported saved, its copy kept
+    readonly property int deleteLimitSeconds: 30
+    // The client's operations that change whose inbox Tailscale serves: no save starts while
+    // one runs, and the waiting list is read again after it
+    readonly property var accountOperations: ["account", "login", "logout", "addAccount"]
+
+    // Whether Save is offered, and why not → { available, reason }: not while the account
+    // changes (`operation`, the client's), nor with nothing waiting. Save's button, IPC and
+    // auto-save all ask this
+    function saveOffer(waitingCount, operation) {
+        if (accountOperations.includes(operation))
+            return { available: false, reason: "Account is changing" };
+        return { available: _number(waitingCount, 0) > 0, reason: "" };
+    }
 
     // ---- Small helpers ----
 
@@ -512,20 +527,22 @@ Singleton {
 
     // The save script for ONE file, run AS THE USER (never through pkexec) with sh -c and its
     // values as arguments (never in the script's text): $1 curl, $2 the LocalAPI socket, $3 the
-    // conflict policy, $4 the folder, $5 the escaped name, $6 the name to save as. The folder
+    // conflict policy, $4 the folder, $5 the escaped name, $6 the name to save as, $7 the
+    // seconds the inbox removal may take (curl's --max-time on the DELETE alone). The folder
     // must be a real directory (not a link) that this user owns and may write. The file is
     // fetched from the LocalAPI (GET files/<name>, operator only) into a private staging
     // directory inside the folder (mktemp, 700), then moved into place by rename — `mv -T` never
     // into a directory, `-n` never over an existing file unless the policy is "overwrite" (a
     // rename replaces a link itself, never what it points to) — and only then deleted from
     // Tailscale's inbox (DELETE files/<name>), as `tailscale file get` does. "skip" leaves a
-    // file whose name is taken waiting. No time limit: the user stops a file that does not move.
+    // file whose name is taken waiting. No time limit on the fetch: the user stops a file that
+    // does not move; only the inbox removal has one ($7).
     // While the fetch runs, "progress\t<bytes>" each time the staging copy's size changed,
     // looked at once a second; then one line: saved, saved-kept (saved, the inbox copy not
     // deleted), left, failed; "error" for the folder.
     readonly property string saveFileScript: [
         "set -u",
-        "curl=$1; socket=$2; policy=$3; dir=$4; escaped=$5; name=$6",
+        "curl=$1; socket=$2; policy=$3; dir=$4; escaped=$5; name=$6; removal=$7",
         "child=''; watcher=''",
         "case $dir in /*) ;; *) printf 'error\\tnot-absolute\\n'; exit 3 ;; esac",
         "if [ -L \"$dir\" ] || [ ! -d \"$dir\" ]; then printf 'error\\tnot-a-folder\\n'; exit 3; fi",
@@ -549,11 +566,14 @@ Singleton {
         "child=$!",
         // The watcher sleeps in the background and waits for it, so that its TERM is taken at
         // once and takes the sleep with it. A script killed outright (KILL: no trap runs) is
-        // seen within a second: the watcher then ends the fetch and itself
+        // seen within a second: the watcher then ends the fetch, waits up to 5 s for it to go,
+        // removes the staging directory with its partial file, and ends itself
         "( tick=''; last=''",
         "  trap 'if [ -n \"$tick\" ]; then kill \"$tick\" 2> /dev/null; fi; exit 0' TERM",
+        "  orphaned() { kill \"$child\" 2> /dev/null; n=0; while kill -0 \"$child\" 2> /dev/null && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done;",
+        "    case $staging in \"$dir\"/.tailscale-receiving.??????) rm -rf -- \"$staging\" ;; esac; exit 0; }",
         "  while :; do",
-        "    kill -0 \"$$\" 2> /dev/null || { kill \"$child\" 2> /dev/null; exit 0; }",
+        "    kill -0 \"$$\" 2> /dev/null || orphaned",
         "    size=$(wc -c 2> /dev/null < \"$staging/part\" | tr -d ' \\t')",
         "    case $size in '' | *[!0-9]*) ;; *) if [ \"$size\" != \"$last\" ]; then printf 'progress\\t%s\\n' \"$size\"; last=$size; fi ;; esac",
         "    sleep 1 & tick=$!; wait \"$tick\"; tick=''",
@@ -591,7 +611,7 @@ Singleton {
         // copies it again); a stop while the DELETE runs ends it and reports the file saved,
         // its inbox copy kept
         "trap 'printf \"saved-kept\\t%s\\t%s\\n\" \"$name\" \"$final\"; exit 143' TERM INT HUP",
-        "\"$curl\" -sS --fail --unix-socket \"$socket\" -X DELETE \"$base$escaped\" > /dev/null 2>&1 &",
+        "\"$curl\" -sS --fail --max-time \"$removal\" --unix-socket \"$socket\" -X DELETE \"$base$escaped\" > /dev/null 2>&1 &",
         "child=$!",
         "wait \"$child\"; status=$?; child=''",
         "trap '' TERM INT HUP",
@@ -610,7 +630,8 @@ Singleton {
     }
 
     // One file's save argv. `options` { curl, socket, policy, folder, file: { escaped, saveAs }
-    // (an entry of TaildropRules.parseWaiting) } → { ok, error, argv }
+    // (an entry of TaildropRules.parseWaiting), deleteSeconds (deleteLimitSeconds unless
+    // given; whole seconds, 1 to 3600) } → { ok, error, argv }
     function saveFileArgv(options) {
         const curl = typeof options?.curl === "string" ? options.curl : "";
         const socket = typeof options?.socket === "string" ? options.socket : "";
@@ -628,7 +649,8 @@ Singleton {
         if (typeof file.escaped !== "string" || file.escaped === "" || file.escaped === "." || file.escaped === ".." || /[\/\u0000-\u001f]/.test(file.escaped)
                 || typeof file.saveAs !== "string" || TaildropRules.safeReceivedName(file.saveAs) !== file.saveAs)
             return { ok: false, error: "Bad file name", argv: [] };
-        return { ok: true, error: "", argv: ["sh", "-c", saveFileScript, "sh", curl, socket, policy, folder, file.escaped, file.saveAs] };
+        const removal = Math.min(3600, Math.max(1, Math.round(_number(options?.deleteSeconds, deleteLimitSeconds))));
+        return { ok: true, error: "", argv: ["sh", "-c", saveFileScript, "sh", curl, socket, policy, folder, file.escaped, file.saveAs, String(removal)] };
     }
 
     // One line of the save's output → null (not one of its lines), or

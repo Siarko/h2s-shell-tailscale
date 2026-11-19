@@ -86,6 +86,8 @@ TestCase {
                 s.client.taildrop.defaultFolder = dir + "/downloads";
                 if (s.options.stallMs)
                     s.client.taildrop.stallMs = s.options.stallMs;
+                if (s.options.deleteSeconds)
+                    s.client.taildrop.deleteSeconds = s.options.deleteSeconds;
                 s.client.failed.connect((what, reason) => s.failures.push({ what: what, reason: reason }));
                 s.client.running = true;
                 s.ready = true;
@@ -781,7 +783,48 @@ TestCase {
             same([saves(killed)[0].files[0].state, saves(killed)[0].files[0].reason], ["failed", "Not saved"], "the run ended without its outcome: not saved");
         });
         noSavesLeft(killed);
+        noStagingLeft(killed);
         thenShell(killed, "the inbox", "ls -A \"$1/state/inbox\"", "inbox", lines => same(lines, ["a.bin"], "the file still waits in the inbox"));
+
+        // ---- The inbox removal does not answer: saved, its copy kept, nothing left running ----
+        const hung = scenario("delete-hang", { deleteSeconds: 1, env: Object.assign({ TS_FAKE_DELETE_HANG: "1" }, operator),
+                                               setup: [operatorPrefs, "printf 'data' > \"$1/state/inbox/a.txt\""] });
+        then(hung, "listed", () => busReady(hung) && hung.client.canChange && drop(hung).waitingCount === 1, () => {
+            assert(drop(hung).save("user"), "save");
+        });
+        then(hung, "saved", () => savesIdle(hung), () => {
+            same([saves(hung)[0].files[0].state, drop(hung).saved[0]?.kept], ["saved", true], "saved, its inbox copy kept (the DELETE timed out)");
+        });
+        noSavesLeft(hung);
+        thenShell(hung, "folder and inbox", "ls -A \"$1/downloads\"; echo ---; ls -A \"$1/state/inbox\"", "placed",
+                  lines => same(lines, ["a.txt", "---", "a.txt"], "the file in the folder; the copy still in the inbox"));
+        logs(hung, "the removal", () => {
+            assertEqual(count(hung.logLines, /^curl -sS --fail --max-time 1 --unix-socket \S+ -X DELETE /), 1, "the DELETE under curl's own limit");
+            assertEqual(count(hung.logLines, /^curl .*--max-time.* -o /), 0, "… the fetch under none");
+        });
+
+        // ---- While the account changes no save starts; the waiting list is read again after ----
+        const account = scenario("save-account-change", { env: operator, setup: [operatorPrefs, "printf 'x' > \"$1/state/inbox/a.txt\""] });
+        then(account, "listed", () => busReady(account) && account.client.canChange && drop(account).waitingCount === 1, () => {
+            drop(account).refreshWaiting();
+            assert(account.client.logout(), "log out (a listing still on its way)");
+            assertEqual(drop(account).waitingCount, -1, "… the waiting list forgotten");
+            assert(!drop(account).save("user"), "a save meanwhile: refused");
+            assertEqual(drop(account).saveError, "Account is changing", "… told so");
+            same(saves(account), [], "… nothing started");
+            const button = findAll(sectionOf(account), "taildropSave")[0];
+            assert(button && !button.available, "… the page's Save off");
+            account.staleSeen = false;
+        });
+        then(account, "the change over", () => {
+            if (account.client.busy && drop(account).waitingKnown)
+                account.staleSeen = true;
+            return !account.client.busy && account.client.operation === "" && drop(account).waitingKnown;
+        }, () => {
+            assert(!account.staleSeen, "no listing from before the change counted while it ran");
+            assertEqual(drop(account).waitingCount, 1, "the waiting list read again after it");
+        });
+        logs(account, "no save ran", () => assertEqual(count(account.logLines, /files\/a\.txt/), 0, "no fetch, no DELETE"));
 
         // ---- The folder is a link: refused, nothing taken from the inbox ----
         const linked = scenario("folder-link", { env: operator, setup: [operatorPrefs,

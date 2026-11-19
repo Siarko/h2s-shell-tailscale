@@ -339,7 +339,7 @@ ColumnLayout {
         SmallButton {
             objectName: "taildropSave"
             label: "Save"
-            available: (root.taildrop?.waitingCount ?? 0) > 0
+            available: TaildropTransferRules.saveOffer(root.taildrop?.waitingCount ?? 0, root.client?.operation ?? "").available
             onClicked: root.taildrop.save("user")
         }
         SmallButton {

@@ -33,7 +33,7 @@ fresh() {
     rm -rf "$work/state" "$work/log" "$work/pkexec.log"
     mkdir -p "$work/state"
     unset SSH_CLIENT
-    unset TS_FAKE_CALLS TS_FAKE_STATE TS_FAKE_DAEMON TS_FAKE_OPERATOR TS_FAKE_ROOT TS_FAKE_PKEXEC TS_FAKE_BUS_END TS_FAKE_PING TS_FAKE_LOGIN_RESULT TS_FAKE_UP_DELAY TS_FAKE_UP_URL TS_FAKE_STATUS_HANG TS_FAKE_CERT_DELAY TS_FAKE_CERT_NOT_AFTER TS_FAKE_ASK_SECONDS TS_FAKE_FETCH_DELAY TS_FAKE_FETCH_STALL
+    unset TS_FAKE_CALLS TS_FAKE_STATE TS_FAKE_DAEMON TS_FAKE_OPERATOR TS_FAKE_ROOT TS_FAKE_PKEXEC TS_FAKE_BUS_END TS_FAKE_PING TS_FAKE_LOGIN_RESULT TS_FAKE_UP_DELAY TS_FAKE_UP_URL TS_FAKE_STATUS_HANG TS_FAKE_CERT_DELAY TS_FAKE_CERT_NOT_AFTER TS_FAKE_ASK_SECONDS TS_FAKE_FETCH_DELAY TS_FAKE_FETCH_STALL TS_FAKE_DELETE_HANG
     export TS_FAKE_STATE_DIR=$work/state TS_FAKE_LOG=$work/log TS_FAKE_PKEXEC_LOG=$work/pkexec.log
     export TS_FAKE_LOGIN_DELAY=0 TS_FAKE_USER=tester TS_FAKE_FIXTURES=$FIXTURES
 }
@@ -542,6 +542,18 @@ wait "$fetching"
 status=$?
 check "… TERM ends it (143), the rest never written" test "$status" = 143 -a "$(wc -c < "$work/got" | tr -d ' ')" = 2000
 check "… the inbox copy kept" test -f "$work/state/inbox/big file.bin"
+start=$SECONDS
+run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 TS_FAKE_DELETE_HANG=1 "$CURL" -sS --fail --max-time 1 --unix-socket /s -X DELETE "$files/big%20file.bin"
+check "TS_FAKE_DELETE_HANG: a DELETE holds for --max-time, then exit 28" test "$status" = 28 -a $((SECONDS - start)) -ge 1
+check "… the file left in the inbox" test -f "$work/state/inbox/big file.bin"
+env TS_FAKE_OPERATOR=1 TS_FAKE_DELETE_HANG=1 "$CURL" -sS --fail --unix-socket /s -X DELETE "$files/big%20file.bin" 2> /dev/null &
+deleting=$!
+holding() { [ -n "$(own_processes "sleep 1")" ]; }
+check "… without --max-time it holds" waitfor holding
+kill -TERM "$deleting"
+wait "$deleting"
+status=$?
+check "… until killed (143), the file left" test "$status" = 143 -a -f "$work/state/inbox/big file.bin"
 run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 "$CURL" -sS --fail --unix-socket /s -X DELETE "$files/big%20file.bin"
 check "DELETE files/<name>: gone from the inbox" test "$status" = 0 -a ! -e "$work/state/inbox/big file.bin"
 run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 "$CURL" -sS --fail --unix-socket /s -o "$work/got" "$files/big%20file.bin"

@@ -168,7 +168,10 @@ module has no clock of its own.
   `progress<TAB><bytes>` when its staging copy grows (looked at once a second), then its
   outcome line (`parseSaveLine`). Skip stops the run; the script's trap removes the staging
   folder and the file stays in Tailscale's inbox. Logout and an account switch stop the
-  saves, Disconnect does not.
+  saves, Disconnect does not. While an account, login or logout operation runs no save starts
+  (`TaildropTransferRules.saveOffer`) and the waiting list is forgotten; it is read again when
+  the operation ends, and a listing started before is dropped. Only the inbox removal has a
+  limit (`curl --max-time`, `deleteLimitSeconds`).
 - Every command is an argv array built by `commandFor()` or a feature's rules. No shell line.
 - `tailscale up` and `tailscale login` never get flags. Settings go through `tailscale set`.
 - The exit node flag and the route flag are never sent together. Each keeps the other's half of the shared preference.

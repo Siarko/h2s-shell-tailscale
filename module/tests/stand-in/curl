@@ -22,6 +22,9 @@
 #   TS_FAKE_FETCH_STALL  a file name: its GET -o writes half of it and holds until killed — or
 #                      until a file "fetch-release" shows up in the state dir, then writes
 #                      the rest
+#   TS_FAKE_DELETE_HANG  1: a DELETE files/<name> does not answer: it holds until killed, or
+#                      for --max-time seconds and then fails as curl does (exit 28), the file
+#                      left in the inbox
 #
 # Taildrop's inbox is the state dir's "inbox" directory (a file per received file). As the
 # daemon (feature/taildrop/localapi.go serveFiles), files/ needs write access: root
@@ -51,13 +54,15 @@ socket=""
 url=""
 method=GET
 output=""
+max_time=""
 while [ $# -gt 0 ]; do
     case $1 in
         --unix-socket) socket=${2:-}; shift ;;
         --unix-socket=*) socket=${1#--unix-socket=} ;;
         -X | --request) method=${2:-GET}; shift ;;
         -o | --output) output=${2:-}; shift ;;
-        -H | --header | -m | --max-time) shift ;;
+        -m | --max-time) max_time=${2:-}; shift ;;
+        -H | --header) shift ;;
         -*) ;;
         *) url=$1 ;;
     esac
@@ -101,6 +106,14 @@ case $url in
         case $name in */* | "" | . | ..) http_error 400 ;; esac
         [ -f "$inbox/$name" ] || http_error 500
         if [ "$method" = DELETE ]; then
+            if [ "${TS_FAKE_DELETE_HANG:-0}" = 1 ]; then
+                if [ -z "$max_time" ]; then
+                    while :; do pause 1; done
+                fi
+                pause "$max_time"
+                echo "curl: (28) Operation timed out after ${max_time}000 milliseconds with 0 bytes received" >&2
+                exit 28
+            fi
             rm -f -- "$inbox/$name"
             exit 0
         fi

@@ -123,7 +123,8 @@ progress for 2 minutes is shown as such; you stop it with Skip or Cancel. Discon
 an account switch and the module stopping end every send.
 
 Saving a received file (one script per file, as you, with `curl` on the LocalAPI socket) has no
-limit either. A file with no progress for 2 minutes is shown as such; Skip stops it and leaves it
+limit either, except its last step: removing the saved file from Tailscale's inbox may take 30 s,
+after which the file counts as saved and its inbox copy stays. A file with no progress for 2 minutes is shown as such; Skip stops it and leaves it
 waiting in Tailscale's inbox. Logout, an account switch and the module stopping end every save.
 
 ## The operator

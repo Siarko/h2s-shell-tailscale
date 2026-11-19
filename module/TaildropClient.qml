@@ -130,6 +130,13 @@ QtObject {
     property bool _autoStartChecked: false
     // Counters, for the suites
     property int autoRuns: 0
+    // While the account changes (TaildropTransferRules.accountOperations) the waiting list is
+    // not read and nothing is saved; `_accountEpoch` moves at its start and end, so a listing
+    // started before either is dropped
+    property bool _accountChanging: false
+    property int _accountEpoch: 0
+    // How long a saved file's removal from the inbox may take (seconds; the suites shorten it)
+    property int deleteSeconds: TaildropTransferRules.deleteLimitSeconds
 
     // ---- Sending ----
 
@@ -495,8 +502,10 @@ QtObject {
             return false;
         _kill(transfer.id, index);
         _changeFile(transfer.id, index, { state: "skipped", endedAt: TaildropTransferRules.isActive(file.state) ? Date.now() : 0 });
-        // A save: the file stays waiting in the inbox (the script removes its staging copy),
-        // and auto-save leaves it until the next arrival or a manual Save
+        // A save: a file stopped before its rename stays waiting in the inbox (the script
+        // removes its staging copy); one stopped after it is in the folder already, and its
+        // inbox copy is removed or kept as the script got to it. Auto-save leaves the name
+        // until the next arrival or a manual Save
         if (transfer.kind === "save") {
             _autoTried = _autoTried.concat([file.name]);
             refreshWaiting();
@@ -635,10 +644,20 @@ QtObject {
         function onOperationChanged() {
             if (["disconnect", "logout", "account", "login", "addAccount"].includes(root.client.operation))
                 root._stopSends("Stopped: disconnected");
-            // The popup's choices name another account's devices; the inbox is another's
-            if (["logout", "account", "login", "addAccount"].includes(root.client.operation)) {
+            // The popup's choices name another account's devices; the inbox is another's: the
+            // saves stop at once (before the change's own command starts) and the waiting list
+            // is forgotten, read again when the change is over
+            if (TaildropTransferRules.accountOperations.includes(root.client.operation)) {
                 root._dropPopupChoices();
+                root._accountChanging = true;
+                root._accountEpoch++;
                 root._stopTransfers("save", "Stopped: account changed");
+                root.waitingKnown = false;
+                root.waiting = [];
+            } else if (root._accountChanging) {
+                root._accountChanging = false;
+                root._accountEpoch++;
+                root.refreshWaiting();
             }
         }
     }
@@ -695,17 +714,24 @@ QtObject {
             waiting = [];
             return;
         }
+        // Another account's inbox may answer: read once the change is over
+        if (_accountChanging) {
+            waitingKnown = false;
+            waiting = [];
+            return;
+        }
         if (_listing) {
             _listAgain = true;
             return;
         }
         _listing = true;
+        const epoch = _accountEpoch;
         // Not answered when the client stopped meanwhile (onRunningChanged resets `_listing`)
         client._run(TaildropRules.listArgv(client.curlPath, client.socketPath), client._limitMs("read"), result => {
             _listing = false;
-            // Asked again meanwhile (a save placed or skipped a file): this answer may be from
-            // before that — the next one counts
-            if (_listAgain) {
+            // Asked again meanwhile (a save placed or skipped a file), or the account changed
+            // since it started: this answer may be from before that — the next one counts
+            if (_listAgain || epoch !== _accountEpoch) {
                 _listAgain = false;
                 refreshWaiting();
                 return;
@@ -751,6 +777,11 @@ QtObject {
             saveError = isOperator ? "Needs curl" : "Needs the operator";
             return false;
         }
+        const offer = TaildropTransferRules.saveOffer(1, client.operation);
+        if (!offer.available) {
+            saveError = offer.reason;
+            return false;
+        }
         if (!waitingKnown || waiting.length === 0) {
             saveError = waitingKnown ? "Nothing waiting" : "Not read yet";
             refreshWaiting();
@@ -775,6 +806,15 @@ QtObject {
     // Queues `files` (waiting-list entries) under `policy` into the running save, else a new
     // one. What the folder or curl make impossible is refused here, once for all of them
     function _save(files, policy, automatic, origin) {
+        // Not while the account changes: `files` may be the last account's (auto-save waits
+        // for the listing that follows the change)
+        const offer = TaildropTransferRules.saveOffer(1, client.operation);
+        if (_accountChanging || !offer.available) {
+            saveError = offer.reason || "Account is changing";
+            if (automatic)
+                _autoPending = true;
+            return false;
+        }
         const check = TaildropTransferRules.saveFileArgv({ curl: client.curlPath, socket: client.socketPath, policy: policy, folder: folder,
                                                           file: { escaped: "x", saveAs: "x" } });
         if (!check.ok) {
@@ -811,7 +851,8 @@ QtObject {
     function _startSave(transfer, index, key) {
         const file = transfer.files[index];
         const token = ++_fileToken;
-        const prepared = TaildropTransferRules.saveFileArgv({ curl: client.curlPath, socket: client.socketPath, policy: file.policy, folder: file.folder, file: file });
+        const prepared = TaildropTransferRules.saveFileArgv({ curl: client.curlPath, socket: client.socketPath, policy: file.policy, folder: file.folder, file: file,
+                                                              deleteSeconds: deleteSeconds });
         if (!prepared.ok) {
             _changeFile(transfer.id, index, { state: "failed", token: token, reason: prepared.error, endedAt: Date.now() });
             if (file.automatic)

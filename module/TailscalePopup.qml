@@ -301,7 +301,7 @@ Item {
                     visible: root.taildrop?.canSave === true
                     label: "Save"
                     size: "s"
-                    available: (root.taildrop?.waitingCount ?? 0) > 0
+                    available: TaildropTransferRules.saveOffer(root.taildrop?.waitingCount ?? 0, root.client?.operation ?? "").available
                     onClicked: root.taildrop.save("user")
                 }
             }

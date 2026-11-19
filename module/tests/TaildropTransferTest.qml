@@ -380,8 +380,11 @@ TestCase {
                           file: { escaped: "a%20b.jpg", saveAs: "a b.jpg" } };
         const good = rules.saveFileArgv(options);
         same([good.ok, good.argv.slice(0, 2), good.argv.slice(3)],
-             [true, ["sh", "-c"], ["sh", "/run/bin/curl", "/run/tailscale/tailscaled.sock", "rename", "/home/user/Downloads", "a%20b.jpg", "a b.jpg"]],
-             "one file: the script, then its values as arguments, the folder without its trailing /");
+             [true, ["sh", "-c"], ["sh", "/run/bin/curl", "/run/tailscale/tailscaled.sock", "rename", "/home/user/Downloads", "a%20b.jpg", "a b.jpg", "30"]],
+             "one file: the script, then its values as arguments, the folder without its trailing /, the inbox removal's 30 s");
+        same([rules.saveFileArgv(Object.assign({}, options, { deleteSeconds: 2 })).argv[10], rules.saveFileArgv(Object.assign({}, options, { deleteSeconds: 0 })).argv[10],
+              rules.saveFileArgv(Object.assign({}, options, { deleteSeconds: 1e9 })).argv[10], rules.saveFileArgv(Object.assign({}, options, { deleteSeconds: "x" })).argv[10]],
+             ["2", "1", "3600", "30"], "the removal's limit: whole seconds from 1 to 3600, 30 when not a number");
         assertEqual(good.argv[2], rules.saveFileScript, "the script itself");
         assert(!/timeout/.test(rules.saveFileScript), "no time limit in the script");
         assert(rules.saveFileScript.indexOf("-X DELETE") > rules.saveFileScript.indexOf("mv -n -T"), "the inbox copy is deleted only after the rename");
@@ -390,6 +393,8 @@ TestCase {
         assert(script.indexOf("trap 'stopped=1'") > script.indexOf("fetch\\\\n") && script.indexOf("trap 'stopped=1'") < script.indexOf("mv -f -T"),
                "a stop during the rename is noted, not taken mid-rename");
         assert(script.indexOf("trap 'printf \"saved-kept") < script.indexOf("-X DELETE"), "a stop during the DELETE still reports the file saved");
+        assert(/--max-time "\$removal" [^\n]*-X DELETE/.test(script), "the DELETE alone has a limit (curl's --max-time)");
+        assertEqual(script.split("--max-time").length, 2, "… the fetch has none");
         const bad = changes => rules.saveFileArgv(Object.assign({}, options, changes));
         same(bad({ curl: "curl" }).error, "Needs curl", "curl by a relative name: refused");
         same(bad({ socket: "" }).error, "Needs curl", "no socket: refused");
@@ -429,6 +434,12 @@ TestCase {
     // A save's progress is its own script's lines: readable while it runs, whatever the event
     // stream does; why a save run ended without its outcome
     function saveProgress() {
+        same(rules.saveOffer(2, ""), { available: true, reason: "" }, "Save offered with files waiting");
+        same(rules.saveOffer(0, "").available, false, "… not with none");
+        same(rules.saveOffer(-1, "").available, false, "… nor with the list unknown");
+        for (const operation of ["account", "login", "logout", "addAccount"])
+            same(rules.saveOffer(2, operation), { available: false, reason: "Account is changing" }, "not while " + operation + " runs");
+        same(rules.saveOffer(2, "disconnect").available, true, "… a Disconnect leaves it on");
         same([rules.progressReadable(save("s1", []), false), rules.progressReadable(send("t1", "laptop", []), false),
               rules.progressReadable(send("t1", "laptop", []), true), rules.progressReadable(send("t1", "laptop", []), undefined)],
              [true, false, true, true], "readable: a save always, a send only while the stream is up");
