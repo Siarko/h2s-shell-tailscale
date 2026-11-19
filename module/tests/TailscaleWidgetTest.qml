@@ -247,10 +247,11 @@ TestCase {
             const sendOf = state => ({ id: "send-1", kind: "send", targetId: "p1", targetName: "peer", targetArgument: "100.64.0.1", origin: "popup", checking: false,
                                        message: "", pageCleared: false, popupCleared: false, files: [sendFile(state)] });
             drop.transfers = [sendOf("running")];
-            assert(!drop.chooseForPopup("p1"), "p1's send from the popup runs: not asked");
-            assertEqual(asked.length, 5, "… the chooser not opened");
-            assertEqual(drop.popupNotes.p1, "A send to this device is running", "… said under the device");
+            assert(drop.chooseForPopup("p1"), "p1's send from the popup runs: asked all the same (the next send queues behind it)");
+            asked[5].done(answer({ paths: ["/home/u/first.txt"] }));
+            same([drop.popupChoices.p1, drop.popupNotes], [["/home/u/first.txt"], {}], "… the choice kept beside the running send, no note");
             same(drop.popupKept, ["p1", "p2"], "the popup keeps both devices shown");
+            same(TaildropRules.popupKept({}, {}, TaildropTransferRules.popupTargets(drop.transfers)), ["p1"], "… p1 for its send alone too");
             drop.dropPopupNote("p1");
             drop.transfers = [sendOf("sent")];
 
@@ -258,11 +259,11 @@ TestCase {
             assert(shown(find(section, "taildropTransferTitle")) && find(section, "taildropTransferTitle").text === "To peer · 1 file", "the popup's send shows on the page");
             drop.dismissPopupSend("p1");
             assert(shown(find(section, "taildropTransferTitle")), "… the popup's \"×\" leaves it on the page");
-            same(TaildropRules.popupRow({}, TaildropTransferRules.popupSend(drop.transfers, "p1"), "p1"), null, "… gone from the popup");
+            same(TaildropRules.popupRow({}, TaildropTransferRules.popupDevice(drop.transfers, "p1"), "p1"), null, "… gone from the popup");
             drop.transfers = [sendOf("sent")];
             find(section, "taildropTransferClear").clicked();
             assert(!shown(find(section, "taildropTransferTitle")), "the page's Clear: gone from the page");
-            assertEqual(TaildropRules.popupRow({}, TaildropTransferRules.popupSend(drop.transfers, "p1"), "p1")?.kind, "result", "… still in the popup");
+            assertEqual(TaildropRules.popupRow({}, TaildropTransferRules.popupDevice(drop.transfers, "p1"), "p1")?.state?.kind, "result", "… still in the popup");
             drop.dismissPopupSend("p1");
             same(drop.transfers, [], "cleared in both: gone");
 
@@ -342,7 +343,14 @@ TestCase {
         same([shown(find(waiting, "tailscalePopupMark")), find(waiting, "tailscalePopupMark").implicitWidth], [false, 0], "… and no lock");
         waiting.destroy();
 
-        // Connected, with crafted names everywhere the tailnet names something
+        // Connected, with crafted names everywhere the tailnet names something. The taildrop
+        // an object of its own: createObject copies the plain client, and lists nested that
+        // deep would no longer be arrays
+        const liveDrop = Qt.createQmlObject("import QtQuick\nQtObject { property int waitingCount: 2; property bool busWaiting: true; "
+            + "property string statusText: \"2 files received\"; property bool isOperator: true; property bool canSave: true; property string saveError: \"\"; "
+            + "property var transfers: []; function chooseForPopup() {} function save() {} }", suite, "liveDrop");
+        liveDrop.transfers = [{ id: "save-1", kind: "save", targetId: "", targetName: "", origin: "page", message: "", pageCleared: false, popupCleared: false,
+                                files: [{ name: crafted, size: 10, bytes: 10, state: "saved", savedAs: crafted, progressAt: 0, token: 1 }] }];
         const peer = { id: "p1", name: crafted, online: true, ipv4: "100.64.0.9", canReceiveFiles: true };
         const live = client("running", "activated", {
             canChange: true,
@@ -352,8 +360,7 @@ TestCase {
             device: { ipv4: "100.64.0.1", ipv6: "fd7a::1", dnsName: crafted, namePending: false },
             devices: [peer, { id: "p2", name: "off", online: false, ipv4: "100.64.0.10", canReceiveFiles: true }],
             exitNodes: { own: [{ id: "n", label: crafted, name: crafted, dnsName: "", online: true, current: false }], countries: [], current: null, suggested: null, count: 1 },
-            taildrop: { waitingCount: 2, busWaiting: true, statusText: "2 files received", isOperator: true, canSave: true,
-                        saved: [{ name: crafted, savedAs: crafted, outcome: "saved" }], saveError: "", chooseForPopup: () => {}, save: () => {} }
+            taildrop: liveDrop
         });
         const popup = _popup.createObject(null, { client: live, _ready: true });
         assert(shown(find(popup, "tailscalePopupDisconnect")), "popup, connected: Disconnect");

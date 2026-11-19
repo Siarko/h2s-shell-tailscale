@@ -7,7 +7,8 @@ import Quickshell
 // device, or a save of waiting files), each of its files one process. Here: the files'
 // states, when a file counts as stalled, which queued files start (per-device pools, extra
 // slots, a limit across pools), what a file and a transfer offer and say, a transfer's
-// totals, when the bar popup splits into two panels, the per-file save script, its argv and
+// totals, what the bar popup shows of them (a device's line, the received part, whether it
+// splits into two panels, its files panel), the per-file save script, its argv and
 // its output lines. No I/O: TaildropClient.qml runs what these decide; suite
 // tests/TaildropTransferTest.qml.
 //
@@ -488,72 +489,219 @@ Singleton {
         return TaildropRules.sendError(result.code, result.stderr).message;
     }
 
-    // Whether a view still shows a send: running, or ended and not cleared in it ("page" or
-    // "popup"; the popup shows only the sends it started)
+    // Whether a view still shows a transfer: running, or ended and not cleared in it ("page"
+    // or "popup"). The popup shows only the sends it started, and every save (its received
+    // part has always shown the last save, wherever it was started)
     function shownIn(transfer, view) {
         if (!_isObject(transfer))
             return false;
-        if (view === "popup" && transfer.origin !== "popup")
+        if (view === "popup" && transfer.kind !== "save" && transfer.origin !== "popup")
             return false;
         if (transfer.checking === true || transferState(transfer) === "running")
             return true;
         return view === "popup" ? transfer.popupCleared !== true : transfer.pageCleared !== true;
     }
 
-    // An ended send no view shows any more: dropped from the list
+    // An ended transfer no view shows any more: dropped from the list
     function cleared(transfer) {
         return !shownIn(transfer, "page") && !shownIn(transfer, "popup");
     }
 
-    // The bar popup's row under a device reads a send as one object (TaildropRules.popupRow):
-    // the newest send the popup started to `deviceId` → { id, state: checking | sending | done
-    // | failed | cancelled, targetId, origin, popupCleared, message, files [{ path, name, ok,
-    // size, sent, outcome: sending | sent | failed | refused | not sent, problem }] }, null none.
-    // Files the check refused (`problem`) do not count against "done".
-    function popupSend(transfers, deviceId) {
-        const id = String(deviceId ?? "");
-        const transfer = _list(transfers).find(item => item.kind === "send" && item.origin === "popup" && String(item.targetId ?? "") === id) ?? null;
-        if (transfer === null || id === "")
-            return null;
-        const files = _files(transfer).filter(file => _isObject(file)).map(file => {
-            const problem = String(file.problem ?? "");
-            const state = String(file.state ?? "");
-            const outcome = problem !== "" ? "refused" : state === "sent" ? "sent" : state === "failed" ? "failed"
-                : state === "queued" || isActive(state) ? "sending" : "not sent";
-            return { path: String(file.path ?? ""), name: TaildropRules.displayName(file.name), ok: problem === "", size: Math.max(0, _number(file.size, 0)),
-                     sent: Math.max(0, _number(file.bytes, 0)), outcome: outcome, problem: problem };
-        });
-        const good = files.filter(file => file.ok);
-        const overall = transferState(transfer);
-        const state = transfer.checking === true ? "checking" : overall === "running" ? "sending" : overall === "cancelled" ? "cancelled"
-            : good.length > 0 && good.every(file => file.outcome === "sent") ? "done" : "failed";
-        const failedFile = _files(transfer).find(file => _isObject(file) && file.state === "failed" && String(file.problem ?? "") === "");
-        const message = state === "cancelled" ? (String(transfer.message ?? "") || "Cancelled")
-            : state === "failed" ? (String(transfer.message ?? "") || String(failedFile?.reason ?? "") || "Not sent") : "";
-        return { id: String(transfer.id), state: state, targetId: id, origin: "popup", popupCleared: transfer.popupCleared === true,
-                 message: message, files: files };
-    }
-
-    // popupSend for every device the popup sent to (TaildropRules.popupKept reads them)
-    function popupSends(transfers) {
-        const ids = [];
-        for (const transfer of _list(transfers))
-            if (transfer.kind === "send" && transfer.origin === "popup" && !ids.includes(String(transfer.targetId ?? "")))
-                ids.push(String(transfer.targetId ?? ""));
-        return ids.map(id => popupSend(transfers, id)).filter(send => send !== null);
-    }
-
     // ---- The bar popup ----
 
+    function _runningTransfer(transfer) {
+        return transfer.checking === true || transferState(transfer) === "running";
+    }
+
+    // The first stalled file among `group`'s transfers (oldest transfer first) → { key, name,
+    // text ("No progress for 3 min"), offers (fileOffers: Skip, "Send now" / "Fetch now") },
+    // null none. `options` as fileOffers' ({ now, stallMs, maxParallel, progressKnown })
+    function _firstStall(group, transfers, options) {
+        const ready = _list(transfers).filter(transfer => transfer.checking !== true);
+        for (const transfer of group.slice().reverse()) {
+            if (transfer.checking === true)
+                continue;
+            const known = progressReadable(transfer, options?.progressKnown);
+            const files = _files(transfer);
+            for (let i = 0; i < files.length; i++) {
+                if (stalledFor(files[i], options?.now, options?.stallMs, known) <= 0)
+                    continue;
+                const key = fileKey(transfer.id, i);
+                const row = fileRow(transfer, files[i], options?.now, options?.stallMs, known);
+                return { key: key, name: row.name, text: row.text, offers: fileOffers(ready, key, options) };
+            }
+        }
+        return null;
+    }
+
+    // The ids of the devices with a send the popup shows (TaildropRules.popupKept keeps them
+    // in its list past its cap), each once
+    function popupTargets(transfers) {
+        const ids = [];
+        for (const transfer of _list(transfers))
+            if (transfer.kind === "send" && shownIn(transfer, "popup") && !ids.includes(String(transfer.targetId ?? "")))
+                ids.push(String(transfer.targetId ?? ""));
+        return ids.filter(id => id !== "");
+    }
+
+    // The popup's sends to one device read as one (TaildropRules.popupRow makes its line of
+    // it): those running — a second send to the device queued behind the first counts with
+    // it — or, when none runs, those ended and not cleared there. → null none, or { targetId,
+    // state: checking | sending | done | failed | cancelled, message, known (false: a send's
+    // progress cannot be read now), files [{ path, name, ok, size, sent, outcome: sending |
+    // sent | failed | refused | not sent, problem }], cancelIds (what its Cancel stops: every
+    // running one), clearIds (what its "×" clears: every ended one shown), stall (_firstStall,
+    // while sending) }. Files the check refused (`problem`) do not count against "done".
+    function popupDevice(transfers, deviceId, options) {
+        const id = String(deviceId ?? "");
+        if (id === "")
+            return null;
+        const shown = _list(transfers).filter(transfer => transfer.kind === "send" && String(transfer.targetId ?? "") === id && shownIn(transfer, "popup"));
+        if (shown.length === 0)
+            return null;
+        const running = shown.filter(transfer => _runningTransfer(transfer));
+        const group = running.length > 0 ? running : shown;
+        const files = [];
+        for (const transfer of group.slice().reverse())
+            for (const file of _files(transfer).filter(item => _isObject(item))) {
+                const problem = String(file.problem ?? "");
+                const state = String(file.state ?? "");
+                const outcome = problem !== "" ? "refused" : state === "sent" ? "sent" : state === "failed" ? "failed"
+                    : state === "queued" || isActive(state) ? "sending" : "not sent";
+                files.push({ path: String(file.path ?? ""), name: TaildropRules.displayName(file.name), ok: problem === "",
+                             size: Math.max(0, _number(file.size, 0)), sent: Math.max(0, _number(file.bytes, 0)), outcome: outcome, problem: problem });
+            }
+        // How one ended send went: cancelled, done (every file that passed the check sent), failed
+        const ended = transfer => {
+            if (transferState(transfer) === "cancelled")
+                return "cancelled";
+            const good = _files(transfer).filter(file => _isObject(file) && String(file.problem ?? "") === "");
+            return good.length > 0 && good.every(file => file.state === "sent") ? "done" : "failed";
+        };
+        let state;
+        if (running.length > 0)
+            state = running.every(transfer => transfer.checking === true) ? "checking" : "sending";
+        else
+            state = group.some(transfer => ended(transfer) === "failed") ? "failed" : group.some(transfer => ended(transfer) === "cancelled") ? "cancelled" : "done";
+        let message = "";
+        if (state === "cancelled") {
+            message = String(group.find(transfer => ended(transfer) === "cancelled")?.message ?? "") || "Cancelled";
+        } else if (state === "failed") {
+            const failed = group.find(transfer => ended(transfer) === "failed");
+            const failedFile = _files(failed).find(file => _isObject(file) && file.state === "failed" && String(file.problem ?? "") === "");
+            message = String(failed?.message ?? "") || String(failedFile?.reason ?? "") || "Not sent";
+        }
+        return { targetId: id, state: state, message: message, known: options?.progressKnown !== false, files: files,
+                 cancelIds: running.map(transfer => String(transfer.id)),
+                 clearIds: shown.filter(transfer => !_runningTransfer(transfer)).map(transfer => String(transfer.id)),
+                 stall: state === "sending" ? _firstStall(running, transfers, options) : null };
+    }
+
+    // The popup's received part: its saves read as one line — those running, or, when none
+    // runs, those ended and not cleared there. → null none, or { kind: "saving" | "result",
+    // text ("Saving 2 of 5"; "Saved photo.jpg", "Saved 3 files", "Saved 2 of 3", why not),
+    // tone (normal | success | warning | muted), bar (null, or { kind, value } for the
+    // ProgressBar: the bytes so far while saving, -1 unknown; full in success when every file
+    // was saved, in danger when one failed), canCancel, cancelIds, canClear, clearIds, stall
+    // (_firstStall, while saving and the popup is one panel: not `options.split`) }
+    function popupSave(transfers, options) {
+        const shown = _list(transfers).filter(transfer => transfer.kind === "save" && shownIn(transfer, "popup"));
+        if (shown.length === 0)
+            return null;
+        const running = shown.filter(transfer => _runningTransfer(transfer));
+        const group = running.length > 0 ? running : shown;
+        const sum = { count: 0, ended: 0, saved: 0, failed: 0, cancelled: 0, skipped: 0, left: 0, bytes: 0, size: 0 };
+        let unknown = false;
+        for (const transfer of group) {
+            const count = totals(transfer);
+            for (const name of Object.keys(sum))
+                sum[name] += count[name];
+            unknown = unknown || count.fraction < 0;
+        }
+        const files = [];
+        for (const transfer of group.slice().reverse())
+            files.push(..._files(transfer).filter(file => _isObject(file)));
+        const clearIds = shown.filter(transfer => !_runningTransfer(transfer)).map(transfer => String(transfer.id));
+        if (running.length > 0) {
+            const fraction = unknown ? -1 : sum.size > 0 ? Math.max(0, Math.min(1, sum.bytes / sum.size)) : 0;
+            return { kind: "saving", text: sum.count === 1 ? "Saving 1 file" : "Saving " + Math.min(sum.count, sum.ended + 1) + " of " + sum.count,
+                     tone: "normal", bar: { kind: "normal", value: fraction }, canCancel: true, cancelIds: running.map(transfer => String(transfer.id)),
+                     canClear: false, clearIds: [], stall: options?.split === true ? null : _firstStall(running, transfers, options) };
+        }
+        let text;
+        let tone;
+        if (sum.count > 0 && sum.saved === sum.count) {
+            const only = files[0];
+            text = sum.count === 1 ? "Saved " + (TaildropRules.displayName(only.savedAs ?? "") || TaildropRules.displayName(only.name)) : "Saved " + sum.count + " files";
+            tone = "success";
+        } else if (sum.saved > 0) {
+            text = "Saved " + sum.saved + " of " + sum.count;
+            tone = sum.failed > 0 ? "warning" : "muted";
+        } else if (sum.failed > 0) {
+            const failed = files.find(file => file.state === "failed");
+            text = TaildropRules.displayName(failed?.reason ?? "") || TaildropRules.displayName(group[0].message ?? "") || "Not saved";
+            tone = "warning";
+        } else if (sum.cancelled + sum.skipped > 0) {
+            text = TaildropRules.displayName(group.find(transfer => String(transfer.message ?? "") !== "")?.message ?? "") || "Cancelled";
+            tone = "muted";
+        } else {
+            text = sum.left > 0 ? "Left waiting · name taken" : "Not saved";
+            tone = "muted";
+        }
+        return { kind: "result", text: text, tone: tone,
+                 bar: sum.failed > 0 ? { kind: "danger", value: 1 } : tone === "success" ? { kind: "success", value: 1 } : null,
+                 canCancel: false, cancelIds: [], canClear: true, clearIds: clearIds, stall: null };
+    }
+
     // Whether the bar popup shows its files in a second panel: more than 2 files in all in the
-    // transfers it shows — running, or ended and not cleared from the popup (`popupCleared`)
-    // — sends to every device and saves together
+    // transfers it shows (shownIn "popup": running, or ended and not cleared there) — sends
+    // to every device and saves together
     function popupSplit(transfers) {
         let count = 0;
         for (const transfer of _list(transfers))
-            if (transferState(transfer) === "running" || transfer.popupCleared !== true)
+            if (shownIn(transfer, "popup"))
                 count += _files(transfer).filter(file => _isObject(file)).length;
         return count > 2;
+    }
+
+    // The popup's files panel, keyed for its Repeater → { keys, byKey }: a header per device
+    // the popup sends to ("send:<device id>") and one "Received files" ("save") for the saves,
+    // each followed by its transfers' file keys (fileKey; newest transfer first, as the page).
+    // byKey[header] = { kind: "header", title (plain), offers [{ action: "cancel" | "clear",
+    // label, ids }] — Cancel stops every running transfer under it, Clear clears every ended
+    // one from the popup }; byKey[file] = { kind: "file", transferId, index }
+    function popupPanel(transfers) {
+        const groups = [];
+        const byGroup = {};
+        for (const transfer of _list(transfers)) {
+            if (!shownIn(transfer, "popup"))
+                continue;
+            const key = transfer.kind === "save" ? "save" : "send:" + String(transfer.targetId ?? "");
+            if (!byGroup[key]) {
+                byGroup[key] = { key: key, title: transfer.kind === "save" ? "Received files" : TaildropRules.displayName(transfer.targetName ?? ""), transfers: [] };
+                groups.push(byGroup[key]);
+            }
+            byGroup[key].transfers.push(transfer);
+        }
+        // The received files last, under the devices
+        const keys = [];
+        const byKey = {};
+        for (const group of groups.filter(item => item.key !== "save").concat(groups.filter(item => item.key === "save"))) {
+            const running = group.transfers.filter(transfer => _runningTransfer(transfer)).map(transfer => String(transfer.id));
+            const ended = group.transfers.filter(transfer => !_runningTransfer(transfer)).map(transfer => String(transfer.id));
+            keys.push(group.key);
+            byKey[group.key] = { kind: "header", title: group.title,
+                                 offers: running.length > 0 ? [{ action: "cancel", label: "Cancel", ids: running }] : [{ action: "clear", label: "Clear", ids: ended }] };
+            for (const transfer of group.transfers)
+                _files(transfer).forEach((file, index) => {
+                    if (!_isObject(file))
+                        return;
+                    const key = fileKey(transfer.id, index);
+                    keys.push(key);
+                    byKey[key] = { kind: "file", transferId: String(transfer.id), index: index };
+                });
+        }
+        return { keys: keys, byKey: byKey };
     }
 
     // ---- Saving one file ----

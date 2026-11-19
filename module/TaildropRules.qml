@@ -387,50 +387,61 @@ Singleton {
     }
 
     // The row under a device in the bar popup and what its buttons do. `choices` { <device
-    // id>: paths }: the files picked there per device, not sent yet; `send`: the device's
-    // newest send from the popup (TaildropTransferRules.popupSend; `popupCleared` once the
-    // popup's "×" cleared its result). → null (no row), or { kind, label, names,
-    // fraction, bar, text, tone, canSend, canCancel, canDrop }. `bar`: null (none), or { kind,
-    // value } for the public ProgressBar — a send running "normal", its share sent (-1 while
-    // checking or no size is known: of unknown length); sent "success", full; failed
-    // "danger", full (it ended, not sent); none for a choice or a send cancelled:
-    //   "sending"  this device's send from the popup runs: the bar, Cancel
-    //   "choice"   files picked for it: Send (a send to another device running or not: sends
-    //              to one device queue, to others run beside it), "×" drops them
-    //   "result"   its send from the popup ended (sent, failed and why, cancelled): "×" clears it
-    // A run outranks a choice; a choice outranks the last result.
-    function popupRow(choices, send, deviceId) {
+    // id>: paths }: the files picked there per device, not sent yet; `device`: the popup's
+    // sends to it read as one (TaildropTransferRules.popupDevice); `split`: the popup shows
+    // its files in a second panel. → null (no row), or { choice, state }, either null:
+    //   choice  the files picked for it, not sent yet: { label, names, canSend, canDrop } —
+    //           Send (sends to one device queue behind each other, to others run beside),
+    //           "×" drops them
+    //   state   its sends from the popup: { kind, label, names, fraction, bar, text, tone,
+    //           canCancel, cancelIds, canClear, clearIds, stall }
+    //     "sending"  one runs (a second queued behind it counts with it): the share sent over
+    //                all their files, the bar, Cancel (every one of them: cancelIds); while
+    //                one panel (not `split`), the first stalled file's line with Skip and
+    //                "Send now" (`stall`: { key, name, text, offers }); split, the files
+    //                panel shows it
+    //     "result"   they ended (sent, failed and why, cancelled): "×" clears them there
+    // `bar`: null (none), or { kind, value } for the public ProgressBar — running "normal",
+    // its share sent (-1 while checking, while no size is known or the progress cannot be
+    // read: of unknown length); sent "success", full; failed "danger", full; none when
+    // cancelled.
+    function popupRow(choices, device, deviceId, split) {
         const id = String(deviceId ?? "");
         if (id === "")
             return null;
-        const ours = _isObject(send) && send.origin === "popup" && String(send.targetId ?? "") === id;
-        const files = ours && Array.isArray(send.files) ? send.files.filter(file => _isObject(file)) : [];
         const names = list => list.map(item => typeof item === "string" ? displayName(baseName(item)) : String(item.name ?? "")).join(", ").slice(0, 300);
-        if (ours && (send.state === "checking" || send.state === "sending")) {
-            const totals = sendTotals(files);
-            const checking = send.state === "checking";
-            return { kind: "sending", label: filesLabel(files.map(file => file.path)), names: names(files), fraction: checking ? -1 : totals.fraction,
-                     bar: { kind: "normal", value: checking ? -1 : totals.fraction },
-                     text: checking ? "Checking…" : totals.fraction >= 0 ? Math.floor(totals.fraction * 100) + " %" : "Sending…",
-                     tone: "normal", canSend: false, canCancel: true, canDrop: false };
-        }
         const paths = popupPaths(choices, id);
-        if (paths.length > 0)
-            return { kind: "choice", label: filesLabel(paths), names: names(paths), fraction: -1, bar: null, text: "", tone: "normal",
-                     canSend: true, canCancel: false, canDrop: true };
-        if (!ours || send.popupCleared === true || !["done", "failed", "cancelled"].includes(send.state))
+        const choice = paths.length > 0 ? { label: filesLabel(paths), names: names(paths), canSend: true, canDrop: true } : null;
+        const state = _popupState(device, id, split === true, names);
+        return choice === null && state === null ? null : { choice: choice, state: state };
+    }
+
+    function _popupState(device, id, split, names) {
+        if (!_isObject(device) || String(device.targetId ?? "") !== id)
+            return null;
+        const files = Array.isArray(device.files) ? device.files.filter(file => _isObject(file)) : [];
+        const label = files.length === 1 ? String(files[0].name ?? "") : files.length > 1 ? files.length + " files" : "";
+        const ids = list => Array.isArray(list) ? list.map(item => String(item)) : [];
+        if (device.state === "checking" || device.state === "sending") {
+            const totals = sendTotals(files);
+            const fraction = device.state === "checking" || device.known === false ? -1 : totals.fraction;
+            return { kind: "sending", label: label, names: names(files), fraction: fraction, bar: { kind: "normal", value: fraction },
+                     text: device.state === "checking" ? "Checking…" : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
+                     tone: "normal", canCancel: true, cancelIds: ids(device.cancelIds), canClear: false, clearIds: [],
+                     stall: !split && _isObject(device.stall) ? device.stall : null };
+        }
+        if (!["done", "failed", "cancelled"].includes(device.state))
             return null;
         const good = files.filter(file => file.ok === true);
         const refused = files.filter(file => file.ok !== true && String(file.problem ?? "") !== "");
-        const message = String(send.message ?? "");
-        const text = send.state === "done" ? (refused.length > 0 ? "Sent " + good.length + " of " + files.length : "Sent")
-            : send.state === "cancelled" ? (message || "Cancelled")
+        const message = String(device.message ?? "");
+        const text = device.state === "done" ? (refused.length > 0 ? "Sent " + good.length + " of " + files.length : "Sent")
+            : device.state === "cancelled" ? (message || "Cancelled")
             : [message || "Not sent", good.length === 0 && refused.length === 1 ? String(refused[0].problem) : ""].filter(part => part !== "").join(" · ");
-        return { kind: "result", label: files.length > 0 ? filesLabel(files.map(file => file.path)) : "", names: names(files),
-                 fraction: send.state === "done" ? 1 : -1, text: text,
-                 bar: send.state === "done" ? { kind: "success", value: 1 } : send.state === "failed" ? { kind: "danger", value: 1 } : null,
-                 tone: send.state === "done" ? "success" : send.state === "failed" ? "warning" : "muted",
-                 canSend: false, canCancel: false, canDrop: true };
+        return { kind: "result", label: label, names: names(files), fraction: device.state === "done" ? 1 : -1, text: text,
+                 bar: device.state === "done" ? { kind: "success", value: 1 } : device.state === "failed" ? { kind: "danger", value: 1 } : null,
+                 tone: device.state === "done" ? "success" : device.state === "failed" ? "warning" : "muted",
+                 canCancel: false, cancelIds: [], canClear: true, clearIds: ids(device.clearIds), stall: null };
     }
 
     // The files picked in the popup for one device ([] none)
@@ -440,9 +451,8 @@ Singleton {
     }
 
     // The devices the popup keeps in its list past its cap: those with files picked, a note,
-    // or a send the popup started (running, or its result not cleared there). `sends`: one
-    // send or a list of them (TaildropTransferRules.popupSends)
-    function popupKept(choices, notes, sends) {
+    // or a send the popup shows (`sendTargets`: their ids, TaildropTransferRules.popupTargets)
+    function popupKept(choices, notes, sendTargets) {
         const kept = [];
         const add = id => {
             if (id !== "" && !kept.includes(id))
@@ -454,10 +464,8 @@ Singleton {
         for (const id of Object.keys(_isObject(notes) ? notes : {}))
             if (String(notes[id] ?? "") !== "")
                 add(id);
-        for (const send of Array.isArray(sends) ? sends : [sends])
-            if (_isObject(send) && send.origin === "popup" && send.state !== ""
-                    && (send.state === "checking" || send.state === "sending" || send.popupCleared !== true))
-                add(String(send.targetId ?? ""));
+        for (const id of Array.isArray(sendTargets) ? sendTargets : [])
+            add(String(id ?? ""));
         return kept;
     }
 

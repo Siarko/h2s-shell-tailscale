@@ -79,68 +79,6 @@ ColumnLayout {
         color: Api.theme.textSecondary
     }
 
-    // A file's row (TaildropTransferRules.fileRow or incomingRow): its name, its text, its
-    // buttons (each label with its action: fileOffers), then its bar
-    component FileRow: ColumnLayout {
-        id: _fileRow
-        property var row: null
-        property var offers: []
-        // Its key in root._byKey; "" for a file still coming in (no buttons)
-        property string fileKey: ""
-        Layout.fillWidth: true
-        spacing: 2
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 6
-            Line {
-                objectName: "taildropFileName"
-                elide: Text.ElideMiddle
-                wrapMode: Text.NoWrap
-                text: _fileRow.row?.name ?? ""
-                color: Api.theme.textPrimary
-            }
-            Line {
-                objectName: "taildropFileState"
-                Layout.fillWidth: false
-                Layout.maximumWidth: root.width * 0.5
-                elide: Text.ElideRight
-                wrapMode: Text.NoWrap
-                text: _fileRow.row?.text ?? ""
-                color: _fileRow.row?.bar?.kind === "danger" ? Api.theme.warning
-                    : _fileRow.row?.bar?.kind === "success" ? Api.theme.success
-                    : _fileRow.row?.bar === null ? Api.theme.textMuted : Api.theme.textSecondary
-            }
-            Repeater {
-                model: ScriptModel {
-                    values: _fileRow.offers.map(offer => offer.action)
-                }
-                SmallButton {
-                    required property string modelData
-                    objectName: modelData === "skip" ? "taildropSkip" : "taildropNow"
-                    size: "xs"
-                    label: _fileRow.offers.find(offer => offer.action === modelData)?.label ?? ""
-                    onClicked: {
-                        const place = TaildropTransferRules.parseKey(_fileRow.fileKey);
-                        if (place === null)
-                            return;
-                        if (modelData === "skip")
-                            root.taildrop.skipFile(place.transferId, place.index);
-                        else
-                            root.taildrop.nowFile(place.transferId, place.index);
-                    }
-                }
-            }
-        }
-        ProgressBar {
-            objectName: "taildropFileBar"
-            visible: _fileRow.row?.bar != null
-            Layout.fillWidth: true
-            kind: _fileRow.row?.bar?.kind ?? "normal"
-            value: _fileRow.row?.bar?.value ?? 0
-        }
-    }
-
     // A transfer's title line, or one of its files' rows, by its key in root._byKey
     component TransferItem: ColumnLayout {
         id: _item
@@ -196,8 +134,10 @@ ColumnLayout {
                 }
             }
         }
-        FileRow {
+        TaildropFileRow {
             visible: _item.file !== null
+            taildrop: root.taildrop
+            textMaxWidth: root.width * 0.5
             fileKey: _item.modelData
             row: _item.file !== null ? TaildropTransferRules.fileRow(_item.transfer, _item.file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
             offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._ready, _item.modelData, root._offerOptions) : []
@@ -411,9 +351,10 @@ ColumnLayout {
         model: ScriptModel {
             values: Object.keys(root._incomingByName)
         }
-        FileRow {
+        TaildropFileRow {
             required property string modelData
             objectName: "taildropIncoming"
+            textMaxWidth: root.width * 0.5
             row: TaildropTransferRules.incomingRow(root._incomingByName[modelData] ?? null)
         }
     }

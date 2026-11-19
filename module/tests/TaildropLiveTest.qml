@@ -195,8 +195,9 @@ TestCase {
     function savesIdle(s) {
         return !drop(s).saving;
     }
+    // The popup's sends to a device read as one (TaildropTransferRules.popupDevice), null none
     function popSend(s, deviceId) {
-        return TaildropTransferRules.popupSend(drop(s).transfers, deviceId);
+        return TaildropTransferRules.popupDevice(drop(s).transfers, deviceId);
     }
 
     // The page's Taildrop section on the scenario's client, and a file's row there by its name
@@ -1010,14 +1011,14 @@ TestCase {
             assertEqual(inRow(row, "taildropPopupSend").tooltip, "one.bin, two.bin", "… the names on the Send button's tooltip");
             inRow(row, "taildropPopupSend").clicked();
             same(drop(pop).popupChoices[peer] ?? [], [], "Send: the choice became the send");
-            assertEqual(popSend(pop, peer)?.origin, "popup", "… the popup's send");
+            same([drop(pop).transfers[0]?.origin, popSend(pop, peer) !== null], ["popup", true], "… the popup's send");
         });
         then(pop, "the bar moves", () => {
-            const fraction = sendRowOf(pop, peer)?.row?.fraction ?? -1;
+            const fraction = sendRowOf(pop, peer)?.row?.state?.fraction ?? -1;
             return popSend(pop, peer)?.state === "sending" && fraction > 0 && fraction < 1;
         }, () => {
             const row = sendRowOf(pop, peer);
-            assertEqual(row.row.kind, "sending", "while it runs: the send's row");
+            assertEqual(row.row.state.kind, "sending", "while it runs: the send's line");
             assert(shown(inRow(row, "taildropPopupProgress")), "… the progress bar");
             assert(/^\d+ %$/.test(inRow(row, "taildropPopupState").text), "… the share sent: " + inRow(row, "taildropPopupState").text);
             assert(shown(inRow(row, "taildropPopupCancel")), "… Cancel");
@@ -1028,12 +1029,12 @@ TestCase {
         });
         then(pop, "sent", () => popSend(pop, peer)?.state === "done", () => {
             const row = sendRowOf(pop, peer);
-            same([row.row.kind, inRow(row, "taildropPopupState").text], ["result", "Sent"], "the row says sent");
+            same([row.row.state.kind, inRow(row, "taildropPopupState").text], ["result", "Sent"], "the row says sent");
             same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind, inRow(row, "taildropPopupProgress").value], [true, "success", 1],
                  "… the bar full, in the success colour");
-            assert(shown(inRow(row, "taildropPopupDrop")) && !shown(inRow(row, "taildropPopupCancel")), "… \"×\" to clear it, no Cancel");
+            assert(shown(inRow(row, "taildropPopupClear")) && !shown(inRow(row, "taildropPopupCancel")), "… \"×\" to clear it, no Cancel");
             assertEqual(pop.module.settingsOpened, 0, "… the settings window never opened");
-            inRow(row, "taildropPopupDrop").clicked();
+            inRow(row, "taildropPopupClear").clicked();
             assert(!shown(sendRowOf(pop, peer)), "\"×\": the row gone");
             // The received-files folder through the chooser
             pop.calls = chooserCalls().length;
@@ -1061,7 +1062,7 @@ TestCase {
         then(popCancel, "sending", () => popSend(popCancel, peer)?.state === "sending" && shown(inRow(sendRowOf(popCancel, peer), "taildropPopupCancel")), () => {
             inRow(sendRowOf(popCancel, peer), "taildropPopupCancel").clicked();
             const row = sendRowOf(popCancel, peer);
-            same([row.row.kind, inRow(row, "taildropPopupState").text], ["result", "Cancelled"], "Cancel: the row says cancelled");
+            same([row.row.state.kind, inRow(row, "taildropPopupState").text], ["result", "Cancelled"], "Cancel: the row says cancelled");
             assert(!shown(inRow(row, "taildropPopupProgress")), "… no bar");
         });
         const popFail = scenario("popup-fail", { env: Object.assign({ TS_FAKE_SEND_FAIL: "1" }, operator), setup: [operatorPrefs, "printf 'abc' > \"$1/files/a.txt\""] });
@@ -1072,14 +1073,15 @@ TestCase {
         then(popFail, "nothing to send", () => popSend(popFail, peer)?.state === "failed", () => {
             const row = sendRowOf(popFail, peer);
             assertEqual(inRow(row, "taildropPopupState").text, "Nothing to send · Not found", "a missing file: the row says why");
-            assertEqual(inRow(row, "taildropPopupFiles").text, "missing.txt", "… naming it");
+            assertEqual(inRow(row, "taildropPopupSent").text, "missing.txt", "… naming it");
             drop(popFail).popupChoices = { [peer]: [popFail.dir + "/files/a.txt"] };
-            assertEqual(sendRowOf(popFail, peer).row.kind, "choice", "a new choice replaces the result");
+            same([sendRowOf(popFail, peer).row.choice?.label, sendRowOf(popFail, peer).row.state?.kind], ["a.txt", "result"], "a new choice shows beside the result");
             inRow(sendRowOf(popFail, peer), "taildropPopupSend").clicked();
         });
         then(popFail, "failed", () => popSend(popFail, peer)?.state === "failed" && popSend(popFail, peer).files.some(file => file.ok), () => {
             const row = sendRowOf(popFail, peer);
-            assertEqual(row.row.tone, "warning", "the daemon's failure: in the warning colour");
+            assertEqual(row.row.state.tone, "warning", "the daemon's failure: in the warning colour");
+            assertEqual(drop(popFail).transfers.filter(transfer => TaildropTransferRules.shownIn(transfer, "popup")).length, 1, "… the earlier result gave way to it in the popup");
             same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind], [true, "danger"], "… the bar in the danger colour");
             assert(inRow(row, "taildropPopupState").text !== "" && inRow(row, "taildropPopupState").text !== "Sent", "… with its reason: " + inRow(row, "taildropPopupState").text);
         });

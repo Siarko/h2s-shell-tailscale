@@ -3,19 +3,24 @@ import QtQuick.Layouts
 import qs.api
 
 // The row under a device in the bar popup (TaildropRules.popupRow): the files picked for it
-// with Send and "×", then the send's progress bar with Cancel, then how it ended with "×"; and
-// under it why its chooser did not open, with "×". Everything it does is TaildropClient's.
-// Public elements only (the bar: ProgressBar, module API 1.31).
+// with Send and "×"; the popup's sends to it on one line (what they are, how they go, Cancel
+// or "×", one bar; while the popup is one panel, a stalled file's line with Skip and "Send
+// now": TaildropPopupState); under it why its chooser did not open, with "×". Everything it
+// does is TaildropClient's. Public elements only.
 ColumnLayout {
     id: root
 
     // TaildropClient (or what a test gives) and the device's id
     property var taildrop: null
     property string deviceId: ""
+    // The popup shows its files in a second panel: the files' own lines are there
+    property bool split: false
 
-    // The device's newest send from the popup (TaildropTransferRules.popupSend), null none
-    readonly property var send: TaildropTransferRules.popupSend(taildrop?.transfers ?? [], deviceId)
-    readonly property var row: TaildropRules.popupRow(taildrop?.popupChoices ?? null, send, deviceId)
+    // The popup's sends to the device read as one (TaildropTransferRules.popupDevice), null none
+    readonly property var device: TaildropTransferRules.popupDevice(taildrop?.transfers ?? [], deviceId, {
+        now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel, progressKnown: taildrop?.progressKnown
+    })
+    readonly property var row: TaildropRules.popupRow(taildrop?.popupChoices ?? null, device, deviceId, split)
     readonly property string note: String(taildrop?.popupNotes?.[deviceId] ?? "")
 
     // Api.theme names no spacing: it follows the small type (never a user's padding setting)
@@ -33,68 +38,46 @@ ColumnLayout {
         color: Api.theme.textSecondary
     }
 
+    // The files picked, not sent yet
     RowLayout {
-        visible: root.row !== null
+        visible: (root.row?.choice ?? null) !== null
         Layout.fillWidth: true
         spacing: root._gap
         Line {
             objectName: "taildropPopupFiles"
             Layout.fillWidth: true
             elide: Text.ElideMiddle
-            text: root.row?.label ?? ""
+            text: root.row?.choice?.label ?? ""
             color: Api.theme.textPrimary
-        }
-        Line {
-            objectName: "taildropPopupState"
-            visible: text !== ""
-            Layout.maximumWidth: root.width * 0.6
-            text: root.row?.text ?? ""
-            color: root.row?.tone === "success" ? Api.theme.success : root.row?.tone === "warning" ? Api.theme.warning
-                : root.row?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
         }
         SmallButton {
             objectName: "taildropPopupSend"
-            visible: root.row?.kind === "choice"
             label: "Send"
             kind: "primary"
             size: "xs"
-            tooltip: root.row?.names ?? ""
-            available: root.row?.canSend === true
+            tooltip: root.row?.choice?.names ?? ""
+            available: root.row?.choice?.canSend === true
             onClicked: root.taildrop.sendChoice(root.deviceId)
         }
         SmallButton {
-            objectName: "taildropPopupCancel"
-            visible: root.row?.canCancel === true
-            label: "Cancel"
-            size: "xs"
-            onClicked: root.taildrop.cancelTransfer(root.send?.id ?? "")
-        }
-        SmallButton {
             objectName: "taildropPopupDrop"
-            visible: root.row?.canDrop === true
+            visible: root.row?.choice?.canDrop === true
             label: "×"
             size: "xs"
-            tooltip: root.row?.kind === "choice" ? "Drop" : "Clear"
-            onClicked: {
-                if (root.row?.kind === "choice")
-                    root.taildrop.dropChoice(root.deviceId);
-                else
-                    root.taildrop.dismissPopupSend(root.deviceId);
-            }
+            tooltip: "Drop"
+            onClicked: root.taildrop.dropChoice(root.deviceId)
         }
     }
 
-    // The send's bytes so far over all its files (of unknown length while no size is known),
-    // then how it ended (TaildropRules.popupRow's bar)
-    ProgressBar {
-        objectName: "taildropPopupProgress"
-        visible: root.row?.bar != null
+    // The sends to it
+    TaildropPopupState {
+        objectName: "taildropPopupSends"
         Layout.fillWidth: true
-        kind: root.row?.bar?.kind ?? "normal"
-        value: root.row?.bar?.value ?? 0
+        taildrop: root.taildrop
+        line: root.row?.state ?? null
     }
 
-    // Why the chooser did not open (another one open, an error); the send's own refusal
+    // Why the chooser did not open (another one open, an error)
     RowLayout {
         visible: root.note !== ""
         Layout.fillWidth: true

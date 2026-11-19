@@ -268,18 +268,92 @@ TestCase {
     }
 
     function popup() {
-        assert(!rules.popupSplit([send("t1", "laptop", [file("a", "running"), file("b", "queued")])]), "2 files: one panel");
-        assert(rules.popupSplit([send("t3", "d3", [file("a", "running")]), send("t2", "d2", [file("a", "running")]), send("t1", "d1", [file("a", "running")])]),
+        const mine = (id, targetId, files, extra) => send(id, targetId, files, Object.assign({ origin: "popup" }, extra ?? {}));
+        assert(!rules.popupSplit([mine("t1", "laptop", [file("a", "running"), file("b", "queued")])]), "2 files: one panel");
+        assert(rules.popupSplit([mine("t3", "d3", [file("a", "running")]), mine("t2", "d2", [file("a", "running")]), mine("t1", "d1", [file("a", "running")])]),
                "one file each to three devices: two panels");
-        assert(!rules.popupSplit([send("t3", "d3", [file("a", "sent")], { popupCleared: true }), send("t2", "d2", [file("a", "running")]),
-                                  send("t1", "d1", [file("a", "sent")])]), "a transfer cleared from the popup is not counted");
-        assert(rules.popupSplit([send("t3", "d3", [file("a", "sent")]), send("t2", "d2", [file("a", "running")]), send("t1", "d1", [file("a", "sent")])]),
+        assert(!rules.popupSplit([mine("t3", "d3", [file("a", "sent")], { popupCleared: true }), mine("t2", "d2", [file("a", "running")]),
+                                  mine("t1", "d1", [file("a", "sent")])]), "a transfer cleared from the popup is not counted");
+        assert(rules.popupSplit([mine("t3", "d3", [file("a", "sent")]), mine("t2", "d2", [file("a", "running")]), mine("t1", "d1", [file("a", "sent")])]),
                "ended, not cleared: counted");
-        assert(rules.popupSplit([send("t3", "d3", [file("a", "running")], { popupCleared: true }), send("t2", "d2", [file("a", "running")]),
-                                 send("t1", "d1", [file("a", "queued")])]), "a running one counts even when an earlier result was cleared");
-        assert(rules.popupSplit([save("s1", [file("w1", "running"), file("w2", "queued")]), send("t1", "laptop", [file("a", "running")])]),
-               "a running save counted with the sends");
+        assert(rules.popupSplit([mine("t3", "d3", [file("a", "running")], { popupCleared: true }), mine("t2", "d2", [file("a", "running")]),
+                                 mine("t1", "d1", [file("a", "queued")])]), "a running one counts even when an earlier result was cleared");
+        assert(rules.popupSplit([save("s1", [file("w1", "running"), file("w2", "queued")], { origin: "page" }), mine("t1", "laptop", [file("a", "running")])]),
+               "a running save counted with the sends, wherever it was started");
+        assert(!rules.popupSplit([send("t2", "d2", [file("a", "running"), file("b", "queued")], { origin: "page" }), mine("t1", "d1", [file("a", "running")])]),
+               "the page's sends: not the popup's, not counted");
         assert(!rules.popupSplit([]) && !rules.popupSplit(null), "nothing: one panel");
+
+        // The popup's sends to one device, read as one
+        const options = { now: suite.now, stallMs: 2 * suite.minute, maxParallel: 4, progressKnown: true };
+        same(rules.popupDevice([], "p1", options), null, "no send: nothing");
+        same(rules.popupDevice([send("t1", "p1", [file("a", "running")], { origin: "page" })], "p1", options), null, "the page's send: not the popup's");
+        const first = mine("t1", "p1", [file("a", "running", { bytes: 400 })]);
+        const queued = mine("t2", "p1", [file("b", "queued"), file("c", "queued")]);
+        const both = rules.popupDevice([queued, first], "p1", options);
+        same([both.state, both.files.map(item => item.name), both.cancelIds, both.clearIds], ["sending", ["a", "b", "c"], ["t2", "t1"], []],
+             "a second send queued behind the first: both on the device's line, oldest files first; Cancel stops both");
+        same(both.files[0], { path: "/home/user/a", name: "a", ok: true, size: 1000, sent: 400, outcome: "sending", problem: "" }, "… a running file, its bytes");
+        same(rules.popupDevice([mine("t1", "p1", [file("a", "queued")], { checking: true })], "p1", options).state, "checking", "checking");
+        same(rules.popupDevice([queued, first], "p1", Object.assign({}, options, { progressKnown: false })).known, false, "the progress cannot be read: said");
+        const done = mine("t0", "p1", [file("z", "sent")]);
+        const withOld = rules.popupDevice([first, done], "p1", options);
+        same([withOld.files.map(item => item.name), withOld.clearIds], [["a"], ["t0"]], "while one runs: only the running ones on the line; the ended one waits for its \"×\"");
+        const device = (files, extra) => rules.popupDevice([mine("t1", "p1", files, extra)], "p1", options);
+        same(device([file("a", "sent"), file("b", "failed", { problem: "Link", reason: "Link" })]).state, "done", "a file the check refused does not make it failed");
+        same([device([file("a", "failed", { reason: "Device can't receive files" })]).state, device([file("a", "failed", { reason: "Device can't receive files" })]).message],
+             ["failed", "Device can't receive files"], "failed, with the file's reason");
+        same(device([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }).message, "Nothing to send", "… nothing passed the check");
+        same([device([file("a", "cancelled")]).state, device([file("a", "cancelled")]).message, device([file("a", "skipped"), file("b", "cancelled")]).files.map(item => item.outcome)],
+             ["cancelled", "Cancelled", ["not sent", "not sent"]], "cancelled; skipped and cancelled files not sent");
+        same(rules.popupDevice([mine("t2", "p1", [file("b", "sent")]), mine("t1", "p1", [file("a", "failed", { reason: "Gone" })])], "p1", options).state, "failed",
+             "two ended: one failed, the line says failed");
+        const stalled = mine("t1", "p1", [file("a", "running", { bytes: 10, progressAt: suite.now - 3 * suite.minute }), file("b", "queued")]);
+        same(rules.popupDevice([stalled], "p1", options).stall, { key: "t1/0", name: "a", text: "No progress for 3 min",
+                                                                  offers: [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }] },
+             "a stalled file: its line with Skip and \"Send now\"");
+        same(rules.popupDevice([stalled], "p1", Object.assign({}, options, { progressKnown: false })).stall, null, "… not while its progress cannot be read");
+        same(rules.popupDevice([mine("t1", "p1", [file("a", "running")])], "p1", options).stall, null, "moving: no stall line");
+        same(rules.popupTargets([mine("t3", "p2", [file("c", "sent")]), mine("t2", "p1", [file("b", "queued")]), mine("t1", "p1", [file("a", "sent")]),
+                                 send("t0", "p3", [file("d", "sent")], { origin: "page" }), mine("tx", "p4", [file("e", "sent")], { popupCleared: true })]),
+             ["p2", "p1"], "the devices with a send the popup shows, each once");
+
+        // The received part
+        same(rules.popupSave([], options), null, "no save: no line");
+        const saving = save("s1", [file("w1", "saved", { savedAs: "w1" }), file("w2", "running", { bytes: 500 }), file("w3", "queued"), file("w4", "queued"), file("w5", "queued")],
+                            { origin: "page" });
+        const part = rules.popupSave([saving], options);
+        same([part.kind, part.text, part.bar, part.canCancel, part.cancelIds, part.canClear], ["saving", "Saving 2 of 5", { kind: "normal", value: 0.3 }, true, ["s1"], false],
+             "a save running: \"Saving 2 of 5\", the bytes so far, Cancel");
+        same(rules.popupSave([save("s1", [file("w1", "running", { size: -1 })])], options).text, "Saving 1 file", "one file: \"Saving 1 file\"");
+        same(rules.popupSave([save("s1", [file("w1", "running", { size: -1 })])], options).bar, { kind: "normal", value: -1 }, "… no size known: a bar of unknown length");
+        const stuck = save("s1", [file("w1", "running", { progressAt: suite.now - 2 * suite.minute }), file("w2", "queued")]);
+        same(rules.popupSave([stuck], options).stall, { key: "s1/0", name: "w1", text: "No progress for 2 min",
+                                                       offers: [{ action: "skip", label: "Skip" }, { action: "now", label: "Fetch now" }] },
+             "a stalled save: Skip and \"Fetch now\"");
+        same(rules.popupSave([stuck], Object.assign({}, options, { split: true })).stall, null, "… two panels: in the files panel instead");
+        const result = (files, extra) => rules.popupSave([save("s1", files, extra)], options);
+        same([result([file("w1", "saved", { savedAs: "w1 (1)" })]).text, result([file("w1", "saved", { savedAs: "w1 (1)" })]).tone, result([file("w1", "saved")]).bar],
+             ["Saved w1 (1)", "success", { kind: "success", value: 1 }], "one saved: under its new name, the bar full");
+        same(result([file("w1", "saved"), file("w2", "saved")]).text, "Saved 2 files", "all saved: counted");
+        same([result([file("w1", "saved"), file("w2", "failed", { reason: "Disk full" })]).text, result([file("w1", "saved"), file("w2", "failed")]).bar],
+             ["Saved 1 of 2", { kind: "danger", value: 1 }], "one failed: \"Saved 1 of 2\", the bar in danger");
+        same(result([file("w1", "failed", { reason: "Disk full" })]).text, "Disk full", "none saved: why");
+        same([result([file("w1", "cancelled")], { message: "Stopped: logged out" }).text, result([file("w1", "skipped")]).text], ["Stopped: logged out", "Cancelled"],
+             "cancelled: the stop's words");
+        same(result([file("w1", "left")]).text, "Left waiting · name taken", "left waiting");
+        same([result([file("w1", "saved")]).canClear, result([file("w1", "saved")]).clearIds], [true, ["s1"]], "ended: \"×\" clears it from the popup");
+        same(rules.popupSave([save("s1", [file("w1", "saved")], { popupCleared: true })], options), null, "cleared there: gone from the popup");
+
+        // The files panel: a header per device, "Received files" last, the rows by key
+        const panel = rules.popupPanel([save("s2", [file("w1", "running")]), mine("t3", "p2", [file("x", "sent")], { targetName: "<b>desk</b>" }), queued, first,
+                                        send("t0", "p9", [file("p", "running")], { origin: "page" })]);
+        same(panel.keys, ["send:p2", "t3/0", "send:p1", "t2/0", "t2/1", "t1/0", "save", "s2/0"], "headers, each with its files (newest transfer first); the page's send not in it");
+        same([panel.byKey["send:p2"].title, panel.byKey["save"].title], ["<b>desk</b>", "Received files"], "a header names its device (shown as plain text)");
+        same(panel.byKey["send:p1"].offers, [{ action: "cancel", label: "Cancel", ids: ["t2", "t1"] }], "… Cancel stops every running send to it");
+        same(panel.byKey["send:p2"].offers, [{ action: "clear", label: "Clear", ids: ["t3"] }], "… Clear once they ended");
+        same(panel.byKey["t2/1"], { kind: "file", transferId: "t2", index: 1 }, "a row's key names its transfer and file");
+        same(rules.popupPanel(null), { keys: [], byKey: {} }, "nothing: empty");
     }
 
     function sending() {
@@ -386,22 +460,10 @@ TestCase {
         assert(rules.cleared(Object.assign({}, ended, { origin: "page", pageCleared: true })), "… cleared on the page: gone");
         assert(rules.shownIn(send("t1", "laptop", [file("a", "running")], { origin: "popup", popupCleared: true, pageCleared: true }), "popup"),
                "a running send always shows");
-
-        const popupSend = (files, extra) => rules.popupSend([send("t1", "p1", files, Object.assign({ origin: "popup" }, extra ?? {}))], "p1");
-        same(popupSend([file("a", "queued")], { checking: true }).state, "checking", "the popup's view: checking");
-        same(popupSend([file("a", "running", { bytes: 400 })]).files[0], { path: "/home/user/a", name: "a", ok: true, size: 1000, sent: 400, outcome: "sending", problem: "" },
-             "… a running file, its bytes");
-        same(popupSend([file("a", "sent"), file("b", "failed", { problem: "Link", reason: "Link" })]).state, "done", "… a file the check refused does not make it failed");
-        same([popupSend([file("a", "failed", { reason: "Device can't receive files" })]).state, popupSend([file("a", "failed", { reason: "Device can't receive files" })]).message],
-             ["failed", "Device can't receive files"], "… failed, with the file's reason");
-        same(popupSend([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }).message, "Nothing to send", "… nothing passed the check");
-        same([popupSend([file("a", "cancelled")]).state, popupSend([file("a", "skipped"), file("b", "cancelled")]).files.map(item => item.outcome)],
-             ["cancelled", ["not sent", "not sent"]], "… cancelled; skipped and cancelled files not sent");
-        same(rules.popupSend([send("t1", "p1", [file("a", "sent")], { origin: "page" })], "p1"), null, "the page's send: not the popup's");
-        same(rules.popupSend([send("t2", "p1", [file("b", "queued")], { origin: "popup" }), send("t1", "p1", [file("a", "sent")], { origin: "popup" })], "p1").id, "t2",
-             "the newest send to the device");
-        same(rules.popupSends([send("t3", "p2", [file("c", "sent")], { origin: "popup" }), send("t2", "p1", [file("b", "queued")], { origin: "popup" }),
-                               send("t1", "p1", [file("a", "sent")], { origin: "popup" })]).map(item => item.id), ["t3", "t2"], "one per device");
+        const saved = save("s1", [file("w", "saved")], { origin: "page" });
+        assert(rules.shownIn(saved, "popup") && rules.shownIn(saved, "page"), "a save from the page: in both views (the popup's received part)");
+        assert(!rules.cleared(Object.assign({}, saved, { pageCleared: true })) && rules.cleared(Object.assign({}, saved, { pageCleared: true, popupCleared: true })),
+               "… gone once cleared in both");
     }
 
     function saveArgv() {

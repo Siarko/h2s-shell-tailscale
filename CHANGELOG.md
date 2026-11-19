@@ -32,6 +32,7 @@ Needs h2s-shell with module API 1.32.
 - Taildrop saves: each received file on its own, with progress on the page and no time limit; Disconnect and other changes no longer wait for a save. A file with no progress shows "No progress for N min" with Skip (it stays waiting) and "Fetch now". Logging out or switching accounts stops the saves; Save is off while it runs.
 - Taildrop on the page: sends and saves in one list of transfers, a title with Cancel or Clear per transfer, a row per file with its bar, its state, Skip and "Send now" / "Fetch now"; files still coming in as rows too. The page's Cancel and Clear for all sends and its lines of saved files are gone.
 - Taildrop on the page: several devices at once — the device buttons turn on and off, Send says "Send to laptop" or "Send to 3 devices", one transfer per device with the same files.
+- Taildrop in the bar popup: with more than 2 files in its transfers, a second panel beside the first, as the calendar's, with a header per device and a row per file, and "Received files"; with fewer, the lines under the devices and the received files show a stalled file with Skip and "Send now" / "Fetch now". The saves show "Saving 2 of 5" with a bar. A second send to a device shows on its line, and Cancel stops both; "Send file…" works while a send to the device runs.
 - Serve and Funnel: share local ports over HTTPS or TCP, Funnel per share, remove, stop all.
 - HTTPS certificate for this device's MagicDNS name.
 - Tailnet lock status.

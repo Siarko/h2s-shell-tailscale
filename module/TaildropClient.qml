@@ -23,7 +23,7 @@ import qs.api
 // stopped by time. Cancel stops a transfer; Disconnect, logout, an account switch and the
 // module going away stop all. Files come from the shell's chooser (module.chooseFiles): the
 // page's list (`chosen`, also pasted or dropped paths) or the bar popup's choices, one per
-// device (`popupChoices`), each sent from the row under its device, which shows that send.
+// device (`popupChoices`), each sent from the row under its device, which shows its sends.
 // The page and the popup each clear an ended transfer for themselves (pageCleared,
 // popupCleared).
 //
@@ -187,7 +187,7 @@ QtObject {
     property var popupChoices: ({})
     property var popupNotes: ({})
     // The device ids the popup keeps in its list past its cap
-    readonly property var popupKept: TaildropRules.popupKept(popupChoices, popupNotes, TaildropTransferRules.popupSends(transfers))
+    readonly property var popupKept: TaildropRules.popupKept(popupChoices, popupNotes, TaildropTransferRules.popupTargets(transfers))
     // The page's note for the received-files folder's chooser
     property string folderNote: ""
     // The chooser this client asked for and the shell opened (one for the whole shell), null
@@ -243,16 +243,12 @@ QtObject {
     }
 
     // The popup's "Send file…": the files for this device, kept for its row's Send (beside
-    // other devices' choices). Not while this device's send from the popup runs. Nothing
-    // chosen: the choice it had stays; why nothing opened shows under the device
+    // other devices' choices, and beside a send to it that runs: the next one queues behind
+    // it). Nothing chosen: the choice it had stays; why nothing opened shows under the device
     function chooseForPopup(deviceId) {
         const id = String(deviceId ?? "");
         if (id === "" || !running)
             return false;
-        if (["checking", "sending"].includes(TaildropTransferRules.popupSend(transfers, id)?.state)) {
-            _setPopupNote(id, "A send to this device is running");
-            return false;
-        }
         _setPopupNote(id, "");
         return _choose({ mode: "openMany", title: "Files to send" }, result => {
             _setPopupNote(id, TaildropRules.chooserNote(result));
@@ -278,7 +274,8 @@ QtObject {
     }
 
     // The popup row's Send: the device's choice becomes a send (queued behind a send to the
-    // same device, beside sends to others); the row then shows its progress and result
+    // same device, beside sends to others); the row then shows its progress and result. The
+    // device's last result in the popup gives way to it (cleared there; the page keeps it)
     function sendChoice(deviceId) {
         const id = String(deviceId ?? "");
         const paths = TaildropRules.popupPaths(popupChoices, id);
@@ -286,14 +283,16 @@ QtObject {
             return false;
         const request = { targetIds: [id], paths: paths.slice(), origin: "popup" };
         dropChoice(id);
+        dismissPopupSend(id);
         return sendFiles(request);
     }
 
-    // The popup row's "×" on a result: cleared there only (the page keeps showing it)
+    // The popup row's "×" on a result: every ended send to the device cleared there only (the
+    // page keeps showing them)
     function dismissPopupSend(deviceId) {
-        const send = TaildropTransferRules.popupSend(transfers, deviceId);
-        if (send !== null)
-            dismissTransfer(send.id, "popup");
+        const device = TaildropTransferRules.popupDevice(transfers, deviceId);
+        for (const id of device?.clearIds ?? [])
+            dismissTransfer(id, "popup");
     }
 
     // The choice pruned (TaildropTransferRules.keptTargets); written only when it changes

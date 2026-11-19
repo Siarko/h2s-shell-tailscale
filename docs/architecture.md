@@ -52,7 +52,10 @@ module/
   SharingSection.qml           exit node and route offers, forwarding, web interface, More
   SshSection.qml               SSH server
   Taildrop{Rules,Client,Section}.qml     Taildrop
-  TaildropSendRow.qml          the popup's row under a device: files chosen, Send, progress
+  TaildropSendRow.qml          the popup's row under a device: files chosen, Send, its sends' line
+  TaildropPopupState.qml       the popup's one line for a device's sends or the saves
+  TaildropFilesPanel.qml       the popup's second panel: a header per device, its file rows
+  TaildropFileRow.qml          a file's row, on the page and in the files panel
   TaildropTransferRules.qml    transfers: file states, stalls, scheduling, offers, a file's save
   Serve{Rules,Client,Section}.qml        serve and Funnel
   Cert{Rules,Client,Section}.qml         certificates

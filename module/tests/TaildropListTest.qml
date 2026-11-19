@@ -9,10 +9,11 @@ import ".."
 // client with its transfer and file; files still coming in as rows without buttons; a row
 // keeps its identity when transfers come and go around it (the model is keys); names from
 // other people's devices as plain text; the device pills as toggles, Send's label and the
-// devices it sends to from one rule.
+// devices it sends to from one rule. Then the bar popup on transfers (popup()): one panel or
+// two, the files panel's headers and rows, the rows under the devices.
 TestCase {
     id: suite
-    suiteName: "tailscale: Taildrop's list of transfers on the page"
+    suiteName: "tailscale: Taildrop's transfers on the page and in the popup"
 
     readonly property string crafted: "<b>x</b><img src=\"http://example.invalid/\">"
     readonly property real now: 1800000000000
@@ -21,6 +22,11 @@ TestCase {
     property Component _section: Component {
         TaildropSection {
             width: 600
+        }
+    }
+    property Component _popup: Component {
+        TailscalePopup {
+            width: implicitWidth
         }
     }
 
@@ -257,6 +263,135 @@ TestCase {
              ["To laptop · 1 file", "To phone · 1 file", "To tablet · 1 file"], "three transfers from one Send: a title each");
 
         section.destroy();
+        fake.destroy();
+        popup();
+    }
+
+    // A client with what the bar popup reads; its taildrop as taildropOf's
+    function popupClient() {
+        return Qt.createQmlObject("import QtQuick\nQtObject { property string cli: \"present\"; property bool busy: false; property bool canChange: true; "
+            + "property string operation: \"\"; property string authUrl: \"\"; property var view: ({ phase: \"running\", exitNode: null, attention: null }); "
+            + "property var entry: ({ state: \"activated\", status: \"Tailnet only\", attention: null }); property var currentAccount: ({ loginName: \"\", tailnet: \"\" }); "
+            + "property var device: null; property var exitNodes: ({ own: [], countries: [], current: null, suggested: null, count: 0 }); "
+            + "property var devices: []; property var taildrop: null }", suite, "popupClient");
+    }
+
+    // The bar popup on transfers: one panel with 2 files or fewer (the rows under the device,
+    // the stall line with Skip and "Send now"), two with more (the device rows only their
+    // one-line state, the files panel with a header per device and its rows), back to one when
+    // a transfer is cleared; the files panel's rows keep their identity; names as plain text;
+    // the popup at its widest still fits a 1366-px screen.
+    function popup() {
+        const calls = [];
+        const fake = popupClient();
+        const device = (id, name) => ({ id: id, name: name, online: true, ipv4: "100.64.0.9", canReceiveFiles: true });
+        fake.devices = [device("p-laptop", "laptop"), device("p-phone", "phone"), device("p-desk", "desk")];
+        const popupExtra = extra => Object.assign({ popupChoices: {}, popupNotes: {}, popupKept: [], statusText: "", waitingCount: 0,
+                                                    chooseForPopup: () => true, sendChoice: () => true, dropChoice: () => {}, dropPopupNote: () => {},
+                                                    save: () => true }, extra ?? {});
+        const mine = (id, targetName, files, extra) => send(id, targetName, files, Object.assign({ origin: "popup" }, extra ?? {}));
+        const stalled = file("a.txt", "running", { bytes: 400, progressAt: suite.now - 3 * suite.minute });
+
+        // --- 2 files to one device: one panel, the line under the device ---
+        fake.taildrop = taildropOf(calls, [mine("send-2", "laptop", [file("b.txt", "queued")]), mine("send-1", "laptop", [stalled])], popupExtra());
+        const view = _popup.createObject(null, { client: fake, _ready: true });
+        const sendRow = id => findAll(view, "tailscalePopupSendRow").find(row => row.deviceId === id) ?? null;
+        const inside = (item, name) => findAll(item, name).filter(found => shown(found));
+        const panelShown = () => shown(findAll(view, "taildropFilesPanel")[0]);
+        const mainWidth = Api.theme.popupWidth("tailscale", 320);
+        same([view.split, panelShown(), view.implicitWidth], [false, false, mainWidth], "2 files: one panel, the popup's own width");
+        const laptop = sendRow("p-laptop");
+        same([inside(laptop, "taildropPopupSent")[0]?.text, inside(laptop, "taildropPopupState")[0]?.text, inside(laptop, "taildropPopupCancel").length],
+             ["2 files", "20 %", 1], "… under the device: both sends on one line (the second queued behind the first is there), the share, Cancel");
+        same(inside(laptop, "taildropPopupStall")[0]?.text, "a.txt · No progress for 3 min", "… the stalled file's line");
+        same(inside(laptop, "taildropPopupSkip").concat(inside(laptop, "taildropPopupNow")).map(button => button.label), ["Skip", "Send now"], "… with Skip and \"Send now\"");
+        calls.length = 0;
+        inside(laptop, "taildropPopupSkip")[0].clicked();
+        inside(laptop, "taildropPopupNow")[0].clicked();
+        inside(laptop, "taildropPopupCancel")[0].clicked();
+        same(calls, [["skip", "send-1", 0], ["now", "send-1", 0], ["cancel", "send-2"], ["cancel", "send-1"]],
+             "Skip and \"Send now\" on the stalled file; Cancel stops both sends to the device");
+        same([sendRow("p-phone").visible, sendRow("p-desk").visible], [false, false], "… nothing under the other devices");
+
+        // The received part: "Saving 1 of 2", its bar, a stalled file's "Fetch now"
+        fake.taildrop = taildropOf(calls, [save("save-1", [file("g.bin", "running", { progressAt: suite.now - 2 * suite.minute }), file("h.bin", "queued")])],
+                                   popupExtra({ waitingCount: 1, statusText: "1 file received" }));
+        const saved = findAll(view, "tailscalePopupSaved")[0];
+        same([view.split, inside(saved, "taildropPopupState")[0]?.text, shown(findAll(saved, "taildropPopupProgress")[0]), inside(saved, "taildropPopupCancel").length],
+             [false, "Saving 1 of 2", true, 1], "a save of 2 files: one panel, \"Saving 1 of 2\", the bar, Cancel");
+        same(inside(saved, "taildropPopupStall")[0]?.text, "g.bin · No progress for 2 min", "… a stalled file's line");
+        same(inside(saved, "taildropPopupSkip").concat(inside(saved, "taildropPopupNow")).map(button => button.label), ["Skip", "Fetch now"], "… Skip and \"Fetch now\"");
+        fake.taildrop = taildropOf(calls, [save("save-1", [file("f.bin", "saved"), file("g.bin", "saved", { savedAs: "g (1).bin" })])], popupExtra());
+        calls.length = 0;
+        same([inside(saved, "taildropPopupState")[0]?.text, inside(saved, "taildropPopupClear").length], ["Saved 2 files", 1], "… ended: how it went, \"×\"");
+        inside(saved, "taildropPopupClear")[0].clicked();
+        same(calls, [["clear", "save-1", "popup"]], "… which clears it from the popup");
+
+        // --- one file each to three devices: two panels ---
+        const three = [mine("send-5", "desk", [file("c.txt", "queued")]), mine("send-4", "phone", [file("b.txt", "running", { bytes: 100 })]),
+                       mine("send-3", "laptop", [stalled])];
+        fake.taildrop = taildropOf(calls, three, popupExtra());
+        const filesWidth = Api.theme.popupWidth("tailscaleTransfers", 300);
+        same([view.split, panelShown()], [true, true], "one file each to three devices: two panels");
+        assert(view.implicitWidth >= mainWidth + 1 + filesWidth, "… the popup as wide as both and the rule (" + view.implicitWidth + ")");
+        const panel = findAll(view, "taildropFilesPanel")[0];
+        const titles = () => inside(panel, "taildropPanelTitle").map(text => text.text);
+        same(titles(), ["desk", "phone", "laptop"], "… a header per device");
+        const panelItem = key => findAll(panel, "taildropPanelItem").find(item => item.modelData === key && shown(item)) ?? null;
+        same(findAll(panel, "taildropPanelItem").filter(item => shown(item)).map(item => item.modelData),
+             ["send:p-desk", "send-5/0", "send:p-phone", "send-4/0", "send:p-laptop", "send-3/0"], "… each with its file's row under it");
+        same([findAll(panelItem("send-3/0"), "taildropFileState")[0].text, inside(panelItem("send-3/0"), "taildropSkip").length, inside(panelItem("send-3/0"), "taildropNow").length],
+             ["No progress for 3 min", 1, 0], "… the stalled file's row: its line and Skip (nothing waits behind it for \"Send now\")");
+        const laptopSplit = sendRow("p-laptop");
+        same([inside(laptopSplit, "taildropPopupSent")[0]?.text, inside(laptopSplit, "taildropPopupState")[0]?.text, inside(laptopSplit, "taildropPopupStall").length,
+              inside(laptopSplit, "taildropPopupSkip").length],
+             ["a.txt", "40 %", 0, 0], "the device rows show only their one-line state: no stall line, no Skip");
+        calls.length = 0;
+        inside(panelItem("send:p-phone"), "taildropPanelCancel")[0].clicked();
+        inside(panelItem("send-3/0"), "taildropSkip")[0].clicked();
+        same(calls, [["cancel", "send-4"], ["skip", "send-3", 0]], "a header's Cancel stops its device's sends; a row's Skip its file");
+
+        // The files panel's rows keep their identity (keys) while the transfers are read anew
+        const before = [panelItem("send:p-laptop"), panelItem("send-3/0"), panelItem("send-4/0")];
+        const moved = three.map(transfer => Object.assign({}, transfer, { files: transfer.files.map(item => Object.assign({}, item, { bytes: item.bytes + 50 })) }));
+        fake.taildrop = taildropOf(calls, [mine("send-6", "laptop", [file("d.txt", "queued")])].concat(moved), popupExtra());
+        assert(panelItem("send:p-laptop") === before[0] && panelItem("send-3/0") === before[1] && panelItem("send-4/0") === before[2],
+               "the transfers read anew, one more added: the same rows (delegates)");
+        same(findAll(panelItem("send-4/0"), "taildropFileState")[0].text, "15 %", "… showing their file's news");
+        same(findAll(panel, "taildropPanelItem").filter(item => shown(item)).map(item => item.modelData).slice(0, 3), ["send:p-laptop", "send-6/0", "send-3/0"],
+             "… the new send under its device's header");
+
+        // A transfer cleared: back to one panel
+        fake.taildrop = taildropOf(calls, [mine("send-5", "desk", [file("c.txt", "sent")], { popupCleared: true }), mine("send-4", "phone", [file("b.txt", "sent")]),
+                                           mine("send-3", "laptop", [file("a.txt", "running")])], popupExtra());
+        same([view.split, panelShown(), view.implicitWidth], [false, false, mainWidth], "a transfer cleared from the popup: 2 files left, back to one panel");
+        same(inside(sendRow("p-phone"), "taildropPopupState")[0]?.text, "Sent", "… the rows under the devices again");
+
+        // The widest popup still fits a small screen: at 1366 px it takes at most half
+        fake.taildrop = taildropOf(calls, three, popupExtra());
+        assert(view.implicitWidth <= 1366 / 2, "two panels: " + view.implicitWidth + " px, at most half of a 1366-px screen");
+
+        // Names from other people's devices: plain text in both panels
+        fake.devices = [device("p-" + crafted, crafted)];
+        fake.taildrop = taildropOf(calls, [mine("send-7", crafted, [file(crafted, "running", { bytes: 10 })]), mine("send-8", "phone", [file("x.txt", "queued")]),
+                                           mine("send-9", "desk", [file("y.txt", "queued")])], popupExtra());
+        const texts = [];
+        const walk = node => {
+            if (!node)
+                return;
+            if (node instanceof Text && shown(node) && String(node.text).indexOf("<img") >= 0)
+                texts.push(node);
+            for (const child of node.children ?? [])
+                walk(child);
+        };
+        walk(panel);
+        assert(texts.length >= 2, "the crafted device and file names in the files panel: header and row (" + texts.length + ")");
+        walk(sendRow("p-" + crafted));
+        assert(texts.length >= 3, "… and the file's name on its device's line (" + texts.length + ")");
+        for (const text of texts)
+            assert(text.textFormat === Text.PlainText && text.text.indexOf(crafted) >= 0, "… as plain text, kept literally: " + String(text.text).slice(0, 60));
+
+        view.destroy();
         fake.destroy();
     }
 }
