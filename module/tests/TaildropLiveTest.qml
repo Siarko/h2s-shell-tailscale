@@ -441,6 +441,24 @@ TestCase {
             assertEqual(checks.length - pills.checksBefore, 1, "the `find -P` check ran once for both devices");
             same(checks[checks.length - 1].slice(0, 4), ["find", "-P", pills.dir + "/files/a.txt", pills.dir + "/files/b.txt"], "… over the files chosen");
         });
+        then(pills, "the choice kept to the devices there", () => pills.client.status !== null, () => {
+            drop(pills).targetIds = ["nPEER4CNTRL", "nPEER10CNTRL", "nPEER2CNTRL", "gone"];
+            same(drop(pills).targetIds.slice().sort(), ["nPEER10CNTRL", "nPEER4CNTRL"], "an offline device and one not in the tailnet never kept");
+            // peer10 leaves the tailnet, then comes back
+            const before = pills.client.status;
+            pills.client.status = Object.assign({}, before, { peers: before.peers.filter(peer => peer.id !== "nPEER10CNTRL") });
+            same(drop(pills).targetIds, ["nPEER4CNTRL"], "a device gone from the tailnet drops out of the choice");
+            assertEqual(drop(pills).sendButton.label, "Send to " + drop(pills).targets.find(target => target.id === "nPEER4CNTRL").name, "… and out of Send's label");
+            pills.client.status = before;
+            assert(drop(pills).targets.some(target => target.id === "nPEER10CNTRL" && target.available), "… back again");
+            same(drop(pills).targetIds, ["nPEER4CNTRL"], "… not picked again by itself");
+            drop(pills).toggleTarget("nPEER10CNTRL");
+            assert(pills.client.logout(), "log out");
+            same(drop(pills).targetIds, [], "an account change drops the choice (another account's devices)");
+        });
+        then(pills, "logged out", () => !pills.client.busy && pills.client.operation === "", () => {
+            same(drop(pills).targetIds, [], "… it stays dropped");
+        });
         logs(pills, "after both", () => {
             for (const name of ["a.txt", "b.txt"])
                 for (const address of ["100.64.0.4", "100.64.0.10"])
@@ -567,9 +585,10 @@ TestCase {
                                               setup: [operatorPrefs, "printf 'x' > \"$1/files/a.txt\""] });
         then(refused, "devices read", () => busReady(refused) && refused.client.canChange && drop(refused).targets.length > 0, () => {
             drop(refused).targetIds = ["nPEER2CNTRL"];
-            drop(refused).addPaths(refused.dir + "/files/a.txt");
-            assert(!drop(refused).sendFiles(), "an offline device: not started");
+            same(drop(refused).targetIds, [], "an offline device cannot be picked on the page");
+            assert(!drop(refused).sendFiles({ targetIds: ["nPEER2CNTRL"], paths: [refused.dir + "/files/a.txt"], origin: "ipc" }), "… nor sent to by IPC: not started");
             assertEqual(drop(refused).sendError, "Device is offline", "… said so");
+            drop(refused).addPaths(refused.dir + "/files/a.txt");
             drop(refused).targetIds = ["nPEER4CNTRL"];
             assert(drop(refused).sendFiles(), "send to peer4");
             assertEqual(drop(refused).sendError, "", "… the refusal gone");

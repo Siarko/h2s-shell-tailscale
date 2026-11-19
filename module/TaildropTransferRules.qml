@@ -438,6 +438,16 @@ Singleton {
         return _list(targets).filter(target => target.available === true && ids.includes(String(target.id ?? "")));
     }
 
+    // The choice the client keeps (`targetIds`), each time the targets, the choice or the
+    // client's operation change → ids: only the picked devices still there and available —
+    // one offline or gone drops out and does not come back by itself — and none while the
+    // account changes (another account's devices)
+    function keptTargets(targets, pickedIds, operation) {
+        if (accountOperations.includes(operation))
+            return [];
+        return pickedTargets(targets, pickedIds).map(target => String(target.id));
+    }
+
     // A pill's click → the new choice: the device added or taken out (an unavailable or
     // unknown one never added); what dropped out of the choice stays out
     function toggleTarget(targets, pickedIds, id) {

@@ -144,6 +144,8 @@ QtObject {
     // The page's choice of devices (its pills); a device gone or unavailable drops out
     // (TaildropTransferRules.pickedTargets). Its Send, label and devices: `sendButton`
     property var targetIds: []
+    onTargetsChanged: _keepTargets()
+    onTargetIdsChanged: _keepTargets()
     readonly property var sendButton: TaildropTransferRules.sendButton(targets, targetIds, chosen.length)
     property var chosen: []
     property var inputProblems: []
@@ -294,6 +296,13 @@ QtObject {
             dismissTransfer(send.id, "popup");
     }
 
+    // The choice pruned (TaildropTransferRules.keptTargets); written only when it changes
+    function _keepTargets() {
+        const kept = TaildropTransferRules.keptTargets(targets, targetIds, client?.operation ?? "");
+        if (JSON.stringify(kept) !== JSON.stringify(targetIds))
+            targetIds = kept;
+    }
+
     // A pill on the page: the device added to the choice or taken out of it
     function toggleTarget(deviceId) {
         targetIds = TaildropTransferRules.toggleTarget(targets, targetIds, deviceId);
@@ -382,10 +391,6 @@ QtObject {
         if (!canSend)
             return refuse("Needs the operator");
         const devices = wantedIds.filter((id, index) => id !== "" && wantedIds.indexOf(id) === index).map(id => targets.find(item => item.id === id) ?? null);
-        // The page's choice holds only available devices: one picked and now offline says so
-        const offlinePicked = !request && targetIds.some(id => targets.some(item => item.id === String(id) && !item.available));
-        if (devices.length === 0 && offlinePicked)
-            return refuse("Device is offline");
         if (devices.length === 0 || devices.some(device => device === null))
             return refuse("Choose a device");
         if (devices.some(device => !device.available))
@@ -648,9 +653,11 @@ QtObject {
         function onOperationChanged() {
             if (["disconnect", "logout", "account", "login", "addAccount"].includes(root.client.operation))
                 root._stopSends("Stopped: disconnected");
-            // The popup's choices name another account's devices; the inbox is another's: the
-            // saves stop at once (before the change's own command starts) and the waiting list
-            // is forgotten, read again when the change is over
+            // The page's devices and the popup's choices name another account's devices: both
+            // dropped (the page's by keptTargets); the inbox is another's: the saves stop at
+            // once (before the change's own command starts) and the waiting list is forgotten,
+            // read again when the change is over
+            root._keepTargets();
             if (TaildropTransferRules.accountOperations.includes(root.client.operation)) {
                 root._dropPopupChoices();
                 root._accountChanging = true;

@@ -51,6 +51,14 @@ ColumnLayout {
                 map[String(item.name)] = item;
         return map;
     }
+    // The devices that can receive, by id, and their ids in order (the pills' model)
+    readonly property var _targetsById: {
+        const map = {};
+        for (const target of taildrop?.targets ?? [])
+            map[String(target.id)] = target;
+        return map;
+    }
+    readonly property var _targetIds: (taildrop?.targets ?? []).map(target => String(target.id)).filter((id, index, all) => all.indexOf(id) === index)
     // Send's label and the devices it sends to: one decision (TaildropTransferRules.sendButton)
     readonly property var _sendButton: taildrop?.sendButton ?? TaildropTransferRules.sendButton([], [], 0)
     // What fileOffers is asked with: the transfers past their check, the clock, the limits
@@ -237,21 +245,23 @@ ColumnLayout {
         visible: root._connected && root._operator && (root.taildrop?.targets.length ?? 0) > 0
         Layout.fillWidth: true
         spacing: 6
+        // The model is the devices' ids (strings); each pill looks its device up by id, so a
+        // pill keeps its device while the list is read again
         Repeater {
             model: ScriptModel {
-                values: root.taildrop?.targets ?? []
-                objectProp: "id"
+                values: root._targetIds
             }
             Pill {
-                required property var modelData
+                required property string modelData
+                readonly property var device: root._targetsById[modelData] ?? null
                 objectName: "taildropTarget"
                 size: "s"
-                label: modelData.name + (modelData.note !== "" ? " · " + modelData.note : "")
+                label: device === null ? "" : device.name + (device.note !== "" ? " · " + device.note : "")
                 // A toggle: several devices may be picked, one transfer each
-                picked: root._sendButton.targetIds.includes(modelData.id)
-                enabled: modelData.available
-                opacity: modelData.available ? 1 : 0.5
-                onClicked: root.taildrop.toggleTarget(modelData.id)
+                picked: root._sendButton.targetIds.includes(modelData)
+                enabled: device?.available === true
+                opacity: enabled ? 1 : 0.5
+                onClicked: root.taildrop.toggleTarget(modelData)
             }
         }
     }

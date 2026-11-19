@@ -242,6 +242,13 @@ TestCase {
         sendButton().clicked();
         same(calls, [["send"]], "… one click, one request for all three: the client sends the files chosen once to sendButton's devices");
         same(fake.taildrop.sendButton.targetIds, ["p1", "p2", "p3"], "… which are the three the label counts");
+        // The pills' model is the devices' ids: a read that rebuilds every device keeps each pill
+        const pillsBefore = pills();
+        const reread = devices.map(device => Object.assign({}, device, device.id === "p3" ? { available: false, note: "offline" } : {}));
+        fake.taildrop = taildropOf(calls, [], { targets: reread, targetIds: ["p1"], chosen: chosenOnce, sendButton: TaildropTransferRules.sendButton(reread, ["p1"], 2) });
+        assert(pills().every((pill, index) => pill === pillsBefore[index]), "the devices read again (new objects): the same pills");
+        same(pills().map(pill => [pill.label, pill.picked, pill.enabled]),
+             [["laptop", true, true], ["phone", false, true], ["tablet · offline", false, false], ["desk · offline", false, false]], "… showing each its own device's news");
         fake.taildrop = pickedState(["p1", "p4"]);
         same([sendButton().label, pills().map(pill => pill.picked)], ["Send to laptop", [true, false, false, false]], "an unavailable device drops out of the label and the pills");
         fake.taildrop = taildropOf(calls, [send("send-7", "laptop", [file("a.txt", "queued")]), send("send-8", "phone", [file("a.txt", "queued")]),

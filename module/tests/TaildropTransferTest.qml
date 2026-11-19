@@ -338,6 +338,15 @@ TestCase {
         same(rules.sendButton(devices, ["p1", "p2"], 0), { label: "Send to 2 devices", available: false, targetIds: ["p1", "p2"] },
              "… nothing chosen (they moved into the transfers): off");
         same(rules.sendButton(null, ["p1"], 2), { label: "Send", available: false, targetIds: [] }, "… no targets read: off");
+        same(rules.keptTargets(devices, ["p1", "p2"], ""), ["p1", "p2"], "the choice kept: the devices there and available");
+        same(rules.keptTargets(devices, ["p2", "p4", "gone", "p1"], ""), ["p1", "p2"], "… one offline and one gone from the tailnet drop out");
+        const phoneOffline = devices.map(device => device.id === "p2" ? Object.assign({}, device, { available: false }) : device);
+        const kept = rules.keptTargets(phoneOffline, ["p1", "p2"], "");
+        same([kept, rules.keptTargets(devices, kept, ""), rules.sendButton(devices, kept, 2).label], [["p1"], ["p1"], "Send to laptop"],
+             "… the phone offline drops out and stays out when it is back: nothing sent to it unasked");
+        for (const operation of rules.accountOperations)
+            same(rules.keptTargets(devices, ["p1", "p2"], operation), [], "… none while the account changes: " + operation);
+        same(rules.keptTargets(devices, ["p1"], "disconnect"), ["p1"], "… a Disconnect keeps it (the same account's devices)");
         same(rules.toggleTarget(devices, ["p1"], "p3"), ["p1", "p3"], "a pill: added");
         same(rules.toggleTarget(devices, ["p1", "p3"], "p1"), ["p3"], "… taken out");
         same(rules.toggleTarget(devices, ["p1"], "p4"), ["p1"], "… an unavailable one never added");
