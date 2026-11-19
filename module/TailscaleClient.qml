@@ -36,7 +36,8 @@ import qs.api
 // RUNNING: every command — the reads, the changes, the stream — goes through the shell's
 // command runner (module API 1.8, `runner`), by its program's absolute path, with a time limit
 // (TailscaleRules.runLimits, the limits in TailscaleRules.timeLimits; a suite may shorten them
-// with `timeLimits`; the stream and Taildrop's sends and saves have none). A run the client stops waiting for (stopped, an
+// with `timeLimits`; the stream and Taildrop's sends and saves have none, and end with the shell:
+// the runner's endWithShell, module API 1.33). A run the client stops waiting for (stopped, an
 // operation given up) is cancelled, and its answer never reaches the code that started it.
 // A read that times out marks the state stale (the entry: "Not answering — state unknown")
 // and is retried with a backoff (readRetryMinMs, doubling to readRetryMaxMs).
@@ -435,15 +436,19 @@ QtObject {
     // answer; runError says "too-long") — never for a run that was cancelled, nor for one
     // started before the client stopped (its answer can still come after the stop: one the
     // runner had refused, or could not start): nobody waits for it any more.
-    // `onOutput(text)`: each line of both streams, with its line break, as it comes. → the
-    // runner's handle ({ running, cancel() })
-    function _run(argv, limitMs, done, onOutput) {
+    // `onOutput(text)`: each line of both streams, with its line break, as it comes.
+    // `options` { endWithShell, outputAfterCancel } (module API 1.33, both false unless given):
+    // the run dies with the shell (for a run without a limit, which would outlive a crashed
+    // or restarted shell); onOutput still gets the lines printed after a cancel (for a run
+    // whose last line matters even when stopped). → the runner's handle ({ running, cancel() })
+    function _run(argv, limitMs, done, onOutput, options) {
         const limits = TailscaleRules.runLimits(limitMs);
         const stopsAtStart = _stops;
         return runner.start(argv, {
             timeoutMs: limits.ok ? limits.timeoutMs : TailscaleRules.timeLimits.read * 1000, killAfterMs: limits.killAfterMs,
             environment: Object.assign({}, environment ?? {}),
             maxOutputBytes: TailscaleRules.maxAnswerChars,
+            endWithShell: options?.endWithShell === true, outputAfterCancel: options?.outputAfterCancel === true,
             onStdout: onOutput ?? null, onStderr: onOutput ?? null,
             done: result => {
                 if (result.cancelled === true || _stops !== stopsAtStart)
@@ -722,8 +727,9 @@ QtObject {
     // The stream's run (the runner's handle), null while none runs
     property var _streamRun: null
 
-    // The stream: the runner without a time limit, its lines read as they come; when it ends,
-    // _streamEnded (unless it was stopped: _stopStream, the client stopping)
+    // The stream: the runner without a time limit (ending with the shell), its lines read as
+    // they come; when it ends, _streamEnded (unless it was stopped: _stopStream, the client
+    // stopping)
     function _startStream() {
         if (!running || cli !== "present" || _streamRun !== null || curlPath === "")
             return;
@@ -735,7 +741,7 @@ QtObject {
         streamStarts++;
         let run = null;
         run = runner.start(argv, {
-            timeoutMs: 0, environment: Object.assign({}, environment ?? {}), keepOutput: false,
+            timeoutMs: 0, environment: Object.assign({}, environment ?? {}), keepOutput: false, endWithShell: true,
             onStdout: text => {
                 if (_streamRun === run)
                     _onBusText(text);

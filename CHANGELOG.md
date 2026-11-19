@@ -4,7 +4,7 @@ Current version: 0.6.0 (`module/module.json`).
 
 ## Unreleased
 
-Needs h2s-shell with module API 1.32.
+Needs h2s-shell with module API 1.33.
 
 ### Added
 
@@ -78,6 +78,8 @@ Needs h2s-shell with module API 1.32.
 - Sizes, times ("5 min ago") and addresses use the shell's helpers; the state follows the shell's minute clock, and an exit node's offline grace ends on time.
 - "Send file…" in the bar popup stays in the popup: the shell's file chooser, then a row under the device with the files, Send and "×", then the shell's progress bar with Cancel and the result (the bar sliding while no size is known, full in the success colour when sent, in the danger colour when the send failed). Each device keeps its own files. The settings window no longer opens.
 - Taildrop's files and its folder for received files are chosen in the shell's file chooser instead of the module's own dialogs.
+- Taildrop's sends and saves and the event stream end with the shell: a crashed or restarted shell leaves none running.
+- A Taildrop file stopped (Skip, Cancel, logging out) after it was already moved into the folder shows "Saved", not "Skipped".
 - The exit node per network is set on the network's own card (Settings → System → Network, a saved Wi-Fi or Ethernet network, opened): "Tailscale exit node". While the network routes through an exit node (a node or "Automatic", not "No exit node"), the card's name line shows the exit-node mark, with the choice in the shell's tooltip. The table on the Tailscale page is gone. Choices made before are kept.
 - A choice in the exit node chooser is for now, once Tailscale made the change (not when it failed or the password prompt was dismissed): it wins over the networks' choices until "Default", a wake from sleep or a restart, and the network's choice then applies again; with no network's choice up, no exit node is used. The chooser shows "Default" while a choice is for now, with what it brings back, and its header says "for now" or "for <network>" (only while that network's exit node is still the one in use).
 - Exit node names from other devices show on one line: line breaks and invisible direction marks are dropped.

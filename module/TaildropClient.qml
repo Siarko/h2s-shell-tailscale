@@ -443,7 +443,7 @@ QtObject {
     }
 
     // One file: a send's `tailscale file cp -- <path> <IPv4>:` or a save's script, as the user,
-    // without a time limit
+    // without a time limit, ending with the shell (a crashed or restarted shell leaves none)
     function _startFile(key) {
         const place = TaildropTransferRules.parseKey(key);
         const transfer = place ? _transfer(place.transferId) : null;
@@ -463,7 +463,7 @@ QtObject {
         }
         const startedAt = Date.now();
         _changeFile(transfer.id, place.index, { state: "running", token: token, bytes: 0, progressAt: startedAt, runStartedAt: startedAt, busId: "" });
-        const handle = client._run(client._tailscaleArgv(command), 0, result => _fileEnded(transfer.id, place.index, token, result));
+        const handle = client._run(client._tailscaleArgv(command), 0, result => _fileEnded(transfer.id, place.index, token, result), null, { endWithShell: true });
         _runs[key] = { token: token, handle: handle };
         _applyProgress();
     }
@@ -855,9 +855,11 @@ QtObject {
         return true;
     }
 
-    // One waiting file: the save script as the user, without a time limit. Its lines come as
-    // they are written: progress moves the file, the outcome ends it at once (so a Skip that
-    // comes after it changes nothing)
+    // One waiting file: the save script as the user, without a time limit, ending with the
+    // shell. Its lines come as they are written: progress moves the file, the outcome ends it
+    // at once (so a Skip that comes after it changes nothing). They still come after a stop
+    // (Skip, Cancel, logout): the script reports a rename it made, and that "saved" wins over
+    // the stop (TaildropTransferRules.answerCounts); any other late line is dropped there
     function _startSave(transfer, index, key) {
         const file = transfer.files[index];
         const token = ++_fileToken;
@@ -881,7 +883,7 @@ QtObject {
                 _saveOutcome(id, index, token, line);
             else if (line?.kind === "error")
                 _saveFolderError(id, index, token, line.error);
-        });
+        }, { endWithShell: true, outputAfterCancel: true });
         _runs[key] = { token: token, handle: handle };
     }
 

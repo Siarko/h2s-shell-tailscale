@@ -18,7 +18,8 @@ import "liveSuites.js" as LiveSuites
 // operator up; saves per file outside the change lock: progress from the script's lines, a
 // file that does not move (the page's stall line, Skip leaving it waiting and auto-save
 // leaving it alone, the staging folder gone; "Fetch now"), Disconnect and Connect while a
-// save holds, logout stopping it, a script killed outright taking its fetch with it — and the
+// save holds, logout stopping it, a script killed outright taking its fetch with it, a Skip
+// after the rename still "Saved"; the unlimited runs ending with the shell — and the
 // bar popup's send: the shell's chooser (answered through the test kit:
 // closed, locked, one file, two), the row under the device, Send, the progress bar from the
 // bus, sent, cancelled, failed, never the settings window; the received-files folder through
@@ -51,14 +52,18 @@ TestCase {
         ScenarioHandle {}
     }
     // A runner handed to a scenario's client (TailscaleClient.runner) that keeps every argv it
-    // starts, then runs it on a real CommandRunner
+    // starts (and its run options: runs [{ argv, endWithShell, outputAfterCancel, timeoutMs }]),
+    // then runs it on a real CommandRunner
     property Component _spyRunnerComponent: Component {
         QtObject {
             property var started: []
+            property var runs: []
             readonly property int running: _inner.running
             property CommandRunner _inner: CommandRunner {}
             function start(argv, options) {
                 started.push(argv.slice());
+                runs.push({ argv: argv.slice(), endWithShell: options?.endWithShell === true, outputAfterCancel: options?.outputAfterCancel === true,
+                            timeoutMs: options?.timeoutMs ?? 0 });
                 return _inner.start(argv, options);
             }
             function cancelAll() {
@@ -441,6 +446,11 @@ TestCase {
             const checks = pills.spy.started.filter(argv => argv[0] === "find");
             assertEqual(checks.length - pills.checksBefore, 1, "the `find -P` check ran once for both devices");
             same(checks[checks.length - 1].slice(0, 4), ["find", "-P", pills.dir + "/files/a.txt", pills.dir + "/files/b.txt"], "… over the files chosen");
+            const copies = pills.spy.runs.filter(run => run.argv.includes("cp") && run.argv.includes("file"));
+            assertEqual(copies.length, 4, "a `file cp` per file and device");
+            same(copies.map(run => [run.timeoutMs, run.endWithShell, run.outputAfterCancel]), Array(4).fill([0, true, false]),
+                 "… each without a limit, ending with the shell; its output after a cancel not wanted");
+            assert(pills.spy.runs.filter(run => run.argv[0] === "find").every(run => !run.endWithShell), "… the check, under its limit, without it");
         });
         then(pills, "the choice kept to the devices there", () => pills.client.status !== null, () => {
             drop(pills).targetIds = ["nPEER4CNTRL", "nPEER10CNTRL", "nPEER2CNTRL", "gone"];
@@ -871,6 +881,35 @@ TestCase {
             assertEqual(count(hung.logLines, /^curl -sS --fail --max-time 1 --unix-socket \S+ -X DELETE /), 1, "the DELETE under curl's own limit");
             assertEqual(count(hung.logLines, /^curl .*--max-time.* -o /), 0, "… the fetch under none");
         });
+
+        // ---- Skip after the rename (the removal holding): the late outcome line wins, "Saved" ----
+        const lateSaved = scenario("skip-after-rename", { spyRunner: true, deleteSeconds: 30, env: Object.assign({ TS_FAKE_DELETE_HANG: "1" }, operator),
+                                                          setup: [operatorPrefs, "printf 'data' > \"$1/state/inbox/a.txt\""] });
+        then(lateSaved, "listed", () => busReady(lateSaved) && lateSaved.client.canChange && drop(lateSaved).waitingCount === 1, () => {
+            assert(drop(lateSaved).save("user"), "save");
+        });
+        // The file is in the folder and the DELETE holds (TS_FAKE_DELETE_HANG): past the rename
+        thenShellUntil(lateSaved, "renamed, the removal holding",
+            "[ -f \"$1/downloads/a.txt\" ] && grep -q -- '-X DELETE' \"$1/log\" && echo placed || echo no", "placed", "placed", () => {
+            assertEqual(saves(lateSaved)[0].files[0].state, "running", "the file still runs (its outcome line not written yet)");
+            const row = fileRowOf(lateSaved, "a.txt");
+            assert(shown(row?.skip), "Skip offered");
+            row.skip.clicked();
+            assertEqual(saves(lateSaved)[0].files[0].state, "skipped", "Skip: skipped at once");
+        });
+        then(lateSaved, "the late outcome", () => saves(lateSaved)[0].files[0].state === "saved", () => {
+            same([fileRowOf(lateSaved, "a.txt")?.state, drop(lateSaved).saved[0]?.outcome, drop(lateSaved).saved[0]?.kept], ["Saved", "saved", true],
+                 "the line printed after the stop counts: \"Saved\", its inbox copy kept (the DELETE stopped)");
+            const save = lateSaved.spy.runs.find(run => run.argv[0] === "sh" && run.argv[2] === TaildropTransferRules.saveFileScript);
+            same([save?.timeoutMs, save?.endWithShell, save?.outputAfterCancel], [0, true, true], "the save: no limit, ends with the shell, its output after a cancel kept");
+            const stream = lateSaved.spy.runs.find(run => run.argv.some(part => String(part).includes("watch-ipn-bus")));
+            same([stream?.timeoutMs, stream?.endWithShell, stream?.outputAfterCancel], [0, true, false], "the event stream: no limit, ends with the shell");
+            assert(lateSaved.spy.runs.filter(run => run.timeoutMs > 0).every(run => !run.endWithShell && !run.outputAfterCancel), "runs under a limit: neither");
+        });
+        noSavesLeft(lateSaved);
+        noStagingLeft(lateSaved);
+        thenShell(lateSaved, "folder and inbox", "ls -A \"$1/downloads\"; echo ---; ls -A \"$1/state/inbox\"", "placed2",
+                  lines => same(lines, ["a.txt", "---", "a.txt"], "the file in the folder; its copy still in the inbox"));
 
         // ---- While the account changes no save starts; the waiting list is read again after ----
         const account = scenario("save-account-change", { env: operator, setup: [operatorPrefs, "printf 'x' > \"$1/state/inbox/a.txt\""] });

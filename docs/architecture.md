@@ -99,7 +99,9 @@ which the shell keeps current, and scrolls past it.
   the reads, the changes, the stream, the scripts. `TailscaleClient._run` starts each.
 - Each runs by its program's absolute path (`TailscaleRules.commandLine`), with the client's
   environment and a time limit (`TailscaleRules.runLimits`, the table in
-  [privileges.md](privileges.md)). The stream has none.
+  [privileges.md](privileges.md)). The stream, Taildrop's sends and its saves have none;
+  they run with the runner's `endWithShell` (module API 1.33), so a crashed or restarted
+  shell leaves none of them running.
 - A run the client stops waiting for is cancelled: when the client stops, or an operation is
   given up. Its answer never reaches the code that started it.
 - The runner's result is read by `TailscaleRules.runError`: timed out, not run, or the
@@ -170,7 +172,9 @@ module has no clock of its own.
   saves' own pool (one at a time, more with "Fetch now"). The script prints
   `progress<TAB><bytes>` when its staging copy grows (looked at once a second), then its
   outcome line (`parseSaveLine`). Skip stops the run; the script's trap removes the staging
-  folder and the file stays in Tailscale's inbox. Logout and an account switch stop the
+  folder and the file stays in Tailscale's inbox. A stop after the rename still gets the
+  outcome line (the runner's `outputAfterCancel`): the file counts as saved
+  (`TaildropTransferRules.answerCounts`). Logout and an account switch stop the
   saves, Disconnect does not. While an account, login or logout operation runs no save starts
   (`TaildropTransferRules.saveOffer`) and the waiting list is forgotten; it is read again when
   the operation ends, and a listing started before is dropped. Only the inbox removal has a
