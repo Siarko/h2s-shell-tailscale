@@ -66,7 +66,7 @@ Needs h2s-shell with module API 1.33.
 - Commands run through the shell's command runner, each with its time limit. The card no longer warns when coreutils `timeout` is missing: the shell then keeps the limits itself, but it can stop only the command it started, not what that command started in turn. Getting a certificate keeps its own `timeout` where it is found, so it ends on time either way.
 - The popup shows as many devices as the preset of the bar entry that opened it, as the shell tells it.
 - Certificates are kept in the module's data folder (`…/h2s-shell/module-data/tailscale/certs`). Certificates got before stay in `…/h2s-shell/tailscale/certs`; they are not moved.
-- A notification for received files lists the names on one line, separated by commas, as plain text.
+- A notification for received files lists one name per line, as plain text.
 - "Another VPN is also on" and the card's note about two VPNs count only VPNs that take all traffic (for the exit node) or bring their own DNS (for Tailscale's DNS). A split VPN without its own DNS gets a warning only when its routes overlap the tailnet or the subnet routes Tailscale carries.
 - The user, the host name, the local networks and the home folder come from the shell's facts; the module runs no `id`, `ip addr` or read of `/proc` of its own.
 - The exit node per network waits until the shell has read the networks whole, not merely until it lists one.
