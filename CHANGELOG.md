@@ -4,7 +4,7 @@ Current version: 0.6.0 (`module/module.json`).
 
 ## Unreleased
 
-Needs h2s-shell with module API 1.33.
+Needs h2s-shell with module API 1.34.
 
 ### Added
 
@@ -36,6 +36,7 @@ Needs h2s-shell with module API 1.33.
 - Taildrop: every Cancel and Skip is a "×" that asks "Cancel?" first, per file and per transfer; a stopped file reads "Cancelled". Every waiting file has "Send now" / "Fetch now", which starts it at once (greyed while a file of the same name goes to that device); a stalled file has only its "×". Stalled and failed files, and the lines and bars around them, are in the warning colour. The page's Send turns into the asking "×" while its sends run.
 - Taildrop: each file in a capsule of its own, its name alone on the first line, its state, buttons and bar under it. The bar popup's files panel separates its devices with a line; the device rows beside it show only their line and bar.
 - Taildrop, the bar popup with one panel: a stalled file's name on its own line, "No progress for N min" in the warning colour with only its "×" under it; a waiting file's "Send now" ("Fetch now" for a save); a single file's name alone above its state.
+- Taildrop on the page: one line on what is sent, saved and waiting (in the warning colour on a problem) with "Files…", which opens a side panel with the devices, the files to send, Send, the received files with Save and Open folder, and the list of transfers as in the bar popup. Files dropped on that line join the files to send. The four settings below it have their controls at the right end of their rows.
 - Serve and Funnel: share local ports over HTTPS or TCP, Funnel per share, remove, stop all.
 - HTTPS certificate for this device's MagicDNS name.
 - Tailnet lock status.

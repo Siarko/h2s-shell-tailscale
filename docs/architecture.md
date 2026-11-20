@@ -52,6 +52,7 @@ module/
   SharingSection.qml           exit node and route offers, forwarding, shared settings, More
   SshSection.qml               SSH server
   Taildrop{Rules,Client,Section}.qml     Taildrop
+  TaildropPanel.qml            the page's side panel: devices, files to send, Send, received files, the file list
   TaildropSendRow.qml          the popup's row under a device: files chosen, Send, its sends' line
   TaildropPopupState.qml       the popup's one line for a device's sends or the saves
   TaildropFilesPanel.qml       the popup's second panel: the file list, scrolling

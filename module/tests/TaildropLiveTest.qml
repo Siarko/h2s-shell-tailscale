@@ -77,7 +77,7 @@ TestCase {
         }
     }
     property Component _sectionComponent: Component {
-        TaildropSection {
+        TaildropPanel {
             width: 480
         }
     }
@@ -215,11 +215,14 @@ TestCase {
         return TaildropTransferRules.popupDevice(drop(s).transfers, deviceId);
     }
 
-    // The page's Taildrop section on the scenario's client, and a file's capsule there by its name
+    // The page's Taildrop panel on the scenario's client, and a file's capsule there by its name
     // → { state (its text), cancel, now (its buttons) }, null none
     function sectionOf(s) {
-        if (!s.section)
+        if (!s.section) {
             s.section = _sectionComponent.createObject(null, { client: s.client });
+            // Its list at once (in the page its Repeater comes a tick later)
+            findAll(s.section, "taildropFileList")[0].ready = true;
+        }
         return s.section;
     }
     function fileRowOf(s, name) {

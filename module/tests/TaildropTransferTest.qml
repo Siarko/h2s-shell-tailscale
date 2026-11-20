@@ -215,6 +215,8 @@ TestCase {
         same(said([save("s1", [file("w1", "running")])], 0).text, "Saving 1 file", "… one file");
         same(said([], 3), { text: "3 files waiting", tone: "normal" }, "files in Tailscale's inbox");
         same(said([], 1).text, "1 file waiting", "… one");
+        same(said([], -1, { busWaiting: true }), { text: "Files waiting", tone: "normal" }, "… the count unknown, the event stream saying files wait: \"Files waiting\"");
+        same(said([], -1).text, "", "… the count unknown, nothing said to wait: nothing");
         same(said([send("t1", "laptop", [file("a", "running"), file("b", "queued")]), save("s1", [file("w1", "running"), file("w2", "queued"), file("w3", "queued")])], 2).text,
              "2 sending · Saving 1 of 3 · 2 files waiting", "all of it, joined");
         same(said([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 3 * minute }), file("b", "queued")])], 0),

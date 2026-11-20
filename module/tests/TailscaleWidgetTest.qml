@@ -34,6 +34,11 @@ TestCase {
             width: 600
         }
     }
+    property Component _panel: Component {
+        TaildropPanel {
+            width: 500
+        }
+    }
     property Component _taildrop: Component {
         TaildropClient {}
     }
@@ -216,7 +221,9 @@ TestCase {
             fake.taildrop = drop;
             fake.running = true;
             const section = _section.createObject(null, { client: fake });
-            find(section, "taildropChooseFiles").clicked();
+            const panel = _panel.createObject(null, { client: fake });
+            find(panel, "taildropFileList").ready = true;
+            find(panel, "taildropChooseFiles").clicked();
             same([asked.length, asked[0].options.mode, asked[0].options.title], [1, "openMany", "Files to send"], "the page's \"Choose files…\": the shell's chooser, several files");
             asked[0].done(answer({ paths: ["/home/u/a.txt", "/home/u/b.txt"] }));
             same(drop.chosen, ["/home/u/a.txt", "/home/u/b.txt"], "… the files join the page's list");
@@ -256,13 +263,13 @@ TestCase {
             drop.transfers = [sendOf("sent")];
 
             // The page and the popup clear the result for themselves
-            assert(shown(find(section, "taildropTransferTitle")) && find(section, "taildropTransferTitle").text === "To peer · 1 file", "the popup's send shows on the page");
+            assert(shown(find(panel, "taildropListTitle")) && find(panel, "taildropListTitle").text === "To peer · 1 file", "the popup's send shows in the page's panel");
             drop.dismissPopupSend("p1");
-            assert(shown(find(section, "taildropTransferTitle")), "… the popup's \"×\" leaves it on the page");
+            assert(shown(find(panel, "taildropListTitle")), "… the popup's \"×\" leaves it on the page");
             same(TaildropRules.popupRow({}, TaildropTransferRules.popupDevice(drop.transfers, "p1"), "p1"), null, "… gone from the popup");
             drop.transfers = [sendOf("sent")];
-            find(section, "taildropTransferClear").clicked();
-            assert(!shown(find(section, "taildropTransferTitle")), "the page's Clear: gone from the page");
+            find(panel, "taildropListClear").clicked();
+            assert(!shown(find(panel, "taildropListTitle")), "the page's Clear: gone from the page");
             assertEqual(TaildropRules.popupRow({}, TaildropTransferRules.popupDevice(drop.transfers, "p1"), "p1")?.state?.kind, "result", "… still in the popup");
             drop.dismissPopupSend("p1");
             same(drop.transfers, [], "cleared in both: gone");
@@ -273,9 +280,9 @@ TestCase {
             deliver();
             assertEqual(drop.popupNotes.p1, "Another file chooser is open", "… \"busy\": a note under the device");
             same(drop.popupChoices.p1, ["/home/u/first.txt"], "… its choice untouched");
-            find(section, "taildropChooseFiles").clicked();
+            find(panel, "taildropChooseFiles").clicked();
             deliver();
-            assertEqual(find(section, "taildropInputProblem")?.text, "Another file chooser is open", "… the page's \"Choose files…\": on its message line");
+            assertEqual(find(panel, "taildropInputProblem")?.text, "Another file chooser is open", "… the page's \"Choose files…\": on its message line");
             find(section, "taildropChooseFolder").clicked();
             deliver();
             assert(shown(find(section, "taildropFolderNote")) && find(section, "taildropFolderNote").text === "Another file chooser is open", "… the folder's \"Choose…\": under the folder");
@@ -306,6 +313,7 @@ TestCase {
             assert(!drop.chooseForPopup("p1"), "stopped: the chooser is not asked");
             assertEqual(asked.length, count, "… nothing more asked");
             section.destroy();
+            panel.destroy();
             drop.destroy();
             fake.destroy();
         }

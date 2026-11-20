@@ -10,6 +10,7 @@ singleton TaildropRules 1.0 TaildropRules.qml
 singleton TaildropTransferRules 1.0 TaildropTransferRules.qml
 TaildropClient 1.0 TaildropClient.qml
 TaildropSection 1.0 TaildropSection.qml
+TaildropPanel 1.0 TaildropPanel.qml
 TaildropSendRow 1.0 TaildropSendRow.qml
 TaildropFileCard 1.0 TaildropFileCard.qml
 TaildropFileList 1.0 TaildropFileList.qml

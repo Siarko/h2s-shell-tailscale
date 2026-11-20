@@ -799,8 +799,10 @@ Singleton {
     // by " · ", the files being sent ("2 sending"), the saves ("Saving 1 of 3", "Saving 1
     // file"), the files waiting in Tailscale's inbox (`waitingCount`: "3 files waiting"), and
     // the problems: files without progress ("No progress on 1 file") and files failed in a
-    // transfer the page still shows ("1 file failed"). `tone` "warning" with a problem, else
-    // "normal". `options` { now, stallMs, progressKnown }
+    // transfer the page still shows ("1 file failed"). The count unknown (`waitingCount` below
+    // 0: the inbox not readable without the operator's access) while the event stream says
+    // files wait (`options.busWaiting`): "Files waiting". `tone` "warning" with a problem, else
+    // "normal". `options` { now, stallMs, progressKnown, busWaiting }
     function pageSummary(transfers, waitingCount, options) {
         const list = _list(transfers);
         const running = list.filter(transfer => _runningTransfer(transfer));
@@ -826,6 +828,8 @@ Singleton {
             parts.push(saveCount === 1 ? "Saving 1 file" : "Saving " + Math.min(saveCount, saveEnded + 1) + " of " + saveCount);
         if (waiting > 0)
             parts.push(_filesWord(waiting) + " waiting");
+        else if (_number(waitingCount, 0) < 0 && options?.busWaiting === true)
+            parts.push("Files waiting");
         if (stalled > 0)
             parts.push("No progress on " + _filesWord(stalled));
         if (failed > 0)

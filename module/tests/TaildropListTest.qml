@@ -4,17 +4,20 @@ import qs.api
 import qs.tests
 import ".."
 
-// The page's list of transfers (TaildropSection) on a stand-in client: a title per transfer
-// with Cancel while it runs and Clear once it ended, a row per file for every state (its
-// text, its bar, Skip, a send's "Send now", a save's "Fetch now"), each button calling the
-// client with its transfer and file; files still coming in as rows without buttons; a row
-// keeps its identity when transfers come and go around it (the model is keys); names from
-// other people's devices as plain text; the device pills as toggles, Send's label and the
-// devices it sends to from one rule; the transfers' notification setting. Then the bar popup on transfers (popup()): one panel or
-// two, the files panel's headers and rows, the rows under the devices; the one-panel line
-// under a device (onePanel()): a single file's name alone, a stalled file's two warning lines
-// with only its "×", a waiting file's "Send now" (greyed beside a file of its name), the
-// asking "×" about its ids, Clear once ended. Then the one file list
+// The page's side panel (TaildropPanel) on a stand-in client: the page's transfers in the one
+// file list (a header per device and for the saves with its "×" or Clear, a capsule per file
+// in every state, each button calling the client with its transfer and file), files still
+// coming in as capsules without buttons, capsules keeping their identity (the model is keys),
+// names from other people's devices as plain text, the device pills as toggles, Send's label
+// and the devices it sends to from one rule; the transfers' notification setting. The page in
+// the settings window's frame (ModuleTestKit.pageFrame, pageFrame()): its summary row and its
+// tone, no file of its own, "Files…" opening the panel with the list, Close and a click beside
+// it closing it with the page left working, files dropped on the row joining the send list,
+// every setting's control at the right end of its row. Then the bar popup on transfers
+// (popup()): one panel or two, the files panel's headers and rows, the rows under the devices;
+// the one-panel line under a device (onePanel()): a single file's name alone, a stalled file's
+// two warning lines with only its "×", a waiting file's "Send now" (greyed beside a file of
+// its name), the asking "×" about its ids, Clear once ended. Then the one file list
 // (capsules()): a capsule per file in every state, the warning tone, a rule between groups,
 // the "×" that asks (per file and per group), "Send now", capsules kept by key; and, in a
 // window (geometry()), a long name whole at the popup's width beside a long state and buttons,
@@ -32,6 +35,15 @@ TestCase {
         TaildropSection {
             width: 600
         }
+    }
+    property Component _panel: Component {
+        TaildropPanel {
+            width: 500
+        }
+    }
+    // The page's section as a page: laid out by the frame
+    property Component _page: Component {
+        TaildropSection {}
     }
     property Component _popup: Component {
         TailscalePopup {
@@ -118,35 +130,40 @@ TestCase {
         }, extra ?? {});
     }
 
-    // The delegate shown for `key`, null none
-    function itemOf(section, key) {
-        return findAll(section, "taildropTransferItem").find(item => item.modelData === key && shown(item)) ?? null;
-    }
-    // A file's row by its key → { text, bar, buttons [label…], button(label) }
-    function rowOf(section, key) {
-        const item = itemOf(section, key);
+    // The panel's list item for `key` → { title, buttons [label…], button(label) } for a header,
+    // { name, text, bar, buttons, button(label) } for a file; null none
+    function headerOf(panel, key) {
+        const item = listItem(panel, key);
         if (item === null)
             return null;
-        const bar = findAll(item, "taildropFileBar")[0];
-        const buttons = findAll(item, "taildropNow").concat(findAll(item, "taildropFileCancel")).filter(button => shown(button));
-        return {
-            name: findAll(item, "taildropFileName")[0].text,
-            text: findAll(item, "taildropFileState")[0].text,
-            bar: shown(bar) ? [bar.kind, Math.round(bar.value * 100) / 100] : null,
-            buttons: buttons.map(button => button.label),
-            button: label => buttons.find(button => button.label === label) ?? null
-        };
-    }
-    function titleOf(section, key) {
-        const item = itemOf(section, key);
-        if (item === null)
-            return null;
-        const state = findAll(item, "taildropTransferState")[0];
-        const buttons = findAll(item, "taildropTransferCancel").concat(findAll(item, "taildropTransferClear")).filter(button => shown(button));
-        return { title: findAll(item, "taildropTransferTitle")[0].text, state: shown(state) ? state.text : "", buttons: buttons.map(button => button.label),
+        const buttons = findAll(item, "taildropListCancel").concat(findAll(item, "taildropListClear")).filter(button => shown(button));
+        return { title: findAll(item, "taildropListTitle")[0].text, buttons: buttons.map(button => button.label),
                  button: label => buttons.find(button => button.label === label) ?? null };
     }
+    function rowOf(panel, key) {
+        const card = cardOf(panel, key);
+        if (card === null)
+            return null;
+        const parts = partsOf(card);
+        return { name: parts.name.text, text: parts.state.text, bar: parts.bar ? [parts.bar.kind, Math.round(parts.bar.value * 100) / 100] : null,
+                 buttons: parts.buttons.map(button => button.label), button: parts.button };
+    }
+    // The panel, its file list built (in the page its Repeater comes a tick later)
+    function makePanel(fake) {
+        const panel = _panel.createObject(null, { client: fake });
+        findAll(panel, "taildropFileList")[0].ready = true;
+        return panel;
+    }
+    function keysIn(panel) {
+        return findAll(panel, "taildropListItem").filter(item => shown(item)).map(item => item.modelData);
+    }
 
+    // The page's side panel (TaildropPanel) on a stand-in client: the page's transfers in the
+    // one file list — a header per device and for the saves with its "×" or Clear, a capsule
+    // per file in every state, each button calling the client with its transfer and file;
+    // files still coming in as capsules without buttons; capsules keep their identity; names
+    // from other people's devices as plain text; the device pills as toggles, Send's label and
+    // the devices it sends to from one rule, Send turning into the asking "×"
     function run() {
         const calls = [];
         const fake = fakeClient();
@@ -165,22 +182,20 @@ TestCase {
         ]);
         const done = send("send-1", "phone", [file("j.txt", "sent"), file("k.txt", "cancelled")], { message: "Stopped: disconnected" });
         fake.taildrop = taildropOf(calls, [sending, saving, done], { incoming: [{ name: "l.iso", size: 2000, received: 500 }] });
-        const section = _section.createObject(null, { client: fake });
+        const panel = makePanel(fake);
 
-        // --- the titles: Cancel while running, Clear once ended ---
-        const keys = findAll(section, "taildropTransferItem").filter(item => shown(item)).map(item => item.modelData);
-        same(keys, ["send-2", "send-2/0", "send-2/1", "send-2/2", "send-2/3", "send-2/4", "save-1", "save-1/0", "save-1/1", "save-1/2", "save-1/3",
-                    "send-1", "send-1/0", "send-1/1"], "one list, newest first: a title, then its files");
-        const titles = ["send-2", "save-1", "send-1"].map(key => titleOf(section, key));
-        same(titles.map(title => [title.title, title.state, title.buttons]),
-             [["To laptop · 5 files", "", ["×"]], ["Saving 4 files", "", ["×"]], ["To phone · 2 files", "Stopped: disconnected", ["Clear"]]],
-             "titles, the stop's words, the \"×\" or Clear");
-        same([titles[0].button("×").confirm, titles[0].button("×").confirmLabel, titles[0].button("×").tooltip, titles[2].button("Clear").confirm],
+        // --- the headers: the "×" while running, Clear once ended ---
+        same(keysIn(panel), ["send:p-laptop", "send-2/0", "send-2/1", "send-2/2", "send-2/3", "send-2/4", "send:p-phone", "send-1/0", "send-1/1",
+                             "save", "save-1/0", "save-1/1", "save-1/2", "save-1/3"], "one list: a header per device, the saves last, each with its files");
+        const headers = ["send:p-laptop", "send:p-phone", "save"].map(key => headerOf(panel, key));
+        same(headers.map(header => [header.title, header.buttons]), [["To laptop · 5 files", ["×"]], ["To phone · 2 files", ["Clear"]], ["Saving 4 files", ["×"]]],
+             "the page's titles, the \"×\" or Clear");
+        same([headers[0].button("×").confirm, headers[0].button("×").confirmLabel, headers[0].button("×").tooltip, headers[1].button("Clear").confirm],
              [true, "Cancel?", "Cancel all files", false], "… the \"×\" asks \"Cancel?\" first; Clear does not");
 
-        // --- the rows: texts, bars, buttons with their words ---
+        // --- the capsules: texts, bars, buttons ---
         const rows = key => {
-            const row = rowOf(section, key);
+            const row = rowOf(panel, key);
             return row === null ? null : [row.name, row.text, row.bar, row.buttons];
         };
         same(rows("send-2/0"), ["a.txt", "Sent", ["success", 1], []], "sent: full, green, no button");
@@ -188,56 +203,49 @@ TestCase {
         same(rows("send-2/2"), ["c.txt", "Queued", null, ["Send now", "×"]], "queued: no bar, \"Send now\" and the \"×\"");
         same(rows("send-2/3"), ["d.txt", "Not readable", ["warning", 1], []], "failed: why, the bar in warning");
         same(rows("send-2/4"), ["e.txt", "Cancelled", null, []], "its own \"×\" taken: \"Cancelled\", no bar, no button");
-        const fileCancel = rowOf(section, "send-2/2").button("×");
-        same([fileCancel.confirm, fileCancel.confirmLabel, fileCancel.tooltip, fileCancel.kind], [true, "Cancel?", "Cancel this file", "danger"],
-             "… a file's \"×\" asks \"Cancel?\" first");
-        same([String(findAll(itemOf(section, "send-2/1"), "taildropFileState")[0].color), String(findAll(itemOf(section, "send-2/0"), "taildropFileState")[0].color)],
-             [String(Api.theme.warning), String(Api.theme.success)], "… the stall's text in the warning tone, \"Sent\" in success");
         same(rows("save-1/0"), ["f.bin", "Saved as f (1).bin", ["success", 1], []], "saved under another name");
         same(rows("save-1/1"), ["g.bin", "Left waiting · name taken", null, []], "left waiting");
         same(rows("save-1/2"), ["h.bin", "No progress for 2 min", ["warning", 0], ["×"]], "stalled save: its \"×\" only");
         same(rows("save-1/3"), ["i.bin", "Queued", null, ["Fetch now", "×"]], "a queued save: \"Fetch now\"");
         same(rows("send-1/1"), ["k.txt", "Cancelled", null, []], "cancelled");
 
-        // Files still coming in: rows without buttons
-        const incoming = findAll(section, "taildropIncoming").filter(item => shown(item));
+        // Files still coming in: capsules without buttons, above the list
+        const incoming = findAll(panel, "taildropIncoming").filter(item => shown(item));
         same(incoming.map(item => [findAll(item, "taildropFileName")[0].text, findAll(item, "taildropFileState")[0].text,
                                    findAll(item, "taildropFileCancel").concat(findAll(item, "taildropNow")).filter(button => shown(button)).length]),
              [["l.iso", "Receiving · 25 %", 0]], "a file coming in: its share, no button");
+        same(findAll(panel, "taildropPanelRule").filter(item => shown(item)).length, 2, "a rule under the send part and under the receive part");
 
         // --- every button calls the client with its transfer and file ---
-        rowOf(section, "send-2/1").button("×").clicked();
-        rowOf(section, "send-2/2").button("Send now").clicked();
-        rowOf(section, "save-1/3").button("Fetch now").clicked();
-        rowOf(section, "send-2/2").button("×").clicked();
-        titleOf(section, "save-1").button("×").clicked();
-        titleOf(section, "send-1").button("Clear").clicked();
-        same(calls, [["skip", "send-2", 1], ["now", "send-2", 2], ["now", "save-1", 3], ["skip", "send-2", 2], ["cancel", "save-1"], ["clear", "send-1", "page"]],
-             "a file's \"×\", \"Send now\", \"Fetch now\", a transfer's \"×\", Clear: each on its own transfer and file");
+        rowOf(panel, "send-2/1").button("×").clicked();
+        rowOf(panel, "send-2/2").button("Send now").clicked();
+        rowOf(panel, "save-1/3").button("Fetch now").clicked();
+        headerOf(panel, "save").button("×").clicked();
+        headerOf(panel, "send:p-phone").button("Clear").clicked();
+        same(calls, [["skip", "send-2", 1], ["now", "send-2", 2], ["now", "save-1", 3], ["cancel", "save-1"], ["clear", "send-1", "page"]],
+             "a file's \"×\", \"Send now\", \"Fetch now\", a group's \"×\", Clear: each on its own transfer and file, Clear for the page");
 
-        // --- a row keeps its identity while the list changes around it ---
-        const before = { title: itemOf(section, "send-2"), stalled: itemOf(section, "send-2/1"), saveRow: itemOf(section, "save-1/2") };
+        // --- capsules keep their identity while the list changes around them ---
+        const before = { header: listItem(panel, "send:p-laptop"), stalled: cardOf(panel, "send-2/1"), saveRow: cardOf(panel, "save-1/2") };
         const moved = send("send-2", "laptop", sending.files.map((item, index) => index === 1 ? Object.assign({}, item, { bytes: 900, progressAt: suite.now }) : item));
         const fresh = send("send-3", "desk", [file("m.txt", "queued")]);
         fake.taildrop = taildropOf(calls, [fresh, moved, saving], { incoming: [] });
-        same(findAll(section, "taildropTransferItem").filter(item => shown(item)).map(item => item.modelData).slice(0, 4), ["send-3", "send-3/0", "send-2", "send-2/0"],
-             "a new transfer on top; the cleared one gone");
-        assert(itemOf(section, "send-1") === null && itemOf(section, "send-1/0") === null, "… its title and rows gone with it");
-        assert(itemOf(section, "send-2") === before.title && itemOf(section, "send-2/1") === before.stalled && itemOf(section, "save-1/2") === before.saveRow,
-               "… the others keep their rows (the same delegates)");
+        same(keysIn(panel).slice(0, 4), ["send:p-desk", "send-3/0", "send:p-laptop", "send-2/0"], "a new device's group on top; the cleared one gone");
+        assert(listItem(panel, "send:p-phone") === null && listItem(panel, "send-1/0") === null, "… its header and capsules gone with it");
+        assert(listItem(panel, "send:p-laptop") === before.header && cardOf(panel, "send-2/1") === before.stalled && cardOf(panel, "save-1/2") === before.saveRow,
+               "… the others keep their capsules (the same delegates)");
         same(rows("send-2/1"), ["b.txt", "90 %", ["normal", 0.9], ["×"]], "… and show their file's news: moving again, out of warning");
-        same(rows("send-3/0"), ["m.txt", "Queued", null, ["Send now", "×"]], "the new transfer's row");
-        same(findAll(section, "taildropIncoming").filter(item => shown(item)).length, 0, "the file that came in: its row gone");
+        same(findAll(panel, "taildropIncoming").filter(item => shown(item)).length, 0, "the file that came in: its capsule gone");
 
         // A send's progress unknown (the event stream down): "Sending…" and a bar of unknown length
         fake.taildrop = taildropOf(calls, [moved], { progressKnown: false });
         same(rows("send-2/1"), ["b.txt", "Sending…", ["normal", -1], ["×"]], "no progress readable: \"Sending…\", never a stall");
-        // Being checked: "Checking…", and the "×"
+        // Being checked: the "×" offered
         fake.taildrop = taildropOf(calls, [send("send-4", "laptop", [file("n.txt", "queued")], { checking: true })]);
-        same(["state", "buttons"].map(field => titleOf(section, "send-4")[field]), ["Checking…", ["×"]], "being checked: said, the \"×\" offered");
+        same(headerOf(panel, "send:p-laptop").buttons, ["×"], "being checked: the \"×\" offered");
 
         // --- names from other people's devices: plain text ---
-        fake.taildrop = taildropOf(calls, [send("send-5", crafted, [file(crafted, "running", { bytes: 10 })])],
+        fake.taildrop = taildropOf(calls, [send("send-5", crafted, [file(crafted, "running", { bytes: 10 })], { targetId: "p-x" })],
                                    { incoming: [{ name: crafted, size: -1, received: 0 }] });
         const texts = [];
         const walk = node => {
@@ -248,14 +256,15 @@ TestCase {
             for (const child of node.children ?? [])
                 walk(child);
         };
-        walk(section);
-        assert(texts.length >= 3, "the crafted device and file names shown: title, row, incoming (" + texts.length + ")");
+        walk(panel);
+        assert(texts.length >= 3, "the crafted device and file names shown: header, capsule, incoming (" + texts.length + ")");
         for (const text of texts)
             assert(text.textFormat === Text.PlainText && text.text.indexOf(crafted) >= 0, "… as plain text, kept literally: " + String(text.text).slice(0, 60));
 
         // Cleared from the page: not listed
         fake.taildrop = taildropOf(calls, [send("send-6", "laptop", [file("o.txt", "sent")], { pageCleared: true, origin: "popup" })]);
-        same(findAll(section, "taildropTransferItem").filter(item => shown(item)).length, 0, "cleared on the page (still in the popup): not listed");
+        same(keysIn(panel), [], "cleared on the page (still in the popup): not listed");
+        same(findAll(panel, "taildropPanelRule").filter(item => shown(item)).length, 1, "… nothing listed: no rule under the receive part");
 
         // --- several devices: the pills are toggles, Send's label and devices one decision ---
         const devices = [{ id: "p1", name: "laptop", note: "", available: true, argument: "100.64.0.1" },
@@ -265,12 +274,13 @@ TestCase {
         const chosenOnce = ["/home/user/a.txt", "/home/user/b.txt"];
         const pickedState = picked => taildropOf(calls, [], { targets: devices, targetIds: picked, chosen: chosenOnce,
                                                               sendButton: TaildropTransferRules.sendButton(devices, picked, chosenOnce.length) });
-        const pills = () => findAll(section, "taildropTarget").filter(pill => shown(pill));
-        const sendButton = () => findAll(section, "taildropSend").find(button => shown(button));
+        const pills = () => findAll(panel, "taildropTarget").filter(pill => shown(pill));
+        const sendButton = () => findAll(panel, "taildropSend").find(button => shown(button));
         calls.length = 0;
         fake.taildrop = pickedState([]);
         same(pills().map(pill => [pill.label, pill.picked, pill.enabled]),
              [["laptop", false, true], ["phone", false, true], ["tablet", false, true], ["desk · offline", false, false]], "a pill per device, none picked, the offline one off");
+        same(findAll(panel, "taildropChosen").filter(line => shown(line)).map(line => line.text), chosenOnce, "the chosen files listed");
         same([sendButton().label, sendButton().available], ["Send", false], "… Send: no device, off");
         pills()[0].clicked();
         pills()[2].clicked();
@@ -306,10 +316,10 @@ TestCase {
         same([sendButton().label, sendButton().confirm], ["Send to laptop", false], "… files chosen again: Send, without asking");
         fake.taildrop = taildropOf(calls, [send("send-7", "laptop", [file("a.txt", "queued")]), send("send-8", "phone", [file("a.txt", "queued")]),
                                            send("send-9", "tablet", [file("a.txt", "queued")])]);
-        same(findAll(section, "taildropTransferTitle").filter(title => shown(title)).map(title => title.text),
-             ["To laptop · 1 file", "To phone · 1 file", "To tablet · 1 file"], "three transfers from one Send: a title each");
+        same(findAll(panel, "taildropListTitle").filter(title => shown(title)).map(title => title.text),
+             ["To laptop · 1 file", "To phone · 1 file", "To tablet · 1 file"], "three transfers from one Send: a header each");
 
-        section.destroy();
+        panel.destroy();
         fake.destroy();
         notificationSetting();
         popup();
@@ -840,6 +850,144 @@ TestCase {
             assert(card.implicitWidth > 0 && card.width > 0 && holder.width > 0, "a capsule in a holder sized by its content: its own width (" + card.width + " px)");
             list.destroy();
             holder.destroy();
+            _window.visible = false;
+        });
+        pageFrame();
+    }
+
+    // ---- the page in the settings window's frame ----
+
+    // The page's section as the settings window shows it (ModuleTestKit.pageFrame): its
+    // summary row (the warning tone on a problem, "No transfers" muted when nothing happens),
+    // no file of its own; "Files…" opens the side panel with the list, whose capsules keep
+    // their identity by key; Close and a click on the dimmed page close it, the page left
+    // working (the lock is the core's SidePanelTest's: locking the kit's session would reach
+    // the live suites running beside this one); files dropped on the row join the send list and open it (the drop's
+    // URLs: a test cannot make a drop that carries URLs); every setting's control at the
+    // right end of its row; the frame going with the panel open
+    function pageFrame() {
+        const calls = [];
+        const record = name => (...args) => {
+            calls.push([name].concat(args));
+            return 1;
+        };
+        const fake = fakeClient();
+        const stalledSend = send("send-1", "laptop", [file("a.txt", "running", { bytes: 400, progressAt: suite.now - 3 * suite.minute }), file("b.txt", "queued")]);
+        const extra = { waitingCount: 1, waiting: [{ shown: "f.bin" }], folderIsDefault: false, addPaths: record("add"), chooseFolder: record("chooseFolder"),
+                        resetFolder: record("resetFolder"), setConflict: record("conflict"), setAutoSave: record("autoSave"), save: record("save"),
+                        openFolder: record("openFolder") };
+        fake.taildrop = taildropOf(calls, [stalledSend], extra);
+        let frame = null;
+        let section = null;
+        const host = () => frame.sidePanelHost;
+        const summary = () => findAll(section, "taildropSummary")[0];
+        const built = () => findAll(host(), "taildropPanel")[0] ?? null;
+        const filesButton = () => findAll(section, "taildropFilesButton")[0];
+        const closeButton = () => {
+            const found = [];
+            const walk = node => {
+                if (!node)
+                    return;
+                if (node.label === "Close" && typeof node.clicked === "function" && shown(node))
+                    found.push(node);
+                for (const child of node.children ?? [])
+                    walk(child);
+            };
+            walk(host());
+            return found[0] ?? null;
+        };
+        // The dimmed page beside the panel: the click area as wide as the frame
+        const outside = () => {
+            const found = [];
+            const walk = node => {
+                if (!node)
+                    return;
+                if (node instanceof MouseArea && node.enabled && Math.abs(node.width - frame.width) < 1)
+                    found.push(node);
+                for (const child of node.children ?? [])
+                    walk(child);
+            };
+            walk(host());
+            return found[0] ?? null;
+        };
+        const listed = () => built() !== null && keysIn(host()).length > 0 && findAll(host(), "taildropFileCard").some(card => shown(card) && card.width > 0);
+        // A setting's control: its right edge on the page
+        const rightEdge = item => item.mapToItem(section, item.width, 0).x;
+        const controls = () => [findAll(section, "taildropDefaultFolder")[0], findAll(section, "taildropConflict")[0], findAll(section, "taildropAutoSave")[0],
+                                findAll(section, "taildropNotifications")[0]];
+
+        then("the page laid out in its frame", () => {
+            _window.visible = true;
+            if (frame === null) {
+                frame = ModuleTestKit.pageFrame.createObject(_stage, { width: 600, height: 500 });
+                section = _page.createObject(frame.body, { client: fake });
+            }
+            return section.width > 0 && summary().width > 0 && controls().every(item => item.width > 0);
+        }, () => {
+            // --- the summary row and its tone ---
+            same([summary().text, summary().textFormat, String(summary().color)], ["2 sending · 1 file waiting · No progress on 1 file", Text.PlainText, String(Api.theme.warning)],
+                 "the summary: what is sent and waiting, the stall, in the warning tone");
+            fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: 0, waiting: [] }));
+            same([summary().text, String(summary().color)], ["No transfers", String(Api.theme.textMuted)], "nothing happens: \"No transfers\", muted");
+            fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: 3 }));
+            same([summary().text, String(summary().color)], ["3 files waiting", String(Api.theme.textPrimary)], "files waiting: said, in the plain tone");
+            fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: -1, busWaiting: true }));
+            same(summary().text, "Files waiting", "the count unknown, the event stream saying files wait: \"Files waiting\"");
+            fake.taildrop = taildropOf(calls, [stalledSend], extra);
+            same(filesButton().label, "Files…", "beside it, \"Files…\"");
+            assert(Math.abs(rightEdge(filesButton()) - section.width) <= 1, "… at the right end of the row");
+
+            // --- the page itself lists no file ---
+            same(["taildropFileCard", "taildropListItem", "taildropTarget", "taildropSend", "taildropChooseFiles"].map(name => findAll(frame.body, name).length),
+                 [0, 0, 0, 0, 0], "the page itself: no capsule, no list, no pill, no Send, no chooser");
+            assert(built() === null, "… the panel's content not built while it is closed");
+
+            // --- every setting's control at the right end of its row ---
+            for (const control of controls())
+                assert(Math.abs(rightEdge(control) - section.width) <= 1, control.objectName + " at the right end of its row (" + Math.round(rightEdge(control)) + " of " + section.width + ")");
+            const folderRow = findAll(section, "taildropFolder")[0];
+            same([folderRow.label, folderRow.value], ["Save to", "/home/user/Downloads"], "\"Save to\" with the folder");
+            const choose = findAll(section, "taildropChooseFolder")[0];
+            assert(rightEdge(choose) < findAll(section, "taildropDefaultFolder")[0].mapToItem(section, 0, 0).x, "… Choose… before Default, both at the end");
+            findAll(section, "taildropAutoSave")[0].toggled();
+            findAll(section, "taildropConflict")[0].picked("overwrite");
+            same(calls, [["autoSave", true], ["conflict", "overwrite"]], "the switch and the dropdown call the client");
+            calls.length = 0;
+
+            filesButton().clicked();
+            same(section.filesOpen, true, "\"Files…\": the panel open");
+        });
+        let before = null;
+        then("\"Files…\" opens the panel with the list", listed, () => {
+            same(keysIn(host()), ["send:p-laptop", "send-1/0", "send-1/1"], "the panel: the page's transfers in the file list");
+            same(findAll(built(), "taildropWaiting")[0].text, "1 file waiting · f.bin", "… the waiting files");
+            before = { header: listItem(host(), "send:p-laptop"), card: cardOf(host(), "send-1/0") };
+            const copied = Object.assign({}, stalledSend, { files: stalledSend.files.map(item => Object.assign({}, item)) });
+            fake.taildrop = taildropOf(calls, [send("send-2", "phone", [file("c.txt", "queued")]), copied], extra);
+            same(keysIn(host()), ["send:p-phone", "send-2/0", "send:p-laptop", "send-1/0", "send-1/1"], "a send to another device: its group on top");
+            assert(listItem(host(), "send:p-laptop") === before.header && cardOf(host(), "send-1/0") === before.card, "… the others keep their capsules (by key)");
+            closeButton().clicked();
+            same(section.filesOpen, false, "Close: the panel closed");
+        });
+        then("closed by Close: its content gone", () => built() === null, () => {
+            assert(shown(summary()) && shown(filesButton()), "the page as before");
+            filesButton().clicked();
+        });
+        then("opened again", listed, () => {
+            same(keysIn(host()).slice(0, 2), ["send:p-phone", "send-2/0"], "opened again: the list as it is now");
+            outside().clicked(null);
+        });
+        then("closed by a click beside it", () => !section.filesOpen && built() === null, () => {
+            assert(shown(summary()), "the page as before");
+            // Files dropped on the summary row
+            calls.length = 0;
+            section.addDropped(["file:///home/user/dropped.txt"]);
+        });
+        then("files dropped on the row: added, the panel open", () => section.filesOpen && built() !== null, () => {
+            same(calls.filter(call => call[0] === "add").map(call => call[1].map(url => String(url))), [["file:///home/user/dropped.txt"]], "the dropped file joins the send list");
+            // The frame going with the panel open: the page goes, nothing breaks
+            frame.destroy();
+            fake.destroy();
             _window.visible = false;
         });
     }
