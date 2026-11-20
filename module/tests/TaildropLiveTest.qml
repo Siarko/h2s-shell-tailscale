@@ -215,7 +215,7 @@ TestCase {
         return TaildropTransferRules.popupDevice(drop(s).transfers, deviceId);
     }
 
-    // The page's Taildrop section on the scenario's client, and a file's row there by its name
+    // The page's Taildrop section on the scenario's client, and a file's capsule there by its name
     // → { state (its text), cancel, now (its buttons) }, null none
     function sectionOf(s) {
         if (!s.section)
@@ -226,7 +226,10 @@ TestCase {
         const label = findAll(sectionOf(s), "taildropFileName").find(item => item.text === name && shown(item)) ?? null;
         if (label === null)
             return null;
-        return { state: inRow(label.parent, "taildropFileState")?.text ?? "", cancel: inRow(label.parent, "taildropFileCancel"), now: inRow(label.parent, "taildropNow") };
+        let card = label;
+        while (card && card.objectName !== "taildropFileCard")
+            card = card.parent;
+        return { state: inRow(card, "taildropFileState")?.text ?? "", cancel: inRow(card, "taildropFileCancel"), now: inRow(card, "taildropNow") };
     }
 
     // Waits until no `tailscale file cp` of this scenario runs (one grep over every environ,

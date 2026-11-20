@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.api
 import qs.tests
 import ".."
@@ -10,10 +11,14 @@ import ".."
 // keeps its identity when transfers come and go around it (the model is keys); names from
 // other people's devices as plain text; the device pills as toggles, Send's label and the
 // devices it sends to from one rule; the transfers' notification setting. Then the bar popup on transfers (popup()): one panel or
-// two, the files panel's headers and rows, the rows under the devices.
+// two, the files panel's headers and rows, the rows under the devices. Then the one file list
+// (capsules()): a capsule per file in every state, the warning tone, a rule between groups,
+// the "×" that asks (per file and per group), "Send now", capsules kept by key; and, in a
+// window (geometry()), a long name whole at the popup's width beside a long state and buttons.
 TestCase {
     id: suite
     suiteName: "tailscale: Taildrop's transfers on the page and in the popup"
+    asynchronous: true
 
     readonly property string crafted: "<b>x</b><img src=\"http://example.invalid/\">"
     readonly property real now: 1800000000000
@@ -27,6 +32,25 @@ TestCase {
     property Component _popup: Component {
         TailscalePopup {
             width: implicitWidth
+        }
+    }
+    property Component _list: Component {
+        TaildropFileList {
+            width: 300
+            ready: true
+        }
+    }
+
+    // A window for what needs layout: the popup laid out at its own width
+    property var _window: FloatingWindow {
+        visible: false
+        implicitWidth: 800
+        implicitHeight: 600
+        color: Api.theme.popupBackground
+
+        Item {
+            id: _stage
+            anchors.fill: parent
         }
     }
 
@@ -285,6 +309,12 @@ TestCase {
         fake.destroy();
         notificationSetting();
         popup();
+        capsules();
+    }
+
+    function runAsync() {
+        run();
+        geometry();
     }
 
     // The setting row for the transfers' notifications: its two choices, the module's value
@@ -381,10 +411,10 @@ TestCase {
         same([view.split, panelShown()], [true, true], "one file each to three devices: two panels");
         assert(view.implicitWidth >= mainWidth + 1 + filesWidth, "… the popup as wide as both and the rule (" + view.implicitWidth + ")");
         const panel = findAll(view, "taildropFilesPanel")[0];
-        const titles = () => inside(panel, "taildropPanelTitle").map(text => text.text);
+        const titles = () => inside(panel, "taildropListTitle").map(text => text.text);
         same(titles(), ["desk", "phone", "laptop"], "… a header per device");
-        const panelItem = key => findAll(panel, "taildropPanelItem").find(item => item.modelData === key && shown(item)) ?? null;
-        same(findAll(panel, "taildropPanelItem").filter(item => shown(item)).map(item => item.modelData),
+        const panelItem = key => findAll(panel, "taildropListItem").find(item => item.modelData === key && shown(item)) ?? null;
+        same(findAll(panel, "taildropListItem").filter(item => shown(item)).map(item => item.modelData),
              ["send:p-desk", "send-5/0", "send:p-phone", "send-4/0", "send:p-laptop", "send-3/0"], "… each with its file's row under it");
         same([findAll(panelItem("send-3/0"), "taildropFileState")[0].text, inside(panelItem("send-3/0"), "taildropFileCancel").length, inside(panelItem("send-3/0"), "taildropNow").length],
              ["No progress for 3 min", 1, 0], "… the stalled file's row: its line and its \"×\", no \"Send now\"");
@@ -395,10 +425,10 @@ TestCase {
               inside(laptopSplit, "taildropPopupFileCancel").length, inside(laptopSplit, "taildropPopupCancel").length],
              ["a.txt", "40 %", 0, 0, 0], "the device rows show only their one-line state: no stall line, no button");
         same(findAll(laptopSplit, "taildropPopupProgress")[0].kind, "warning", "… a stalled file's device: its bar in warning");
-        same([inside(panelItem("send:p-phone"), "taildropPanelCancel")[0].subject, inside(panelItem("send:p-laptop"), "taildropPanelCancel")[0].subject], ["send-4", "send-3"],
+        same([inside(panelItem("send:p-phone"), "taildropListCancel")[0].subject, inside(panelItem("send:p-laptop"), "taildropListCancel")[0].subject], ["send-4", "send-3"],
              "a header's \"×\" asks about the sends it stops (their ids): one started meanwhile drops the question");
         calls.length = 0;
-        inside(panelItem("send:p-phone"), "taildropPanelCancel")[0].clicked();
+        inside(panelItem("send:p-phone"), "taildropListCancel")[0].clicked();
         inside(panelItem("send-3/0"), "taildropFileCancel")[0].clicked();
         inside(panelItem("send-5/0"), "taildropNow")[0].clicked();
         same(calls, [["cancel", "send-4"], ["skip", "send-3", 0], ["now", "send-5", 0]],
@@ -411,7 +441,7 @@ TestCase {
         assert(panelItem("send:p-laptop") === before[0] && panelItem("send-3/0") === before[1] && panelItem("send-4/0") === before[2],
                "the transfers read anew, one more added: the same rows (delegates)");
         same(findAll(panelItem("send-4/0"), "taildropFileState")[0].text, "15 %", "… showing their file's news");
-        same(findAll(panel, "taildropPanelItem").filter(item => shown(item)).map(item => item.modelData).slice(0, 3), ["send:p-laptop", "send-6/0", "send-3/0"],
+        same(findAll(panel, "taildropListItem").filter(item => shown(item)).map(item => item.modelData).slice(0, 3), ["send:p-laptop", "send-6/0", "send-3/0"],
              "… the new send under its device's header");
 
         // A transfer cleared: back to one panel
@@ -424,15 +454,15 @@ TestCase {
         fake.taildrop = taildropOf(calls, [send("send-10", "laptop", [file("p.txt", "running", { bytes: 100 }), file("q.txt", "queued"), file("r.txt", "queued")])],
                                    popupExtra());
         same([view.split, panelShown(), titles()], [true, true, ["laptop"]], "3 files sent from the page: two panels, laptop's header");
-        same(findAll(panel, "taildropPanelItem").filter(item => shown(item)).map(item => item.modelData), ["send:p-laptop", "send-10/0", "send-10/1", "send-10/2"],
+        same(findAll(panel, "taildropListItem").filter(item => shown(item)).map(item => item.modelData), ["send:p-laptop", "send-10/0", "send-10/1", "send-10/2"],
              "… its rows");
         calls.length = 0;
-        inside(panelItem("send:p-laptop"), "taildropPanelCancel")[0].clicked();
+        inside(panelItem("send:p-laptop"), "taildropListCancel")[0].clicked();
         same(calls, [["cancel", "send-10"]], "… its \"×\" there stops it");
         same(inside(sendRow("p-laptop"), "taildropPopupState")[0]?.text, "3 %", "… and laptop's line shows it");
         // A send to a device the popup no longer lists: in the files panel, under its name
         fake.taildrop = taildropOf(calls, [mine("send-11", "tablet", [file("s.txt", "sent")])], popupExtra());
-        same([view.split, titles(), inside(panelItem("send:p-tablet"), "taildropPanelClear").length], [true, ["tablet"], 1],
+        same([view.split, titles(), inside(panelItem("send:p-tablet"), "taildropListClear").length], [true, ["tablet"], 1],
              "a send to a device gone from the list: two panels, its header with Clear");
 
         // The widest popup still fits a small screen: at 1366 px it takes at most half
@@ -461,5 +491,239 @@ TestCase {
 
         view.destroy();
         fake.destroy();
+    }
+
+    // ---- the one file list ----
+
+    // Every MouseArea under a button, in order: its face first, the question's "×" after
+    function areasOf(button) {
+        const found = [];
+        const walk = node => {
+            if (!node)
+                return;
+            if (node instanceof MouseArea)
+                found.push(node);
+            for (const child of node.children ?? [])
+                walk(child);
+        };
+        walk(button);
+        return found;
+    }
+    // A click on a button's face; on its question's "×" (it takes the question back)
+    function click(button) {
+        areasOf(button)[0].clicked(null);
+    }
+    function takeBack(button) {
+        const areas = areasOf(button).filter(area => shown(area));
+        assert(areas.length >= 2, "a question's \"×\" beside " + button.objectName);
+        areas[areas.length - 1].clicked(null);
+    }
+
+    // The list's delegate for `key`, its capsule, and a capsule's parts
+    function listItem(list, key) {
+        return findAll(list, "taildropListItem").find(item => item.modelData === key && shown(item)) ?? null;
+    }
+    function cardOf(list, key) {
+        return findAll(listItem(list, key), "taildropFileCard").find(card => shown(card)) ?? null;
+    }
+    function partsOf(card) {
+        const bar = findAll(card, "taildropFileBar")[0];
+        const state = findAll(card, "taildropFileState")[0];
+        const buttons = findAll(card, "taildropNow").concat(findAll(card, "taildropFileCancel")).filter(button => shown(button));
+        return { name: findAll(card, "taildropFileName")[0], state: state, bar: shown(bar) ? bar : null, buttons: buttons,
+                 button: label => buttons.find(button => button.label === label) ?? null };
+    }
+
+    // The one file list (TaildropFileList, as the popup's files panel and the side panel use
+    // it): a capsule per file, every state; the warning tone; headers with their "×" or
+    // Clear, a rule above all but the first; the "×" that asks, per file and per group;
+    // "Send now"; capsules keep their identity by key
+    function capsules() {
+        const calls = [];
+        const fake = fakeClient();
+        const toLaptop = send("send-2", "laptop", [
+            file("a.txt", "sent"),
+            file("b.txt", "running", { bytes: 400 }),
+            file("c.txt", "running", { bytes: 200, progressAt: suite.now - 4 * suite.minute }),
+            file("d.txt", "queued"),
+            file("e.txt", "failed", { reason: "Not readable" }),
+            file("f.txt", "skipped")
+        ], { origin: "popup" });
+        const toPhone = send("send-1", "phone", [file("g.txt", "queued"), file("h.txt", "running", { bytes: 100 })], { origin: "popup" });
+        const saving = save("save-1", [file("i.bin", "running", { bytes: 500 }), file("j.bin", "queued")], { origin: "popup" });
+        fake.taildrop = taildropOf(calls, [toLaptop, toPhone, saving]);
+        // The client after the list is made: given to createObject, its lists would arrive as
+        // the engine's own lists, not arrays
+        const list = _list.createObject(null);
+        list.taildrop = fake.taildrop;
+
+        // --- a capsule per file, its parts inside it ---
+        same(findAll(list, "taildropListItem").filter(item => shown(item)).map(item => item.modelData),
+             ["send:p-laptop", "send-2/0", "send-2/1", "send-2/2", "send-2/3", "send-2/4", "send-2/5", "send:p-phone", "send-1/0", "send-1/1", "save", "save-1/0", "save-1/1"],
+             "one list: a header per device and for the saves, each file under it");
+        const card = cardOf(list, "send-2/2");
+        same([card !== null, card?.radius, String(card?.color)], [true, Api.theme.row.radius, String(Api.theme.surface)],
+             "a file's capsule: rounded as the theme's rows, on the surface colour");
+        assert(["send:p-laptop", "send:p-phone", "save"].every(key => cardOf(list, key) === null), "… headers have none");
+        const look = key => {
+            const parts = partsOf(cardOf(list, key));
+            return [parts.name.text, parts.state.text, parts.bar ? [parts.bar.kind, Math.round(parts.bar.value * 100) / 100] : null, parts.buttons.map(button => button.label)];
+        };
+        same(look("send-2/0"), ["a.txt", "Sent", ["success", 1], []], "sent: its capsule, full green bar, no button");
+        same(look("send-2/1"), ["b.txt", "40 %", ["normal", 0.4], ["×"]], "running: its share, its bar, its \"×\"");
+        same(look("send-2/2"), ["c.txt", "No progress for 4 min", ["warning", 0.2], ["×"]], "stalled: the stall line, the bar in warning, its \"×\" only");
+        same(look("send-2/3"), ["d.txt", "Queued", null, ["Send now", "×"]], "queued: no bar, \"Send now\" and its \"×\"");
+        same(look("send-2/4"), ["e.txt", "Not readable", ["warning", 1], []], "failed: why, the bar full in warning");
+        same(look("send-2/5"), ["f.txt", "Cancelled", null, []], "cancelled by its \"×\": no bar, no button");
+        same(look("save-1/1"), ["j.bin", "Queued", null, ["Fetch now", "×"]], "a queued save: \"Fetch now\"");
+        const tone = key => String(partsOf(cardOf(list, key)).state.color);
+        same([tone("send-2/2"), tone("send-2/4"), tone("send-2/0"), tone("send-2/3"), tone("send-2/1")],
+             [String(Api.theme.warning), String(Api.theme.warning), String(Api.theme.success), String(Api.theme.textMuted), String(Api.theme.textSecondary)],
+             "the text's tone: a stall and a failure in warning, sent in success, queued muted, running plain");
+        const stalledParts = partsOf(cardOf(list, "send-2/2"));
+        assert(stalledParts.name.parent !== stalledParts.state.parent && stalledParts.state.parent === stalledParts.buttons[0].parent,
+               "the name on a line of its own; the state and the buttons on the next");
+
+        // --- headers: their "×", a rule between groups ---
+        const header = key => listItem(list, key);
+        const rule = key => shown(findAll(header(key), "taildropListRule")[0]);
+        same([rule("send:p-laptop"), rule("send:p-phone"), rule("save")], [false, true, true], "a rule between groups, none above the first");
+        same(findAll(list, "taildropListTitle").filter(title => shown(title)).map(title => title.text), ["laptop", "phone", "Received files"], "the headers' titles");
+        assert(["send-2/0", "send-2/3", "send-1/0"].every(key => !shown(findAll(listItem(list, key), "taildropListRule")[0])), "… files have none");
+        const laptopCancel = findAll(header("send:p-laptop"), "taildropListCancel")[0];
+        same([laptopCancel.label, laptopCancel.confirm, laptopCancel.confirmLabel, laptopCancel.tooltip, laptopCancel.subject],
+             ["×", true, "Cancel?", "Cancel all files", "send-2"], "a header's \"×\" asks \"Cancel?\", about the ids it cancels");
+
+        // --- a file's "×": asks first, the question's "×" takes it back, the second click stops that file only ---
+        calls.length = 0;
+        const fileCancel = partsOf(cardOf(list, "send-2/1")).button("×");
+        click(fileCancel);
+        same([fileCancel.asking, calls], [true, []], "a file's \"×\": the first click asks, nothing stopped");
+        takeBack(fileCancel);
+        same([fileCancel.asking, calls], [false, []], "… the question's \"×\" takes it back, nothing stopped");
+        click(fileCancel);
+        click(fileCancel);
+        same(calls, [["skip", "send-2", 1]], "… asked again and answered: only that file stopped");
+        // The question dropped when its file ends
+        calls.length = 0;
+        const queuedCancel = partsOf(cardOf(list, "send-1/0")).button("×");
+        click(queuedCancel);
+        assert(queuedCancel.asking, "a queued file's \"×\" asked");
+        const phoneEnded = send("send-1", "phone", [file("g.txt", "sent"), file("h.txt", "running", { bytes: 100 })], { origin: "popup" });
+        fake.taildrop = taildropOf(calls, [toLaptop, phoneEnded, saving]);
+        list.taildrop = fake.taildrop;
+        same([partsOf(cardOf(list, "send-1/0")).buttons.length, calls], [0, []], "… its file ended: the question gone with its button, nothing stopped");
+
+        // --- a group's "×": asks, then stops every running transfer under it ---
+        const saveCancel = findAll(header("save"), "taildropListCancel")[0];
+        click(saveCancel);
+        same([saveCancel.asking, calls], [true, []], "the saves' \"×\": the first click asks, nothing stopped");
+        takeBack(saveCancel);
+        same([saveCancel.asking, calls], [false, []], "… taken back");
+        const twoToLaptop = [send("send-3", "laptop", [file("k.txt", "queued")], { origin: "popup" }), toLaptop, phoneEnded, saving];
+        fake.taildrop = taildropOf(calls, twoToLaptop);
+        list.taildrop = fake.taildrop;
+        same(laptopCancel.subject, "send-3 send-2", "a second send to laptop: its header's \"×\" now asks about both");
+        click(laptopCancel);
+        click(laptopCancel);
+        same(calls, [["cancel", "send-3"], ["cancel", "send-2"]], "… answered: it stops every send to laptop");
+
+        // --- "Send now" on a queued capsule starts it ---
+        calls.length = 0;
+        partsOf(cardOf(list, "send-2/3")).button("Send now").clicked();
+        partsOf(cardOf(list, "save-1/1")).button("Fetch now").clicked();
+        same(calls, [["now", "send-2", 3], ["now", "save-1", 1]], "\"Send now\" and \"Fetch now\" start their own file");
+
+        // --- capsules keep their identity by key ---
+        const before = { header: header("send:p-laptop"), stalled: cardOf(list, "send-2/2"), save: cardOf(list, "save-1/0") };
+        const moved = send("send-2", "laptop", toLaptop.files.map((item, index) => index === 2 ? Object.assign({}, item, { bytes: 900, progressAt: suite.now }) : Object.assign({}, item)),
+                           { origin: "popup" });
+        fake.taildrop = taildropOf(calls, [send("send-4", "desk", [file("l.txt", "queued")], { origin: "popup" }), moved, Object.assign({}, saving)]);
+        list.taildrop = fake.taildrop;
+        assert(header("send:p-laptop") === before.header && cardOf(list, "send-2/2") === before.stalled && cardOf(list, "save-1/0") === before.save,
+               "the transfers read anew, a device added, one gone: the same capsules");
+        same(look("send-2/2"), ["c.txt", "90 %", ["normal", 0.9], ["×"]], "… showing their file's news: moving again, out of warning");
+        same([rule("send:p-desk"), rule("send:p-laptop"), listItem(list, "send:p-phone")], [false, true, null],
+             "… the new first group without a rule, the next with one; the phone's group gone");
+
+        list.destroy();
+        fake.destroy();
+    }
+
+    // ---- in a window: the popup laid out ----
+
+    property var _steps: []
+    property Timer _clock: Timer {
+        interval: 20
+        repeat: true
+        property real until: 0
+        onTriggered: {
+            const step = suite._steps[0];
+            if (!step) {
+                stop();
+                return;
+            }
+            const ready = step.condition();
+            if (!ready && Date.now() < until)
+                return;
+            suite._steps.shift();
+            until = Date.now() + 5000;
+            if (!ready)
+                suite.fail("could not be checked within 5 s: " + step.what);
+            else
+                step.then();
+            if (suite._steps.length === 0) {
+                stop();
+                suite.finish();
+            }
+        }
+    }
+    function then(what, condition, action) {
+        _steps.push({ what: what, condition: condition, then: action });
+        if (!_clock.running) {
+            _clock.until = Date.now() + 5000;
+            _clock.start();
+        }
+    }
+
+    // At the popup's own width, two panels: a 40-character name stays whole in its capsule
+    // beside a stall line with its "×", and beside "Send now" with its "×" — they stand under it
+    function geometry() {
+        const fake = popupClient();
+        fake.devices = [{ id: "p-laptop", name: "laptop", online: true, ipv4: "100.64.0.9", canReceiveFiles: true }];
+        const longStalled = "holiday-video-from-the-beach-2026-01.mp4";
+        const longQueued = "holiday-video-from-the-beach-2026-02.mp4";
+        assert(longStalled.length === 40 && longQueued.length === 40, "two 40-character names");
+        fake.taildrop = taildropOf([], [send("send-1", "laptop", [
+            file(longStalled, "running", { bytes: 400, progressAt: suite.now - 13 * suite.minute }),
+            file(longQueued, "queued"),
+            file("c.txt", "queued")
+        ], { origin: "popup" })], { popupChoices: {}, popupNotes: {}, popupKept: [], statusText: "", waitingCount: 0, save: () => true });
+        _window.visible = true;
+        const view = _popup.createObject(_stage, { client: fake, _ready: true });
+        const panel = () => findAll(view, "taildropFilesPanel")[0];
+        const cardNamed = name => findAll(panel(), "taildropFileCard").find(card => shown(card) && findAll(card, "taildropFileName")[0].text === name) ?? null;
+        const laidOut = () => view.split && [longStalled, longQueued].every(name => {
+            const card = cardNamed(name);
+            return card !== null && card.width > 0 && findAll(card, "taildropFileName")[0].width > 0 && partsOf(card).buttons.every(button => button.width > 0);
+        });
+        then("the popup laid out in two panels", laidOut, () => {
+            assertEqual(view.width, view.implicitWidth, "the popup at its own width (" + view.width + " px)");
+            for (const [name, expected] of [[longStalled, ["No progress for 13 min", ["×"]]], [longQueued, ["Queued", ["Send now", "×"]]]]) {
+                const card = cardNamed(name);
+                const parts = partsOf(card);
+                same([parts.state.text, parts.buttons.map(button => button.label)], expected, name.slice(-6) + ": " + expected[0] + ", its buttons");
+                assert(!parts.name.truncated && parts.name.width + 0.5 >= parts.name.implicitWidth,
+                       "… the 40-character name whole (" + Math.round(parts.name.implicitWidth) + " of " + Math.round(parts.name.width) + " px)");
+                const nameBottom = parts.name.mapToItem(card, 0, parts.name.height).y;
+                assert(parts.buttons.every(button => button.mapToItem(card, 0, 0).y >= nameBottom) && parts.state.mapToItem(card, 0, 0).y >= nameBottom,
+                       "… its state and buttons under it, nothing beside it");
+                const right = card.mapToItem(panel(), card.width, 0).x;
+                assert(right <= panel().width + 0.5, "… the capsule inside the panel (" + Math.round(right) + " of " + panel().width + " px)");
+            }
+            view.destroy();
+            fake.destroy();
+            _window.visible = false;
+        });
     }
 }

@@ -10,8 +10,9 @@ import qs.api
 // chooser, then a row under the device: Send, its sends' progress, their result); received
 // files waiting with Save, the saves' progress ("Saving 2 of 5") and result; Settings… and the
 // admin console. With more than 2 files in the transfers it shows, the popup is two panels
-// side by side, as the calendar's: this one, a rule, and the files panel (TaildropFilesPanel:
-// a header per device, its files' rows; "Received files"); with 2 or fewer, the one-line
+// side by side, as the calendar's: this one, a rule, and the files panel (TaildropFilesPanel,
+// the one file list: a header per device, its files' capsules, a rule between devices;
+// "Received files"), the device rows then only their line and bar; with 2 or fewer, the one-line
 // states under the devices and the received files carry their "×" and a stalled file's line
 // with its "×" themselves. The shell sizes the popup by this content's width and animates
 // the change. Everything is the live client's state and actions (the module's main's, module

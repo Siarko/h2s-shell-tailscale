@@ -139,10 +139,9 @@ ColumnLayout {
                 }
             }
         }
-        TaildropFileRow {
+        TaildropFileCard {
             visible: _item.file !== null
             taildrop: root.taildrop
-            textMaxWidth: root.width * 0.5
             fileKey: _item.modelData
             row: _item.file !== null ? TaildropTransferRules.fileRow(_item.transfer, _item.file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
             offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._ready, _item.modelData) : []
@@ -368,10 +367,9 @@ ColumnLayout {
         model: ScriptModel {
             values: Object.keys(root._incomingByName)
         }
-        TaildropFileRow {
+        TaildropFileCard {
             required property string modelData
             objectName: "taildropIncoming"
-            textMaxWidth: root.width * 0.5
             row: TaildropTransferRules.incomingRow(root._incomingByName[modelData] ?? null)
         }
     }
