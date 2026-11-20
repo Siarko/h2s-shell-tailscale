@@ -16,11 +16,12 @@ import qs.api
 // <path> <IPv4>:` as the user, OUTSIDE the client's change lock (a long send must not block
 // Disconnect or the settings), without a time limit. TaildropTransferRules.schedule decides
 // which file starts: one at a time per device (a second send to it queues), devices side by
-// side up to maxParallel. A user-side `find -P` first, once per request, only for a clear
-// message (links, folders, unreadable, missing). Progress from the bus's OutgoingFiles, per
-// file and peer. A file with no progress for stallMs says so and waits for the user: Skip
-// (its process stopped, the next starts), "Send now" (the next starts beside it); nothing is
-// stopped by time. Cancel stops a transfer; Disconnect, logout, an account switch and the
+// side up to maxParallel; "Send now" on a waiting file starts it at once, past both. A
+// user-side `find -P` first, once per request, only for a clear message (links, folders,
+// unreadable, missing). Progress from the bus's OutgoingFiles, per file and peer. A file with
+// no progress for stallMs says so and waits for the user: its "×" (its process stopped, the
+// next starts), or "Send now" on a file behind it; nothing is stopped by time. A transfer's
+// "×" stops it; Disconnect, logout, an account switch and the
 // module going away stop all. Files come from the shell's chooser (module.chooseFiles): the
 // page's list (`chosen`, also pasted or dropped paths) or the bar popup's choices, one per
 // device (`popupChoices`), each sent from the row under its device, which shows its sends.
@@ -32,7 +33,7 @@ import qs.api
 // saves them as the user: a save transfer, each file its own run of
 // TaildropTransferRules.saveFileScript, without a time limit and OUTSIDE the change lock (a
 // stuck save never blocks Disconnect or the settings), one at a time unless "Fetch now"
-// starts the next beside a stalled one. Progress from the script's own lines. Skip leaves the
+// starts a waiting one at once. Progress from the script's own lines. A file's "×" leaves the
 // file waiting in Tailscale's inbox; logout, an account switch and the module going away stop
 // the saves (another account's inbox), Disconnect does not (the inbox is local). Files that
 // wait while a save runs join its queue. Auto-save runs only for an arrival (and once at
@@ -45,8 +46,9 @@ import qs.api
 // client ends it "Stopped"). An ended one stays in the notification list after the transfer
 // is cleared; all are closed when the client is destroyed (the module turned off, where the
 // shell closes them too). How it shows is the setting
-// mod.tailscale.taildropNotifications, read when the handle is made. Its Skip and "Send now" /
-// "Fetch now" call what the page's buttons call; dismissing it leaves the transfer going.
+// mod.tailscale.taildropNotifications, read when the handle is made. On a stall its Skip (the
+// stalled file's) and "Send now" / "Fetch now" (the first waiting file's) call what the
+// page's buttons call; dismissing it leaves the transfer going.
 QtObject {
     id: root
 
@@ -151,20 +153,21 @@ QtObject {
 
     readonly property var targets: TaildropRules.targets(client?.devices ?? [])
     // The page's choice of devices (its pills); a device gone or unavailable drops out
-    // (TaildropTransferRules.pickedTargets). Its Send, label and devices: `sendButton`
+    // (TaildropTransferRules.pickedTargets). Its Send, label and devices — or the "×" that
+    // stops the page's sends while they run: `sendButton`
     property var targetIds: []
     onTargetsChanged: _keepTargets()
     onTargetIdsChanged: _keepTargets()
-    readonly property var sendButton: TaildropTransferRules.sendButton(targets, targetIds, chosen.length)
+    readonly property var sendButton: TaildropTransferRules.sendButton(targets, targetIds, chosen.length, transfers)
     property var chosen: []
     property var inputProblems: []
     // The transfers, newest first (TaildropTransferRules: a transfer and its files). A send:
     // { id, kind: "send", targetId, targetName, targetArgument, origin: "page" | "popup" | "ipc",
     //   checking (the user-side check runs), message (why it stopped or failed as a whole),
     //   pageCleared, popupCleared, files [{ name, path, size, bytes, state, progressAt, token,
-    //   extraSlot, reason, problem (refused by the check), busId, runStartedAt }] }
+    //   forced, reason, problem (refused by the check), busId, runStartedAt }] }
     // A save: { id, kind: "save", origin, message, pageCleared, popupCleared, files [{ name (as
-    //   Tailscale has it), escaped, saveAs, size, bytes, state, progressAt, token, extraSlot,
+    //   Tailscale has it), escaped, saveAs, size, bytes, state, progressAt, token, forced,
     //   reason, savedAs, policy, folder, automatic, endedAt }] }
     property var transfers: []
     // Some send is being checked or runs; some save runs
@@ -173,8 +176,8 @@ QtObject {
     // Why the last send request was not taken (no operator, no device, offline, no files);
     // "" once one is
     property string sendError: ""
-    // A running file with no progress for this long says so (and offers Skip and "Send now" or
-    // "Fetch now"); nothing is stopped by time
+    // A running file with no progress for this long says so (and offers its "×"); nothing is
+    // stopped by time
     property int stallMs: TaildropTransferRules.stallMs
     // Files running at once across all devices
     property int maxParallel: TaildropTransferRules.maxParallel
@@ -418,7 +421,7 @@ QtObject {
             id: "send-" + (++_transferSerial), kind: "send", targetId: device.id, targetName: device.name, targetArgument: device.argument,
             origin: origin, checking: true, message: "", pageCleared: false, popupCleared: false, startedAt: Date.now(),
             files: paths.map(path => ({ name: TaildropRules.baseName(path), path: path, size: -1, bytes: 0, state: "queued", progressAt: 0, token: 0,
-                                        extraSlot: false, reason: "", problem: "", busId: "", runStartedAt: 0, endedAt: 0 }))
+                                        forced: false, reason: "", problem: "", busId: "", runStartedAt: 0, endedAt: 0 }))
         }));
         const ids = made.map(transfer => transfer.id);
         transfers = TaildropTransferRules.kept(made.slice().reverse().concat(transfers));
@@ -525,7 +528,8 @@ QtObject {
 
     // ---- What the views and IPC do (transfer ids and file indices) ----
 
-    // Skip: the file's process stopped (or a queued file never starts); the next one starts
+    // A file's "×" (a notification's Skip): the file's process stopped (or a queued file never
+    // starts); the next one starts
     function skipFile(transferId, index) {
         const transfer = _transfer(transferId);
         const file = transfer?.files[index] ?? null;
@@ -545,20 +549,20 @@ QtObject {
         return true;
     }
 
-    // "Send now" / "Fetch now" on a stalled file: the next file of its pool (its device, or the
-    // saves) starts beside it (only when TaildropTransferRules.fileOffers offers it)
+    // "Send now" / "Fetch now" on a waiting file: it starts at once beside what runs, past
+    // the limits (TaildropTransferRules.schedule's `forced`) — only where fileOffers offers it
+    // available (not while a file of its name goes to that device)
     function nowFile(transferId, index) {
         const key = TaildropTransferRules.fileKey(String(transferId ?? ""), index);
-        const offers = TaildropTransferRules.fileOffers(transfers.filter(transfer => transfer.checking !== true), key,
-                                                        { now: Date.now(), stallMs: stallMs, maxParallel: maxParallel, progressKnown: progressKnown });
-        if (!offers.some(offer => offer.action === "now"))
+        const offers = TaildropTransferRules.fileOffers(transfers.filter(transfer => transfer.checking !== true), key);
+        if (!offers.some(offer => offer.action === "now" && offer.available))
             return false;
-        _changeFile(String(transferId), index, { extraSlot: true });
+        _changeFile(String(transferId), index, { forced: true });
         _pump();
         return true;
     }
 
-    // Cancel on one transfer: every file not ended stops (a save's stay waiting, left alone by
+    // A transfer's "×": every file not ended stops (a save's stay waiting, left alone by
     // auto-save as after Skip)
     function cancelTransfer(transferId) {
         const transfer = _transfer(transferId);
@@ -984,7 +988,7 @@ QtObject {
             autoRuns++;
         const target = folder;
         const queued = fresh.map(file => ({ name: file.name, escaped: file.escaped, saveAs: file.saveAs, size: Math.max(-1, Number(file.size ?? -1)), bytes: 0,
-                                            state: "queued", progressAt: 0, token: 0, extraSlot: false, reason: "", savedAs: "",
+                                            state: "queued", progressAt: 0, token: 0, forced: false, reason: "", savedAs: "",
                                             policy: policy, folder: target, automatic: automatic, endedAt: 0 }));
         const open = transfers.find(transfer => transfer.kind === "save" && _running(transfer)) ?? null;
         if (open !== null) {

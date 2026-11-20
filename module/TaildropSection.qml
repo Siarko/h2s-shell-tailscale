@@ -59,8 +59,9 @@ ColumnLayout {
         return map;
     }
     readonly property var _targetIds: (taildrop?.targets ?? []).map(target => String(target.id)).filter((id, index, all) => all.indexOf(id) === index)
-    // Send's label and the devices it sends to: one decision (TaildropTransferRules.sendButton)
-    readonly property var _sendButton: taildrop?.sendButton ?? TaildropTransferRules.sendButton([], [], 0)
+    // Send's label and the devices it sends to, or the "×" that stops the page's sends: one
+    // decision (TaildropTransferRules.sendButton)
+    readonly property var _sendButton: taildrop?.sendButton ?? TaildropTransferRules.sendButton([], [], 0, [])
     // What fileOffers is asked with: the transfers past their check, the clock, the limits
     readonly property var _ready: (taildrop?.transfers ?? []).filter(transfer => transfer.checking !== true)
     readonly property var _offerOptions: ({ now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel,
@@ -87,7 +88,7 @@ ColumnLayout {
         readonly property var transfer: entry?.transfer ?? null
         readonly property var file: entry !== null && entry.index >= 0 ? entry.transfer.files[entry.index] ?? null : null
         readonly property bool isTitle: transfer !== null && file === null
-        // Cancel while running, Clear once ended (TaildropTransferRules.transferOffers)
+        // The "×" that asks while running, Clear once ended (TaildropTransferRules.transferOffers)
         readonly property var transferOffers: isTitle ? TaildropTransferRules.transferOffers(transfer) : []
         objectName: "taildropTransferItem"
         Layout.fillWidth: true
@@ -120,11 +121,17 @@ ColumnLayout {
                 model: ScriptModel {
                     values: _item.transferOffers.map(offer => offer.action)
                 }
-                SmallButton {
+                ConfirmButton {
                     required property string modelData
+                    readonly property var offer: _item.transferOffers.find(item => item.action === modelData) ?? null
                     objectName: modelData === "cancel" ? "taildropTransferCancel" : "taildropTransferClear"
                     size: "xs"
-                    label: _item.transferOffers.find(offer => offer.action === modelData)?.label ?? ""
+                    kind: modelData === "cancel" ? "danger" : "secondary"
+                    subject: _item.modelData
+                    confirm: offer?.confirm === true
+                    confirmLabel: offer?.confirmLabel ?? ""
+                    label: offer?.label ?? ""
+                    tooltip: offer?.tooltip ?? ""
                     onClicked: {
                         if (modelData === "cancel")
                             root.taildrop.cancelTransfer(_item.transfer.id);
@@ -298,11 +305,23 @@ ColumnLayout {
     RowLayout {
         visible: root._connected && root._operator
         spacing: 8
-        SmallButton {
+        ConfirmButton {
             objectName: "taildropSend"
+            kind: root._sendButton.action === "cancel" ? "danger" : "secondary"
+            subject: root._sendButton.action
+            confirm: root._sendButton.confirm === true
+            confirmLabel: root._sendButton.confirmLabel ?? ""
             label: root._sendButton.label
             available: root._sendButton.available
-            onClicked: root.taildrop.sendFiles()
+            tooltip: root._sendButton.tooltip ?? ""
+            onClicked: {
+                if (root._sendButton.action === "cancel") {
+                    for (const id of root._sendButton.cancelIds)
+                        root.taildrop.cancelTransfer(id);
+                } else {
+                    root.taildrop.sendFiles();
+                }
+            }
         }
     }
     Line {

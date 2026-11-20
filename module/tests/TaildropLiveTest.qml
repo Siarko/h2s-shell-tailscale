@@ -10,15 +10,16 @@ import "liveSuites.js" as LiveSuites
 // --` per file as the user, two devices side by side each with its own progress, two devices
 // picked on the page's pills (one Send, one check for both), a second
 // send to one device queued, Disconnect stopping every send, a file that does not move (the
-// page's stall line, Skip, "Send now", a late bus line), Cancel, a program that cannot start,
+// page's stall line, its "×", a late bus line), "Send now" on a queued file (beside the running
+// one, past the limit; one of a name already going there stays queued), Cancel, a program that cannot start,
 // an offline device, the daemon's refusal — and receiving — the bus's
 // arrivals for a user who is not the operator (a notice, no listing, no save), the operator's
 // listing and save with adversarial names into a real folder (sanitised, owned by the user,
 // numbered, overwritten, left waiting), a folder that is a link, saving by itself, giving the
 // operator up; saves per file outside the change lock: progress from the script's lines, a
-// file that does not move (the page's stall line, Skip leaving it waiting and auto-save
-// leaving it alone, the staging folder gone; "Fetch now"), Disconnect and Connect while a
-// save holds, logout stopping it, a script killed outright taking its fetch with it, a Skip
+// file that does not move (the page's stall line, its "×" leaving it waiting and auto-save
+// leaving it alone, the staging folder gone; "Fetch now" on the waiting one), Disconnect and Connect while a
+// save holds, logout stopping it, a script killed outright taking its fetch with it, a "×"
 // after the rename still "Saved"; the unlimited runs ending with the shell — and the
 // bar popup's send: the shell's chooser (answered through the test kit:
 // closed, locked, one file, two), the row under the device, Send, the progress bar from the
@@ -215,7 +216,7 @@ TestCase {
     }
 
     // The page's Taildrop section on the scenario's client, and a file's row there by its name
-    // → { state (its text), skip, now (its buttons) }, null none
+    // → { state (its text), cancel, now (its buttons) }, null none
     function sectionOf(s) {
         if (!s.section)
             s.section = _sectionComponent.createObject(null, { client: s.client });
@@ -225,7 +226,7 @@ TestCase {
         const label = findAll(sectionOf(s), "taildropFileName").find(item => item.text === name && shown(item)) ?? null;
         if (label === null)
             return null;
-        return { state: inRow(label.parent, "taildropFileState")?.text ?? "", skip: inRow(label.parent, "taildropSkip"), now: inRow(label.parent, "taildropNow") };
+        return { state: inRow(label.parent, "taildropFileState")?.text ?? "", cancel: inRow(label.parent, "taildropFileCancel"), now: inRow(label.parent, "taildropNow") };
     }
 
     // Waits until no `tailscale file cp` of this scenario runs (one grep over every environ,
@@ -548,7 +549,7 @@ TestCase {
         noSendsLeft(slow);
         thenShell(slow, "nothing completed", "ls \"$1/state/sent\" 2> /dev/null | wc -l", "completed", lines => same(lines, ["0"], "the killed sends never completed"));
 
-        // ---- A file that does not move: the stall line on the page, Skip; a late bus line changes nothing ----
+        // ---- A file that does not move: the stall line on the page, its "×"; a late bus line changes nothing ----
         const stall = scenario("stall-skip", { stallMs: 1500, env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin" }, operator),
                                                setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.bin\"", "printf 'bbbb' > \"$1/files/b.bin\""] });
         then(stall, "devices read", () => busReady(stall) && stall.client.canChange && drop(stall).targets.length > 0, () => {
@@ -562,16 +563,17 @@ TestCase {
         });
         then(stall, "the stall line", () => fileRowOf(stall, "a.bin")?.state === "No progress for 1 min", () => {
             const row = fileRowOf(stall, "a.bin");
-            assert(shown(row.skip), "… Skip offered on the row");
-            assert(shown(row.now) && row.now.label === "Send now", "… and \"Send now\"");
+            assert(shown(row.cancel) && row.cancel.confirm, "… its \"×\" offered on the row, asking first");
+            assert(!shown(row.now), "… no \"Send now\" on the stalled file");
+            assert(shown(fileRowOf(stall, "b.bin")?.now) && fileRowOf(stall, "b.bin").now.label === "Send now", "… the file behind it has it");
             assertEqual(sends(stall)[0].files[0].state, "running", "nothing stopped by time");
-            row.skip.clicked();
-            assertEqual(sends(stall)[0].files[0].state, "skipped", "Skip: the file skipped");
+            row.cancel.clicked();
+            assertEqual(sends(stall)[0].files[0].state, "skipped", "the \"×\" answered: that file stopped");
         });
         then(stall, "the next one sent", () => sends(stall)[0].files[1].state === "sent", () => {
-            same(sends(stall)[0].files.map(file => file.state), ["skipped", "sent"], "the first skipped, the second sent");
-            assertEqual(fileRowOf(stall, "a.bin")?.state, "Skipped", "the page says so");
-            assert(!shown(fileRowOf(stall, "a.bin")?.skip ?? null), "… no Skip on an ended file");
+            same(sends(stall)[0].files.map(file => file.state), ["skipped", "sent"], "the first stopped, the second sent");
+            assertEqual(fileRowOf(stall, "a.bin")?.state, "Cancelled", "the page says so");
+            assert(!shown(fileRowOf(stall, "a.bin")?.cancel ?? null), "… no \"×\" on an ended file");
             const file = sends(stall)[0].files[0];
             stall.lateId = file.busId;
             stall.lateBytes = file.bytes;
@@ -585,27 +587,34 @@ TestCase {
         noSendsLeft(stall);
         thenShell(stall, "what arrived", "ls \"$1/state/sent\"", "arrived", lines => same(lines, ["b.bin"], "only the second arrived"));
 
-        // ---- "Send now": the next file beside the stuck one, which may still finish ----
-        const now = scenario("send-now", { stallMs: 1500, env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin", TS_FAKE_SEND_DELAY: "1" }, operator),
-                                           setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.bin\"", "printf 'bbbb' > \"$1/files/b.bin\""] });
+        // ---- "Send now" on a queued file: it starts beside the running one, past the limit; one of a
+        // name already going there stays queued ----
+        const now = scenario("send-now", { env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin", TS_FAKE_SEND_DELAY: "1" }, operator),
+                                           setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/a.bin\"", "printf 'bbbb' > \"$1/files/b.bin\"",
+                                                   "mkdir -p \"$1/files/other\"", "printf 'cccc' > \"$1/files/other/a.bin\""] });
         then(now, "devices read", () => busReady(now) && now.client.canChange && drop(now).targets.length > 0, () => {
-            assert(drop(now).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [now.dir + "/files/a.bin", now.dir + "/files/b.bin"], origin: "page" }), "send two files");
+            drop(now).maxParallel = 1;
+            assert(drop(now).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [now.dir + "/files/a.bin", now.dir + "/files/b.bin", now.dir + "/files/other/a.bin"],
+                                         origin: "page" }), "send three files, one of them twice named a.bin");
         });
-        then(now, "stalled", () => {
-            const transfer = sends(now)[0];
-            return transfer?.checking === false && TaildropTransferRules.stalledFor(transfer.files[0], Date.now(), drop(now).stallMs) > 0;
-        }, () => {
-            assert(!drop(now).nowFile(sends(now)[0].id, 1), "\"Send now\" only on the stalled file");
-            assert(drop(now).nowFile(sends(now)[0].id, 0), "\"Send now\" on it");
-            same(sends(now)[0].files.map(file => file.state), ["running", "running"], "… the second starts beside it");
+        then(now, "the first runs", () => sends(now)[0]?.checking === false && sends(now)[0].files[0].state === "running" && sends(now)[0].files[0].busId !== "", () => {
+            same(sends(now)[0].files.map(file => file.state), ["running", "queued", "queued"], "one at a time: the others wait");
+            assert(!drop(now).nowFile(sends(now)[0].id, 0), "no \"Send now\" on the running file");
+            assert(!drop(now).nowFile(sends(now)[0].id, 2), "none on the file named as the one going there");
+            assert(drop(now).nowFile(sends(now)[0].id, 1), "\"Send now\" on the queued b.bin");
+            same(sends(now)[0].files.map(file => file.state), ["running", "running", "queued"],
+                 "… it starts beside the first, past the limit of 1; the same-named one stays queued");
         });
         then(now, "the second sent", () => sends(now)[0].files[1].state === "sent", () => {
-            assertEqual(sends(now)[0].files[0].state, "running", "the stuck one still runs");
+            same(sends(now)[0].files.map(file => file.state), ["running", "sent", "queued"], "the first untouched, still running; the same-named one still waits");
             _shell.run(["sh", "-c", "touch \"$1/state/send-release\"", "sh", now.dir], () => {});
         });
-        then(now, "the stuck one finishes", () => stateOf(sends(now)[0]) === "done", () => {
-            same(sends(now)[0].files.map(file => file.state), ["sent", "sent"], "both sent");
+        then(now, "all sent", () => stateOf(sends(now)[0]) === "done", () => {
+            same(sends(now)[0].files.map(file => file.state), ["sent", "sent", "sent"], "the first finished, then the same-named one went");
         });
+        noSendsLeft(now);
+        thenShell(now, "what arrived", "ls \"$1/state/sent\"; cat \"$1/state/sent/a.bin\"", "arrived",
+                  lines => same(lines, ["a.bin", "b.bin", "cccc"], "the same-named file arrived last, after the first a.bin"));
 
         // ---- Cancel: every file of the transfer stopped, no process left ----
         const cancel = scenario("cancel", { stallMs: 1500, env: Object.assign({ TS_FAKE_SEND_STALL: "a.bin", TS_FAKE_SEND_DELAY: "20" }, operator),
@@ -613,8 +622,8 @@ TestCase {
         then(cancel, "devices read", () => busReady(cancel) && cancel.client.canChange && drop(cancel).targets.length > 0, () => {
             drop(cancel).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [cancel.dir + "/files/a.bin", cancel.dir + "/files/b.bin"], origin: "page" });
         });
-        then(cancel, "stalled", () => sends(cancel)[0]?.checking === false && TaildropTransferRules.stalledFor(sends(cancel)[0].files[0], Date.now(), drop(cancel).stallMs) > 0, () => {
-            assert(drop(cancel).nowFile(sends(cancel)[0].id, 0), "\"Send now\": both run");
+        then(cancel, "the first runs", () => sends(cancel)[0]?.checking === false && sends(cancel)[0].files[0].state === "running", () => {
+            assert(drop(cancel).nowFile(sends(cancel)[0].id, 1), "\"Send now\" on the second: both run");
         });
         then(cancel, "both running", () => sends(cancel)[0].files.every(file => file.state === "running" && file.busId !== ""), () => {
             assert(drop(cancel).cancelTransfer(sends(cancel)[0].id), "Cancel");
@@ -794,7 +803,7 @@ TestCase {
             assertEqual(saves(saveProgress)[0].files[0].size, 40000, "the size from the listing");
             const row = fileRowOf(saveProgress, "big.bin");
             assert(/^\d+ %$/.test(row?.state ?? ""), "the page's row shows its share: " + row?.state);
-            assert(shown(row.skip), "… with Skip");
+            assert(shown(row.cancel), "… with its \"×\"");
         });
         then(saveProgress, "saved", () => savesIdle(saveProgress), () => {
             same(saves(saveProgress)[0].files.map(file => [file.state, file.bytes]), [["saved", 40000]], "saved, every byte");
@@ -804,7 +813,7 @@ TestCase {
         thenShell(saveProgress, "the folder", "ls -A \"$1/downloads\"; ls -A \"$1/state/inbox\" | wc -l; wc -c < \"$1/downloads/big.bin\"", "folder",
                   lines => same(lines, ["big.bin", "0", "40000"], "the whole file in the folder, no staging folder left, the inbox emptied"));
 
-        // ---- A save that does not move: the stall line, Skip; left waiting, auto-save leaves it ----
+        // ---- A save that does not move: the stall line, its "×"; left waiting, auto-save leaves it ----
         const saveStall = scenario("save-stall-skip", { stallMs: 1500, env: Object.assign({ TS_FAKE_FETCH_STALL: "a.bin" }, operator),
                                                         setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/state/inbox/a.bin\"", "printf 'bbbb' > \"$1/state/inbox/b.bin\""] });
         then(saveStall, "listed", () => busReady(saveStall) && saveStall.client.canChange && drop(saveStall).waitingCount === 2, () => {
@@ -816,11 +825,12 @@ TestCase {
         });
         then(saveStall, "the stall line", () => fileRowOf(saveStall, "a.bin")?.state === "No progress for 1 min", () => {
             const row = fileRowOf(saveStall, "a.bin");
-            assert(shown(row.skip), "… Skip offered on the row");
-            assert(shown(row.now) && row.now.label === "Fetch now", "… and \"Fetch now\"");
+            assert(shown(row.cancel), "… its \"×\" offered on the row");
+            assert(!shown(row.now), "… no \"Fetch now\" on the stalled file");
+            assert(shown(fileRowOf(saveStall, "b.bin")?.now) && fileRowOf(saveStall, "b.bin").now.label === "Fetch now", "… the file behind it has it");
             assertEqual(saves(saveStall)[0].files[0].state, "running", "nothing stopped by time");
-            row.skip.clicked();
-            assertEqual(saves(saveStall)[0].files[0].state, "skipped", "Skip: the file skipped");
+            row.cancel.clicked();
+            assertEqual(saves(saveStall)[0].files[0].state, "skipped", "the \"×\" answered: that file stopped");
         });
         then(saveStall, "the next one saved", () => saves(saveStall)[0].files[1].state === "saved", () => {
             same(saves(saveStall)[0].files.map(file => file.state), ["skipped", "saved"], "the first skipped, the second saved");
@@ -838,7 +848,7 @@ TestCase {
         thenShell(saveStall, "the folder and the inbox", "ls -A \"$1/downloads\"; echo ---; ls -A \"$1/state/inbox\"", "placed",
                   lines => same(lines, ["b.bin", "---", "a.bin"], "only the second saved; the skipped one waits in the inbox"));
 
-        // ---- "Fetch now": the next file beside the stuck one, which may still finish ----
+        // ---- "Fetch now" on a waiting file: it starts beside the stuck one, which may still finish ----
         const fetchNow = scenario("fetch-now", { stallMs: 1500, env: Object.assign({ TS_FAKE_FETCH_STALL: "a.bin" }, operator),
                                                  setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/state/inbox/a.bin\"", "printf 'bbbb' > \"$1/state/inbox/b.bin\""] });
         then(fetchNow, "listed", () => busReady(fetchNow) && fetchNow.client.canChange && drop(fetchNow).waitingCount === 2, () => {
@@ -848,8 +858,8 @@ TestCase {
             const file = saves(fetchNow)[0]?.files[0];
             return file?.bytes === 2000 && TaildropTransferRules.stalledFor(file, Date.now(), drop(fetchNow).stallMs) > 0;
         }, () => {
-            assert(!drop(fetchNow).nowFile(saves(fetchNow)[0].id, 1), "\"Fetch now\" only on the stalled file");
-            assert(drop(fetchNow).nowFile(saves(fetchNow)[0].id, 0), "\"Fetch now\" on it");
+            assert(!drop(fetchNow).nowFile(saves(fetchNow)[0].id, 0), "no \"Fetch now\" on the stalled file");
+            assert(drop(fetchNow).nowFile(saves(fetchNow)[0].id, 1), "\"Fetch now\" on the waiting one");
             same(saves(fetchNow)[0].files.map(file => file.state), ["running", "running"], "… the second starts beside it");
         });
         then(fetchNow, "the second saved", () => saves(fetchNow)[0].files[1].state === "saved", () => {
@@ -925,7 +935,7 @@ TestCase {
             assertEqual(count(hung.logLines, /^curl .*--max-time.* -o /), 0, "… the fetch under none");
         });
 
-        // ---- Skip after the rename (the removal holding): the late outcome line wins, "Saved" ----
+        // ---- A file's "×" after the rename (the removal holding): the late outcome line wins, "Saved" ----
         const lateSaved = scenario("skip-after-rename", { spyRunner: true, deleteSeconds: 30, env: Object.assign({ TS_FAKE_DELETE_HANG: "1" }, operator),
                                                           setup: [operatorPrefs, "printf 'data' > \"$1/state/inbox/a.txt\""] });
         then(lateSaved, "listed", () => busReady(lateSaved) && lateSaved.client.canChange && drop(lateSaved).waitingCount === 1, () => {
@@ -936,9 +946,9 @@ TestCase {
             "[ -f \"$1/downloads/a.txt\" ] && grep -q -- '-X DELETE' \"$1/log\" && echo placed || echo no", "placed", "placed", () => {
             assertEqual(saves(lateSaved)[0].files[0].state, "running", "the file still runs (its outcome line not written yet)");
             const row = fileRowOf(lateSaved, "a.txt");
-            assert(shown(row?.skip), "Skip offered");
-            row.skip.clicked();
-            assertEqual(saves(lateSaved)[0].files[0].state, "skipped", "Skip: skipped at once");
+            assert(shown(row?.cancel), "its \"×\" offered");
+            row.cancel.clicked();
+            assertEqual(saves(lateSaved)[0].files[0].state, "skipped", "the \"×\" answered: stopped at once");
         });
         then(lateSaved, "the late outcome", () => saves(lateSaved)[0].files[0].state === "saved", () => {
             same([fileRowOf(lateSaved, "a.txt")?.state, drop(lateSaved).saved[0]?.outcome, drop(lateSaved).saved[0]?.kept], ["Saved", "saved", true],
@@ -1169,7 +1179,7 @@ TestCase {
             const row = sendRowOf(popFail, peer);
             assertEqual(row.row.state.tone, "warning", "the daemon's failure: in the warning colour");
             assertEqual(drop(popFail).transfers.filter(transfer => TaildropTransferRules.shownIn(transfer, "popup")).length, 1, "… the earlier result gave way to it in the popup");
-            same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind], [true, "danger"], "… the bar in the danger colour");
+            same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind], [true, "warning"], "… the bar in the warning colour");
             assert(inRow(row, "taildropPopupState").text !== "" && inRow(row, "taildropPopupState").text !== "Sent", "… with its reason: " + inRow(row, "taildropPopupState").text);
         });
         // ---- Progress notifications: none for a short send, one for a long one ----

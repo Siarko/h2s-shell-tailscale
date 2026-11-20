@@ -33,6 +33,7 @@ Needs h2s-shell with module API 1.33.
 - Taildrop in the bar popup: "Send file…" under each device, also while a send to it runs, then its sends' progress and Cancel. With more than 2 files, a second panel beside the first, with a row per file under each device and "Received files".
 - Taildrop's sends and saves that take longer than 3 seconds show a progress notification, with Skip and "Send now" / "Fetch now" when a file stalls. Setting `mod.tailscale.taildropNotifications`: on screen until done (default) or briefly.
 - IPC `cancelTransfer`, `skipFile`, `nowFile`; `taildrop` lists the transfers.
+- Taildrop: every Cancel and Skip is a "×" that asks "Cancel?" first, per file and per transfer; a stopped file reads "Cancelled". Every waiting file has "Send now" / "Fetch now", which starts it at once (greyed while a file of the same name goes to that device); a stalled file has only its "×". Stalled and failed files, and the lines and bars around them, are in the warning colour. The page's Send turns into the asking "×" while its sends run.
 - Serve and Funnel: share local ports over HTTPS or TCP, Funnel per share, remove, stop all.
 - HTTPS certificate for this device's MagicDNS name.
 - Tailnet lock status.

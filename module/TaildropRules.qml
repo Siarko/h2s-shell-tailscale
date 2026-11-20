@@ -393,18 +393,23 @@ Singleton {
     //   choice  the files picked for it, not sent yet: { label, names, canSend, canDrop } —
     //           Send (sends to one device queue behind each other, to others run beside),
     //           "×" drops them
-    //   state   its sends (from the popup or the page): { kind, label, names, fraction, bar, text, tone,
-    //           canCancel, cancelIds, canClear, clearIds, stall }
+    //   state   its sends (from the popup or the page): { kind, label, nameLine, names,
+    //           fraction, bar, text, tone, offers, cancelIds, clearIds, stall, waiting }
     //     "sending"  one runs (a second queued behind it counts with it): the share sent over
-    //                all their files, the bar, Cancel (every one of them: cancelIds); while
-    //                one panel (not `split`), the first stalled file's line with Skip and
-    //                "Send now" (`stall`: { key, name, text, offers }); split, the files
-    //                panel shows it
-    //     "result"   they ended (sent, failed and why, cancelled): "×" clears them there
-    // `bar`: null (none), or { kind, value } for the public ProgressBar — running "normal",
-    // its share sent (-1 while checking, while no size is known or the progress cannot be
-    // read: of unknown length); sent "success", full; failed "danger", full; none when
-    // cancelled.
+    //                all their files, the bar, the "×" that asks "Cancel?" and stops every one
+    //                of them (popupDevice's offers, `ids`); while one panel (not `split`), the
+    //                first stalled file's line with its "×" (`stall`: { key, name, text,
+    //                offers }) and the first waiting file's line with its "Send now"
+    //                (`waiting`, the same shape). Split: no button and neither line — the
+    //                files panel has them
+    //     "result"   they ended (sent, failed and why, cancelled): Clear clears them there
+    //                (none when split, as above)
+    // `nameLine`: one file — its name (`label`) stands alone on the first line, its text and
+    // button under it. `tone` "warning" on a problem (a file stalled, failed or refused:
+    // popupDevice's `problem`). `bar`: null (none), or { kind, value } for the public
+    // ProgressBar — running "normal" ("warning" on a problem), its share sent (-1 while
+    // checking, while no size is known or the progress cannot be read: of unknown length);
+    // sent "success", full; failed "warning", full; none when cancelled.
     function popupRow(choices, device, deviceId, split) {
         const id = String(deviceId ?? "");
         if (id === "")
@@ -422,13 +427,17 @@ Singleton {
         const files = Array.isArray(device.files) ? device.files.filter(file => _isObject(file)) : [];
         const label = files.length === 1 ? String(files[0].name ?? "") : files.length > 1 ? files.length + " files" : "";
         const ids = list => Array.isArray(list) ? list.map(item => String(item)) : [];
+        const offers = split || !Array.isArray(device.offers) ? [] : device.offers;
+        const nameLine = files.length === 1;
         if (device.state === "checking" || device.state === "sending") {
             const totals = sendTotals(files);
             const fraction = device.state === "checking" || device.known === false ? -1 : totals.fraction;
-            return { kind: "sending", label: label, names: names(files), fraction: fraction, bar: { kind: "normal", value: fraction },
+            const tone = device.problem === true ? "warning" : "normal";
+            return { kind: "sending", label: label, nameLine: nameLine, names: names(files), fraction: fraction, bar: { kind: tone, value: fraction },
                      text: device.state === "checking" ? "Checking…" : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
-                     tone: "normal", canCancel: true, cancelIds: ids(device.cancelIds), canClear: false, clearIds: [],
-                     stall: !split && _isObject(device.stall) ? device.stall : null };
+                     tone: tone, offers: offers, cancelIds: ids(device.cancelIds), clearIds: [],
+                     stall: !split && _isObject(device.stall) ? device.stall : null,
+                     waiting: !split && _isObject(device.waiting) ? device.waiting : null };
         }
         if (!["done", "failed", "cancelled"].includes(device.state))
             return null;
@@ -438,10 +447,11 @@ Singleton {
         const text = device.state === "done" ? (refused.length > 0 ? "Sent " + good.length + " of " + files.length : "Sent")
             : device.state === "cancelled" ? (message || "Cancelled")
             : [message || "Not sent", good.length === 0 && refused.length === 1 ? String(refused[0].problem) : ""].filter(part => part !== "").join(" · ");
-        return { kind: "result", label: label, names: names(files), fraction: device.state === "done" ? 1 : -1, text: text,
-                 bar: device.state === "done" ? { kind: "success", value: 1 } : device.state === "failed" ? { kind: "danger", value: 1 } : null,
-                 tone: device.state === "done" ? "success" : device.state === "failed" ? "warning" : "muted",
-                 canCancel: false, cancelIds: [], canClear: true, clearIds: ids(device.clearIds), stall: null };
+        const problem = device.state === "failed" || (device.state === "done" && refused.length > 0);
+        return { kind: "result", label: label, nameLine: nameLine, names: names(files), fraction: device.state === "done" ? 1 : -1, text: text,
+                 bar: device.state === "done" ? { kind: problem ? "warning" : "success", value: 1 } : device.state === "failed" ? { kind: "warning", value: 1 } : null,
+                 tone: problem ? "warning" : device.state === "done" ? "success" : "muted",
+                 offers: offers, cancelIds: [], clearIds: ids(device.clearIds), stall: null, waiting: null };
     }
 
     // The files picked in the popup for one device ([] none)

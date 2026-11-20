@@ -249,18 +249,18 @@ QtObject {
             main.client.taildrop.cancelSend();
         }
 
-        // Cancel on one transfer (its id from `taildrop`)
+        // A transfer's "×" (its id from `taildrop`): every file not ended stops
         function cancelTransfer(transferId: string): void {
             main.client.taildrop.cancelTransfer(transferId);
         }
 
-        // Skip on one file of a transfer (its index in that transfer's files)
+        // A file's "×" (its index in that transfer's files): that file stops, the next goes on
         function skipFile(transferId: string, index: int): void {
             main.client.taildrop.skipFile(transferId, index);
         }
 
-        // "Send now" / "Fetch now" on a stalled file: the next file to its device (or the next
-        // waiting file) starts beside it
+        // "Send now" / "Fetch now" on a queued file: it starts at once beside what runs, past
+        // the limits; nothing while a file of its name goes to that device
         function nowFile(transferId: string, index: int): void {
             main.client.taildrop.nowFile(transferId, index);
         }

@@ -4,9 +4,9 @@ import Quickshell
 import qs.api
 
 // A Taildrop file's row, the same on the page and in the bar popup's files panel
-// (TaildropTransferRules.fileRow or incomingRow): its name, its text, its buttons (each label
-// with its action: fileOffers — Skip, "Send now" / "Fetch now"), then its bar. Public
-// elements only; what a button does is TaildropClient's.
+// (TaildropTransferRules.fileRow or incomingRow): its name, its text in its tone, its buttons
+// (fileOffers: each label with its action — "Send now" / "Fetch now", the "×" that asks
+// "Cancel?"), then its bar. Public elements only; what a button does is TaildropClient's.
 ColumnLayout {
     id: root
 
@@ -48,24 +48,31 @@ ColumnLayout {
             Layout.maximumWidth: root.textMaxWidth
             elide: Text.ElideRight
             text: root.row?.text ?? ""
-            color: root.row?.bar?.kind === "danger" ? Api.theme.warning
-                : root.row?.bar?.kind === "success" ? Api.theme.success
-                : root.row?.bar === null ? Api.theme.textMuted : Api.theme.textSecondary
+            color: root.row?.tone === "warning" ? Api.theme.warning
+                : root.row?.tone === "success" ? Api.theme.success
+                : root.row?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
         }
         Repeater {
             model: ScriptModel {
                 values: (root.offers ?? []).map(offer => offer.action)
             }
-            SmallButton {
+            ConfirmButton {
                 required property string modelData
-                objectName: modelData === "skip" ? "taildropSkip" : "taildropNow"
+                readonly property var offer: (root.offers ?? []).find(item => item.action === modelData) ?? null
+                objectName: modelData === "cancel" ? "taildropFileCancel" : "taildropNow"
                 size: "xs"
-                label: (root.offers ?? []).find(offer => offer.action === modelData)?.label ?? ""
+                kind: modelData === "cancel" ? "danger" : "secondary"
+                subject: root.fileKey
+                confirm: offer?.confirm === true
+                confirmLabel: offer?.confirmLabel ?? ""
+                label: offer?.label ?? ""
+                available: offer?.available !== false
+                tooltip: offer?.tooltip ?? ""
                 onClicked: {
                     const place = TaildropTransferRules.parseKey(root.fileKey);
                     if (place === null)
                         return;
-                    if (modelData === "skip")
+                    if (modelData === "cancel")
                         root.taildrop.skipFile(place.transferId, place.index);
                     else
                         root.taildrop.nowFile(place.transferId, place.index);

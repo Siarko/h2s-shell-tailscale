@@ -59,7 +59,7 @@ TestCase {
 
     function file(name, state, extra) {
         return Object.assign({ name: name, path: "/home/user/" + name, size: 1000, bytes: 0, state: state, progressAt: suite.now, token: 1,
-                               extraSlot: false, reason: "", problem: "", savedAs: "", busId: "", runStartedAt: 0, endedAt: 0 }, extra ?? {});
+                               forced: false, reason: "", problem: "", savedAs: "", busId: "", runStartedAt: 0, endedAt: 0 }, extra ?? {});
     }
     function send(id, targetName, files, extra) {
         return Object.assign({ id: id, kind: "send", targetId: "p-" + targetName, targetName: targetName, targetArgument: "100.64.0.9", origin: "page",
@@ -100,12 +100,12 @@ TestCase {
         if (item === null)
             return null;
         const bar = findAll(item, "taildropFileBar")[0];
-        const buttons = findAll(item, "taildropSkip").concat(findAll(item, "taildropNow")).filter(button => shown(button));
+        const buttons = findAll(item, "taildropNow").concat(findAll(item, "taildropFileCancel")).filter(button => shown(button));
         return {
             name: findAll(item, "taildropFileName")[0].text,
             text: findAll(item, "taildropFileState")[0].text,
             bar: shown(bar) ? [bar.kind, Math.round(bar.value * 100) / 100] : null,
-            buttons: buttons.map(button => button.label).sort(),
+            buttons: buttons.map(button => button.label),
             button: label => buttons.find(button => button.label === label) ?? null
         };
     }
@@ -145,8 +145,10 @@ TestCase {
                     "send-1", "send-1/0", "send-1/1"], "one list, newest first: a title, then its files");
         const titles = ["send-2", "save-1", "send-1"].map(key => titleOf(section, key));
         same(titles.map(title => [title.title, title.state, title.buttons]),
-             [["To laptop · 5 files", "", ["Cancel"]], ["Saving 4 files", "", ["Cancel"]], ["To phone · 2 files", "Stopped: disconnected", ["Clear"]]],
-             "titles, the stop's words, Cancel or Clear");
+             [["To laptop · 5 files", "", ["×"]], ["Saving 4 files", "", ["×"]], ["To phone · 2 files", "Stopped: disconnected", ["Clear"]]],
+             "titles, the stop's words, the \"×\" or Clear");
+        same([titles[0].button("×").confirm, titles[0].button("×").confirmLabel, titles[0].button("×").tooltip, titles[2].button("Clear").confirm],
+             [true, "Cancel?", "Cancel all files", false], "… the \"×\" asks \"Cancel?\" first; Clear does not");
 
         // --- the rows: texts, bars, buttons with their words ---
         const rows = key => {
@@ -154,30 +156,36 @@ TestCase {
             return row === null ? null : [row.name, row.text, row.bar, row.buttons];
         };
         same(rows("send-2/0"), ["a.txt", "Sent", ["success", 1], []], "sent: full, green, no button");
-        same(rows("send-2/1"), ["b.txt", "No progress for 3 min", ["normal", 0.4], ["Send now", "Skip"]], "stalled send: the stall line, Skip and \"Send now\"");
-        same(rows("send-2/2"), ["c.txt", "Queued", null, ["Skip"]], "queued: no bar, Skip");
-        same(rows("send-2/3"), ["d.txt", "Not readable", ["danger", 1], []], "failed: why, a red bar");
-        same(rows("send-2/4"), ["e.txt", "Skipped", null, []], "skipped: no bar, no button");
+        same(rows("send-2/1"), ["b.txt", "No progress for 3 min", ["warning", 0.4], ["×"]], "stalled send: the stall line, the bar in warning, its \"×\" only");
+        same(rows("send-2/2"), ["c.txt", "Queued", null, ["Send now", "×"]], "queued: no bar, \"Send now\" and the \"×\"");
+        same(rows("send-2/3"), ["d.txt", "Not readable", ["warning", 1], []], "failed: why, the bar in warning");
+        same(rows("send-2/4"), ["e.txt", "Cancelled", null, []], "its own \"×\" taken: \"Cancelled\", no bar, no button");
+        const fileCancel = rowOf(section, "send-2/2").button("×");
+        same([fileCancel.confirm, fileCancel.confirmLabel, fileCancel.tooltip, fileCancel.kind], [true, "Cancel?", "Cancel this file", "danger"],
+             "… a file's \"×\" asks \"Cancel?\" first");
+        same([String(findAll(itemOf(section, "send-2/1"), "taildropFileState")[0].color), String(findAll(itemOf(section, "send-2/0"), "taildropFileState")[0].color)],
+             [String(Api.theme.warning), String(Api.theme.success)], "… the stall's text in the warning tone, \"Sent\" in success");
         same(rows("save-1/0"), ["f.bin", "Saved as f (1).bin", ["success", 1], []], "saved under another name");
         same(rows("save-1/1"), ["g.bin", "Left waiting · name taken", null, []], "left waiting");
-        same(rows("save-1/2"), ["h.bin", "No progress for 2 min", ["normal", 0], ["Fetch now", "Skip"]], "stalled save: \"Fetch now\"");
+        same(rows("save-1/2"), ["h.bin", "No progress for 2 min", ["warning", 0], ["×"]], "stalled save: its \"×\" only");
+        same(rows("save-1/3"), ["i.bin", "Queued", null, ["Fetch now", "×"]], "a queued save: \"Fetch now\"");
         same(rows("send-1/1"), ["k.txt", "Cancelled", null, []], "cancelled");
 
         // Files still coming in: rows without buttons
         const incoming = findAll(section, "taildropIncoming").filter(item => shown(item));
         same(incoming.map(item => [findAll(item, "taildropFileName")[0].text, findAll(item, "taildropFileState")[0].text,
-                                   findAll(item, "taildropSkip").concat(findAll(item, "taildropNow")).filter(button => shown(button)).length]),
+                                   findAll(item, "taildropFileCancel").concat(findAll(item, "taildropNow")).filter(button => shown(button)).length]),
              [["l.iso", "Receiving · 25 %", 0]], "a file coming in: its share, no button");
 
         // --- every button calls the client with its transfer and file ---
-        rowOf(section, "send-2/1").button("Skip").clicked();
-        rowOf(section, "send-2/1").button("Send now").clicked();
-        rowOf(section, "save-1/2").button("Fetch now").clicked();
-        rowOf(section, "send-2/2").button("Skip").clicked();
-        titleOf(section, "save-1").button("Cancel").clicked();
+        rowOf(section, "send-2/1").button("×").clicked();
+        rowOf(section, "send-2/2").button("Send now").clicked();
+        rowOf(section, "save-1/3").button("Fetch now").clicked();
+        rowOf(section, "send-2/2").button("×").clicked();
+        titleOf(section, "save-1").button("×").clicked();
         titleOf(section, "send-1").button("Clear").clicked();
-        same(calls, [["skip", "send-2", 1], ["now", "send-2", 1], ["now", "save-1", 2], ["skip", "send-2", 2], ["cancel", "save-1"], ["clear", "send-1", "page"]],
-             "Skip, \"Send now\", \"Fetch now\", Cancel, Clear: each on its own transfer and file");
+        same(calls, [["skip", "send-2", 1], ["now", "send-2", 2], ["now", "save-1", 3], ["skip", "send-2", 2], ["cancel", "save-1"], ["clear", "send-1", "page"]],
+             "a file's \"×\", \"Send now\", \"Fetch now\", a transfer's \"×\", Clear: each on its own transfer and file");
 
         // --- a row keeps its identity while the list changes around it ---
         const before = { title: itemOf(section, "send-2"), stalled: itemOf(section, "send-2/1"), saveRow: itemOf(section, "save-1/2") };
@@ -189,16 +197,16 @@ TestCase {
         assert(itemOf(section, "send-1") === null && itemOf(section, "send-1/0") === null, "… its title and rows gone with it");
         assert(itemOf(section, "send-2") === before.title && itemOf(section, "send-2/1") === before.stalled && itemOf(section, "save-1/2") === before.saveRow,
                "… the others keep their rows (the same delegates)");
-        same(rows("send-2/1"), ["b.txt", "90 %", ["normal", 0.9], ["Skip"]], "… and show their file's news: moving again, no \"Send now\"");
-        same(rows("send-3/0"), ["m.txt", "Queued", null, ["Skip"]], "the new transfer's row");
+        same(rows("send-2/1"), ["b.txt", "90 %", ["normal", 0.9], ["×"]], "… and show their file's news: moving again, out of warning");
+        same(rows("send-3/0"), ["m.txt", "Queued", null, ["Send now", "×"]], "the new transfer's row");
         same(findAll(section, "taildropIncoming").filter(item => shown(item)).length, 0, "the file that came in: its row gone");
 
         // A send's progress unknown (the event stream down): "Sending…" and a bar of unknown length
         fake.taildrop = taildropOf(calls, [moved], { progressKnown: false });
-        same(rows("send-2/1"), ["b.txt", "Sending…", ["normal", -1], ["Skip"]], "no progress readable: \"Sending…\", never a stall");
-        // Being checked: "Checking…", and Cancel
+        same(rows("send-2/1"), ["b.txt", "Sending…", ["normal", -1], ["×"]], "no progress readable: \"Sending…\", never a stall");
+        // Being checked: "Checking…", and the "×"
         fake.taildrop = taildropOf(calls, [send("send-4", "laptop", [file("n.txt", "queued")], { checking: true })]);
-        same(["state", "buttons"].map(field => titleOf(section, "send-4")[field]), ["Checking…", ["Cancel"]], "being checked: said, Cancel offered");
+        same(["state", "buttons"].map(field => titleOf(section, "send-4")[field]), ["Checking…", ["×"]], "being checked: said, the \"×\" offered");
 
         // --- names from other people's devices: plain text ---
         fake.taildrop = taildropOf(calls, [send("send-5", crafted, [file(crafted, "running", { bytes: 10 })])],
@@ -257,6 +265,17 @@ TestCase {
              [["laptop", true, true], ["phone", false, true], ["tablet · offline", false, false], ["desk · offline", false, false]], "… showing each its own device's news");
         fake.taildrop = pickedState(["p1", "p4"]);
         same([sendButton().label, pills().map(pill => pill.picked)], ["Send to laptop", [true, false, false, false]], "an unavailable device drops out of the label and the pills");
+        // The page's sends running, nothing chosen: Send becomes the "×" that asks and stops them
+        const runningSends = [send("send-12", "phone", [file("a.txt", "running")]), send("send-11", "laptop", [file("a.txt", "running")], { origin: "popup" })];
+        fake.taildrop = taildropOf(calls, runningSends, { targets: devices, targetIds: ["p1"], chosen: [],
+                                                         sendButton: TaildropTransferRules.sendButton(devices, ["p1"], 0, runningSends) });
+        same([sendButton().label, sendButton().confirm, sendButton().confirmLabel, sendButton().available], ["×", true, "Cancel?", true],
+             "the page's sends running, nothing chosen: Send turns into the \"×\" that asks");
+        calls.length = 0;
+        sendButton().clicked();
+        same(calls, [["cancel", "send-12"]], "… answered: it stops the page's sends (not the popup's)");
+        fake.taildrop = pickedState(["p1"]);
+        same([sendButton().label, sendButton().confirm], ["Send to laptop", false], "… files chosen again: Send, without asking");
         fake.taildrop = taildropOf(calls, [send("send-7", "laptop", [file("a.txt", "queued")]), send("send-8", "phone", [file("a.txt", "queued")]),
                                            send("send-9", "tablet", [file("a.txt", "queued")])]);
         same(findAll(section, "taildropTransferTitle").filter(title => shown(title)).map(title => title.text),
@@ -327,15 +346,16 @@ TestCase {
         same([view.split, panelShown(), view.implicitWidth], [false, false, mainWidth], "2 files: one panel, the popup's own width");
         const laptop = sendRow("p-laptop");
         same([inside(laptop, "taildropPopupSent")[0]?.text, inside(laptop, "taildropPopupState")[0]?.text, inside(laptop, "taildropPopupCancel").length],
-             ["2 files", "20 %", 1], "… under the device: both sends on one line (the second queued behind the first is there), the share, Cancel");
+             ["2 files", "20 %", 1], "… under the device: both sends on one line (the second queued behind the first is there), the share, the \"×\"");
         same(inside(laptop, "taildropPopupStall")[0]?.text, "a.txt · No progress for 3 min", "… the stalled file's line");
-        same(inside(laptop, "taildropPopupSkip").concat(inside(laptop, "taildropPopupNow")).map(button => button.label), ["Skip", "Send now"], "… with Skip and \"Send now\"");
+        same(inside(laptop, "taildropPopupFileCancel").concat(inside(laptop, "taildropPopupNow")).map(button => button.label), ["×"], "… with its \"×\" only");
+        same([inside(laptop, "taildropPopupCancel")[0].label, inside(laptop, "taildropPopupCancel")[0].confirm, inside(laptop, "taildropPopupFileCancel")[0].confirm],
+             ["×", true, true], "… both \"×\" ask first");
         calls.length = 0;
-        inside(laptop, "taildropPopupSkip")[0].clicked();
-        inside(laptop, "taildropPopupNow")[0].clicked();
+        inside(laptop, "taildropPopupFileCancel")[0].clicked();
         inside(laptop, "taildropPopupCancel")[0].clicked();
-        same(calls, [["skip", "send-1", 0], ["now", "send-1", 0], ["cancel", "send-2"], ["cancel", "send-1"]],
-             "Skip and \"Send now\" on the stalled file; Cancel stops both sends to the device");
+        same(calls, [["skip", "send-1", 0], ["cancel", "send-2"], ["cancel", "send-1"]],
+             "the stalled file's \"×\" stops it; the line's \"×\" stops both sends to the device");
         same([sendRow("p-phone").visible, sendRow("p-desk").visible], [false, false], "… nothing under the other devices");
 
         // The received part: "Saving 1 of 2", its bar, a stalled file's "Fetch now"
@@ -343,12 +363,13 @@ TestCase {
                                    popupExtra({ waitingCount: 1, statusText: "1 file received" }));
         const saved = findAll(view, "tailscalePopupSaved")[0];
         same([view.split, inside(saved, "taildropPopupState")[0]?.text, shown(findAll(saved, "taildropPopupProgress")[0]), inside(saved, "taildropPopupCancel").length],
-             [false, "Saving 1 of 2", true, 1], "a save of 2 files: one panel, \"Saving 1 of 2\", the bar, Cancel");
+             [false, "Saving 1 of 2", true, 1], "a save of 2 files: one panel, \"Saving 1 of 2\", the bar, the \"×\"");
+        same(findAll(saved, "taildropPopupProgress")[0].kind, "warning", "… a file stalled: the bar in warning");
         same(inside(saved, "taildropPopupStall")[0]?.text, "g.bin · No progress for 2 min", "… a stalled file's line");
-        same(inside(saved, "taildropPopupSkip").concat(inside(saved, "taildropPopupNow")).map(button => button.label), ["Skip", "Fetch now"], "… Skip and \"Fetch now\"");
+        same(inside(saved, "taildropPopupFileCancel").concat(inside(saved, "taildropPopupNow")).map(button => button.label), ["×"], "… its \"×\"");
         fake.taildrop = taildropOf(calls, [save("save-1", [file("f.bin", "saved"), file("g.bin", "saved", { savedAs: "g (1).bin" })])], popupExtra());
         calls.length = 0;
-        same([inside(saved, "taildropPopupState")[0]?.text, inside(saved, "taildropPopupClear").length], ["Saved 2 files", 1], "… ended: how it went, \"×\"");
+        same([inside(saved, "taildropPopupState")[0]?.text, inside(saved, "taildropPopupClear").map(button => button.label)], ["Saved 2 files", ["Clear"]], "… ended: how it went, Clear");
         inside(saved, "taildropPopupClear")[0].clicked();
         same(calls, [["clear", "save-1", "popup"]], "… which clears it from the popup");
 
@@ -365,16 +386,21 @@ TestCase {
         const panelItem = key => findAll(panel, "taildropPanelItem").find(item => item.modelData === key && shown(item)) ?? null;
         same(findAll(panel, "taildropPanelItem").filter(item => shown(item)).map(item => item.modelData),
              ["send:p-desk", "send-5/0", "send:p-phone", "send-4/0", "send:p-laptop", "send-3/0"], "… each with its file's row under it");
-        same([findAll(panelItem("send-3/0"), "taildropFileState")[0].text, inside(panelItem("send-3/0"), "taildropSkip").length, inside(panelItem("send-3/0"), "taildropNow").length],
-             ["No progress for 3 min", 1, 0], "… the stalled file's row: its line and Skip (nothing waits behind it for \"Send now\")");
+        same([findAll(panelItem("send-3/0"), "taildropFileState")[0].text, inside(panelItem("send-3/0"), "taildropFileCancel").length, inside(panelItem("send-3/0"), "taildropNow").length],
+             ["No progress for 3 min", 1, 0], "… the stalled file's row: its line and its \"×\", no \"Send now\"");
+        same([inside(panelItem("send-5/0"), "taildropNow").length, inside(panelItem("send-5/0"), "taildropFileCancel").length], [1, 1],
+             "… a queued file's row: \"Send now\" and its \"×\"");
         const laptopSplit = sendRow("p-laptop");
         same([inside(laptopSplit, "taildropPopupSent")[0]?.text, inside(laptopSplit, "taildropPopupState")[0]?.text, inside(laptopSplit, "taildropPopupStall").length,
-              inside(laptopSplit, "taildropPopupSkip").length],
-             ["a.txt", "40 %", 0, 0], "the device rows show only their one-line state: no stall line, no Skip");
+              inside(laptopSplit, "taildropPopupFileCancel").length, inside(laptopSplit, "taildropPopupCancel").length],
+             ["a.txt", "40 %", 0, 0, 0], "the device rows show only their one-line state: no stall line, no button");
+        same(findAll(laptopSplit, "taildropPopupProgress")[0].kind, "warning", "… a stalled file's device: its bar in warning");
         calls.length = 0;
         inside(panelItem("send:p-phone"), "taildropPanelCancel")[0].clicked();
-        inside(panelItem("send-3/0"), "taildropSkip")[0].clicked();
-        same(calls, [["cancel", "send-4"], ["skip", "send-3", 0]], "a header's Cancel stops its device's sends; a row's Skip its file");
+        inside(panelItem("send-3/0"), "taildropFileCancel")[0].clicked();
+        inside(panelItem("send-5/0"), "taildropNow")[0].clicked();
+        same(calls, [["cancel", "send-4"], ["skip", "send-3", 0], ["now", "send-5", 0]],
+             "a header's \"×\" stops its device's sends; a row's \"×\" its file; \"Send now\" its file");
 
         // The files panel's rows keep their identity (keys) while the transfers are read anew
         const before = [panelItem("send:p-laptop"), panelItem("send-3/0"), panelItem("send-4/0")];
@@ -400,7 +426,7 @@ TestCase {
              "… its rows");
         calls.length = 0;
         inside(panelItem("send:p-laptop"), "taildropPanelCancel")[0].clicked();
-        same(calls, [["cancel", "send-10"]], "… Cancel there stops it");
+        same(calls, [["cancel", "send-10"]], "… its \"×\" there stops it");
         same(inside(sendRow("p-laptop"), "taildropPopupState")[0]?.text, "3 %", "… and laptop's line shows it");
         // A send to a device the popup no longer lists: in the files panel, under its name
         fake.taildrop = taildropOf(calls, [mine("send-11", "tablet", [file("s.txt", "sent")])], popupExtra());

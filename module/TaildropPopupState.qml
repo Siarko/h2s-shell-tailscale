@@ -5,10 +5,10 @@ import qs.api
 
 // One line of Taildrop's in the bar popup: a device's sends (TaildropRules.popupRow's
 // `state`) or the received part's saves (TaildropTransferRules.popupSave). What they are
-// (`label`, none for the saves), how they go, Cancel while running or "×" once ended,
-// one bar, then — while the popup is one panel — the first stalled file's line with Skip and
-// "Send now" / "Fetch now" (`stall`). Every label comes with its action from the rules;
-// what a button does is TaildropClient's.
+// (`label`, none for the saves), how they go, its buttons (`offers`: the "×" that asks while
+// running, Clear once ended), one bar, then — while the popup is one panel — the first
+// stalled file's line with its "×" (`stall`). Every label comes with its action from the
+// rules; what a button does is TaildropClient's.
 ColumnLayout {
     id: root
 
@@ -51,25 +51,29 @@ ColumnLayout {
             color: root.line?.tone === "success" ? Api.theme.success : root.line?.tone === "warning" ? Api.theme.warning
                 : root.line?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
         }
-        SmallButton {
-            objectName: "taildropPopupCancel"
-            visible: root.line?.canCancel === true
-            label: "Cancel"
-            size: "xs"
-            onClicked: {
-                for (const id of root.line?.cancelIds ?? [])
-                    root.taildrop.cancelTransfer(id);
+        Repeater {
+            model: ScriptModel {
+                values: (root.line?.offers ?? []).map(offer => offer.action)
             }
-        }
-        SmallButton {
-            objectName: "taildropPopupClear"
-            visible: root.line?.canClear === true
-            label: "×"
-            size: "xs"
-            tooltip: "Clear"
-            onClicked: {
-                for (const id of root.line?.clearIds ?? [])
-                    root.taildrop.dismissTransfer(id, "popup");
+            ConfirmButton {
+                required property string modelData
+                readonly property var offer: (root.line?.offers ?? []).find(item => item.action === modelData) ?? null
+                objectName: modelData === "cancel" ? "taildropPopupCancel" : "taildropPopupClear"
+                size: "xs"
+                kind: modelData === "cancel" ? "danger" : "secondary"
+                subject: (offer?.ids ?? []).join(" ")
+                confirm: offer?.confirm === true
+                confirmLabel: offer?.confirmLabel ?? ""
+                label: offer?.label ?? ""
+                tooltip: offer?.tooltip ?? ""
+                onClicked: {
+                    for (const id of offer?.ids ?? []) {
+                        if (modelData === "cancel")
+                            root.taildrop.cancelTransfer(id);
+                        else
+                            root.taildrop.dismissTransfer(id, "popup");
+                    }
+                }
             }
         }
     }
@@ -82,7 +86,7 @@ ColumnLayout {
         value: root.line?.bar?.value ?? 0
     }
 
-    // A stalled file: its name and "No progress for N min", Skip, "Send now" / "Fetch now"
+    // A stalled file: its name and "No progress for N min", its "×"
     RowLayout {
         visible: (root.line?.stall ?? null) !== null
         Layout.fillWidth: true
@@ -98,16 +102,23 @@ ColumnLayout {
             model: ScriptModel {
                 values: (root.line?.stall?.offers ?? []).map(offer => offer.action)
             }
-            SmallButton {
+            ConfirmButton {
                 required property string modelData
-                objectName: modelData === "skip" ? "taildropPopupSkip" : "taildropPopupNow"
+                readonly property var offer: (root.line?.stall?.offers ?? []).find(item => item.action === modelData) ?? null
+                objectName: modelData === "cancel" ? "taildropPopupFileCancel" : "taildropPopupNow"
                 size: "xs"
-                label: (root.line?.stall?.offers ?? []).find(offer => offer.action === modelData)?.label ?? ""
+                kind: modelData === "cancel" ? "danger" : "secondary"
+                subject: root.line?.stall?.key ?? ""
+                confirm: offer?.confirm === true
+                confirmLabel: offer?.confirmLabel ?? ""
+                label: offer?.label ?? ""
+                available: offer?.available !== false
+                tooltip: offer?.tooltip ?? ""
                 onClicked: {
                     const place = TaildropTransferRules.parseKey(root.line?.stall?.key ?? "");
                     if (place === null)
                         return;
-                    if (modelData === "skip")
+                    if (modelData === "cancel")
                         root.taildrop.skipFile(place.transferId, place.index);
                     else
                         root.taildrop.nowFile(place.transferId, place.index);

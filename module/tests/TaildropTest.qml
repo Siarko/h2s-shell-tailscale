@@ -228,14 +228,23 @@ TestCase {
 
         // `device`: TaildropTransferRules.popupDevice's reading of the popup's sends to it
         const file = (name, changes) => Object.assign({ path: "/f/" + name, name: name, ok: true, size: 1000, sent: 0, outcome: "sending", problem: "" }, changes);
-        const stall = { key: "send-1/0", name: "a", text: "No progress for 3 min", offers: [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }] };
+        const stall = { key: "send-1/0", name: "a", text: "No progress for 3 min",
+                        offers: [{ action: "cancel", label: "×", available: true, tooltip: "Cancel this file", confirm: true, confirmLabel: "Cancel?" }] };
+        const waiting = { key: "send-2/0", name: "b", text: "Queued", offers: [{ action: "now", label: "Send now", available: true, tooltip: "", confirm: false, confirmLabel: "" }] };
+        const cancelAll = { action: "cancel", label: "×", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel?", ids: ["send-2", "send-1"] };
         const sending = { targetId: "p1", state: "sending", message: "", known: true, files: [file("a", { sent: 500 }), file("b", { size: 3000 })],
-                          cancelIds: ["send-2", "send-1"], clearIds: [], stall: null };
+                          cancelIds: ["send-2", "send-1"], clearIds: [], offers: [cancelAll], problem: false, stall: null, waiting: null };
         const running = rules.popupRow(null, sending, "p1").state;
-        same([running.kind, running.label, running.fraction, running.text, running.canCancel, running.canClear], ["sending", "2 files", 0.125, "12 %", true, false],
-             "sends run: their bytes over all files (500 of 4000), Cancel");
-        same(running.cancelIds, ["send-2", "send-1"], "… Cancel stops every send to the device, the one queued behind too");
+        same([running.kind, running.label, running.nameLine, running.fraction, running.text, running.tone], ["sending", "2 files", false, 0.125, "12 %", "normal"],
+             "sends run: their bytes over all files (500 of 4000); several files: \"2 files\" on the line with the share");
+        same([running.offers, running.cancelIds], [[cancelAll], ["send-2", "send-1"]], "… the \"×\" that asks, stopping every send to the device, the one queued behind too");
         same(running.bar, { kind: "normal", value: 0.125 }, "… the bar: its share, in the normal colour");
+        same(rules.popupRow(null, sending, "p1", true).state.offers, [], "… two panels: no button on the device's line (the files panel has it)");
+        const one = rules.popupRow(null, Object.assign({}, sending, { files: [file("a", { sent: 500 })] }), "p1").state;
+        same([one.label, one.nameLine], ["a", true], "one file: its name alone on its line, the text and \"×\" under it");
+        const troubled = rules.popupRow(null, Object.assign({}, sending, { problem: true, stall: stall, waiting: waiting }), "p1").state;
+        same([troubled.tone, troubled.bar.kind], ["warning", "warning"], "a problem (a stall, a failed file): the line and the bar in warning");
+        same([troubled.stall, troubled.waiting], [stall, waiting], "… one panel: the stalled file's line (its \"×\") and the waiting file's (its \"Send now\")");
         same(rules.popupRow(choice, sending, "p1").choice.label, "report.pdf",
              "a choice made meanwhile shows beside the running send (it queues behind it)");
         same(rules.popupRow(choice, sending, "p1").state.kind, "sending", "… and the send's line stays");
@@ -246,20 +255,25 @@ TestCase {
              ["Sending…", { kind: "normal", value: -1 }], "the progress cannot be read: \"Sending…\", a bar of unknown length");
         same([rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1").state.bar, rules.popupRow(null, Object.assign({}, sending, { files: [file("a", { size: 0 })] }), "p1").state.bar],
              [{ kind: "normal", value: -1 }, { kind: "normal", value: -1 }], "… checking, or no size known: a bar of unknown length");
-        same(rules.popupRow(null, Object.assign({}, sending, { stall: stall }), "p1").state.stall, stall, "a stalled file while one panel: its line, Skip and \"Send now\"");
-        same(rules.popupRow(null, Object.assign({}, sending, { stall: stall }), "p1", true).state.stall, null, "… two panels: the files panel has it, not the device's line");
+        const splitTroubled = rules.popupRow(null, Object.assign({}, sending, { problem: true, stall: stall, waiting: waiting }), "p1", true).state;
+        same([splitTroubled.stall, splitTroubled.waiting, splitTroubled.tone], [null, null, "warning"],
+             "… two panels: the files panel has the lines, not the device's line; the warning stays");
 
-        const ended = (state, changes) => rules.popupRow(null, Object.assign({}, sending, { state: state, cancelIds: [], clearIds: ["send-1"] }, changes), "p1").state;
-        same([ended("done").kind, ended("done").text, ended("done").tone, ended("done").canClear, ended("done").canCancel], ["result", "Sent", "success", true, false],
-             "sent: said so, \"×\" clears it");
+        const clear = { action: "clear", label: "Clear", available: true, tooltip: "", confirm: false, confirmLabel: "", ids: ["send-1"] };
+        const ended = (state, changes) => rules.popupRow(null, Object.assign({}, sending, { state: state, cancelIds: [], clearIds: ["send-1"], offers: [clear] }, changes), "p1").state;
+        same([ended("done").kind, ended("done").text, ended("done").tone, ended("done").offers], ["result", "Sent", "success", [clear]],
+             "sent: said so, Clear clears it");
+        same(rules.popupRow(null, Object.assign({}, sending, { state: "done", offers: [clear] }), "p1", true).state.offers, [], "… two panels: no Clear on the line");
         same(ended("done").clearIds, ["send-1"], "… every ended send it shows");
         same(ended("done", { files: [file("a"), file("b", { ok: false, problem: "Folder" })] }).text, "Sent 1 of 2", "… one left out: counted");
         same([ended("failed", { message: "Device can't receive files" }).text, ended("failed").tone], ["Device can't receive files", "warning"], "failed: why");
+        same([ended("done", { files: [file("a"), file("b", { ok: false, problem: "Folder" })] }).tone, ended("done", { files: [file("a"), file("b", { ok: false, problem: "Folder" })] }).bar],
+             ["warning", { kind: "warning", value: 1 }], "… one refused: a problem, in warning");
         same(ended("failed", { message: "Nothing to send", files: [file("x", { ok: false, problem: "Not found" })] }).text, "Nothing to send · Not found",
              "… the one file's problem");
         same([ended("cancelled", { message: "Cancelled" }).text, ended("cancelled").tone], ["Cancelled", "muted"], "cancelled");
-        same([ended("done").bar, ended("failed").bar, ended("cancelled").bar], [{ kind: "success", value: 1 }, { kind: "danger", value: 1 }, null],
-             "the bar at the end: full in the success colour, full in the danger colour, none when cancelled");
+        same([ended("done").bar, ended("failed").bar, ended("cancelled").bar], [{ kind: "success", value: 1 }, { kind: "warning", value: 1 }, null],
+             "the bar at the end: full in the success colour, full in the warning colour, none when cancelled");
         same(ended("done", { stall: stall }).stall, null, "… no stall line once ended");
         const both = rules.popupRow(choice, Object.assign({}, sending, { state: "done", clearIds: ["send-1"] }), "p1");
         same([both.choice.label, both.state.kind], ["report.pdf", "result"], "a new choice beside the last result (Send clears that)");

@@ -4,11 +4,11 @@ import Quickshell
 import qs.api
 
 // The bar popup's files panel, beside its main panel while it shows more than 2 files
-// (TaildropTransferRules.popupSplit): a header per device the popup sends to (its name, Cancel
-// or Clear for its sends there), its files' rows under it (TaildropFileRow: the bar, the text,
-// Skip, "Send now"); the saves under "Received files" ("Fetch now"). It scrolls on its own
+// (TaildropTransferRules.popupSplit): a header per device the popup sends to (its name, the
+// "×" that asks or Clear for its sends there), its files' rows under it (TaildropFileRow: the
+// bar, the text, "Send now", "×"); the saves under "Received files" ("Fetch now"). It scrolls on its own
 // within the height it is given. The Repeater's model is keys (TaildropTransferRules
-// .popupPanel); each delegate looks its item up by key, so a row keeps its identity while
+// .fileList); each delegate looks its item up by key, so a row keeps its identity while
 // transfers come and go. Public elements only; every decision the rules', every action
 // TaildropClient's.
 Item {
@@ -20,7 +20,7 @@ Item {
     // Built a tick after the popup (its _ready: "The Repeater crash")
     property bool ready: false
 
-    readonly property var _panel: TaildropTransferRules.popupPanel(taildrop?.transfers ?? [])
+    readonly property var _panel: TaildropTransferRules.fileList(taildrop?.transfers ?? [], "popup")
     // What fileOffers is asked with: the transfers past their check, the clock, the limits
     readonly property var _offerable: (taildrop?.transfers ?? []).filter(transfer => transfer.checking !== true)
     readonly property var _offerOptions: ({ now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel,
@@ -84,12 +84,17 @@ Item {
                             model: ScriptModel {
                                 values: _item.isHeader ? _item.entry.offers.map(offer => offer.action) : []
                             }
-                            SmallButton {
+                            ConfirmButton {
                                 required property string modelData
                                 readonly property var offer: _item.entry?.offers?.find(item => item.action === modelData) ?? null
                                 objectName: modelData === "cancel" ? "taildropPanelCancel" : "taildropPanelClear"
                                 size: "xs"
+                                kind: modelData === "cancel" ? "danger" : "secondary"
+                                subject: _item.modelData
+                                confirm: offer?.confirm === true
+                                confirmLabel: offer?.confirmLabel ?? ""
                                 label: offer?.label ?? ""
+                                tooltip: offer?.tooltip ?? ""
                                 onClicked: {
                                     for (const id of offer?.ids ?? []) {
                                         if (modelData === "cancel")

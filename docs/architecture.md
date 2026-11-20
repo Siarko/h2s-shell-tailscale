@@ -162,7 +162,8 @@ module has no clock of its own.
 - Actions run one at a time (`busy`, `operation`). A second change while one runs is refused.
 - A Taildrop send runs outside this lock, so Disconnect stays free. Each file is its own
   `file cp` run without a time limit; `TaildropTransferRules.schedule` decides which file
-  starts (one per device, more with "Send now", at most 4 across devices). Progress comes
+  starts (one per device, at most 4 across devices; "Send now" on a queued file starts it at
+  once past both, never beside a file of its name to that device). Progress comes
   from the bus's OutgoingFiles, each entry given to one file by peer, name and the order of
   the runs (`TaildropTransferRules.assignBus`); a file that does not move is shown as
   stalled, never stopped by time — and only while the event stream is up, since without it
@@ -170,7 +171,7 @@ module has no clock of its own.
   every send.
 - Saving received files runs outside the lock too. Each waiting file is its own run of
   `TaildropTransferRules.saveFileScript` (as you, without a time limit), scheduled in the
-  saves' own pool (one at a time, more with "Fetch now"). The script's steps:
+  saves' own pool (one at a time; "Fetch now" starts a waiting file at once). The script's steps:
   1. The folder must be a real directory (not a link) that you own and may write.
   2. The file is fetched from the local API (`GET files/<name>`) into a private staging
      folder inside it (`mktemp -d`, `.tailscale-receiving.XXXXXX`). Meanwhile the script
@@ -183,7 +184,7 @@ module has no clock of its own.
      out of time or is stopped leaves the inbox copy; the file still counts as saved.
   5. One outcome line (`parseSaveLine`): saved, left, failed, or the folder's problem.
 
-  Skip stops the run. Before the rename, the script's trap removes the staging folder and
+  A file's "×" stops the run. Before the rename, the script's trap removes the staging folder and
   the file stays in Tailscale's inbox. A stop after the rename still gets the outcome line
   (the runner's `outputAfterCancel`): the file counts as saved
   (`TaildropTransferRules.answerCounts`). Logout and an account switch stop the saves,

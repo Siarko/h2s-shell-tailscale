@@ -242,7 +242,7 @@ TestCase {
             assert(drop.chooseForPopup("p1"), "p1 again");
             asked[4].done(answer({ cancelled: true }));
             same(drop.popupChoices.p1, ["/home/u/first.txt"], "… closed: its choice stays");
-            const sendFile = state => ({ name: "first.txt", path: "/home/u/first.txt", size: 10, bytes: 0, state: state, progressAt: 0, token: 1, extraSlot: false,
+            const sendFile = state => ({ name: "first.txt", path: "/home/u/first.txt", size: 10, bytes: 0, state: state, progressAt: 0, token: 1, forced: false,
                                          reason: "", problem: "", busId: "", runStartedAt: 0 });
             const sendOf = state => ({ id: "send-1", kind: "send", targetId: "p1", targetName: "peer", targetArgument: "100.64.0.1", origin: "popup", checking: false,
                                        message: "", pageCleared: false, popupCleared: false, files: [sendFile(state)] });

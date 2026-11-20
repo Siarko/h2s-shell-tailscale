@@ -2,9 +2,11 @@ import QtQuick
 import qs.tests
 import ".."
 
-// TaildropTransferRules: every file state's buttons and words (a send's "Send now", a save's
-// "Fetch now"), the stall line's times, the scheduler's pools, extra slots, limit across
-// pools and same-name rule, late answers, a transfer's totals and lines, the popup's split,
+// TaildropTransferRules: every file state's buttons and words (the "×" that asks, a send's
+// "Send now", a save's "Fetch now"), their tones, the stall line's times, the scheduler's
+// pools, files started at once (`forced`), limit across pools and same-name rule, late
+// answers, a transfer's totals, lines and buttons, the page's summary, the file list, the
+// popup's split, the page's Send turning into the "×",
 // which bus entry is whose (its own run and peer only, never across files), why a send failed, a transfer's state line, a file still coming in,
 // which view shows it, the popup row's view of it, the per-file save argv and its output lines, a
 // save's progress readable without the event stream, why a save run failed, a transfer's
@@ -24,7 +26,7 @@ TestCase {
 
     function file(name, state, extra) {
         return Object.assign({ name: name, path: "/home/user/" + name, size: 1000, bytes: 0, state: state, progressAt: suite.now,
-                               token: 1, extraSlot: false, reason: "", savedAs: "" }, extra ?? {});
+                               token: 1, forced: false, reason: "", savedAs: "" }, extra ?? {});
     }
 
     function send(id, targetId, files, extra) {
@@ -38,10 +40,11 @@ TestCase {
     function run() {
         states();
         stalling();
-        slots();
+        forced();
         pools();
         sameName();
         offers();
+        summary();
         words();
         transfers();
         lateAnswers();
@@ -88,28 +91,32 @@ TestCase {
              "no count: nothing changes");
     }
 
-    // One pool: 1 slot plus one per running file with an extra slot
-    function slots() {
-        for (let extra = 0; extra <= 5; extra++) {
-            const files = [];
-            for (let i = 0; i < extra; i++)
-                files.push(file("stuck" + i + ".bin", "running", { extraSlot: true }));
-            for (let i = 0; i < 8; i++)
-                files.push(file("next" + i + ".bin", "queued"));
-            same(rules.schedule([send("t1", "laptop", files)], 99), ["t1/" + extra], extra + " extra slots: " + (extra + 1) + " slots, one more starts");
-            const full = files.slice();
-            full[extra] = file("next0.bin", "running");
-            same(rules.schedule([send("t1", "laptop", full)], 99), [], extra + " extra slots, " + (extra + 1) + " running: nothing starts");
-            same(rules.schedule([send("t1", "laptop", files)]), extra < rules.maxParallel ? ["t1/" + extra] : [],
-                 extra + " extra slots under maxParallel");
-        }
+    // One file at a time per pool; a file the user started at once (`forced`) goes past the
+    // pool's slot and the limit across pools; a stalled file borrows nothing
+    function forced() {
         same(rules.schedule([send("t1", "laptop", [file("a", "queued"), file("b", "queued")])]), ["t1/0"], "an idle pool starts its first file only");
         same(rules.schedule([send("t1", "laptop", [file("a", "sent"), file("b", "skipped"), file("c", "queued")])]), ["t1/2"],
              "ended files take no slot");
-        same(rules.schedule([send("t1", "laptop", [file("a", "running", { extraSlot: true }), file("b", "running"), file("c", "queued")])]), [],
-             "both slots in use: nothing starts");
-        same(rules.schedule([send("t1", "laptop", [file("a", "sent", { extraSlot: true }), file("b", "queued"), file("c", "queued")])]), ["t1/1"],
-             "an extra slot ends with its file");
+        same(rules.schedule([send("t1", "laptop", [file("a", "running"), file("b", "queued")])]), [], "one running: the next waits");
+        same(rules.schedule([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 10 * minute }), file("b", "queued")])]), [],
+             "a stalled file borrows no slot: the next still waits");
+        same(rules.schedule([send("t1", "laptop", [file("a", "running"), file("b", "queued"), file("c", "queued", { forced: true })])]), ["t1/2"],
+             "a forced file starts beside the running one, before the files ahead of it");
+        same(rules.schedule([send("t1", "laptop", [file("a", "running"), file("b", "running", { forced: true }), file("c", "queued")])]), [],
+             "… and counts as running: the next waits for both");
+        same(rules.schedule([send("t1", "laptop", [file("a", "running"), file("b", "sent", { forced: true }), file("c", "queued")])]), [],
+             "… a forced file that ended frees nothing more than its own run");
+        same(rules.schedule([send("t1", "laptop", [file("a", "sent"), file("b", "running", { forced: true }), file("c", "queued")])]), [],
+             "the forced one alone still running: the pool's one file runs");
+        const fourRunning = [];
+        for (let i = 4; i >= 1; i--)
+            fourRunning.push(send("t" + i, "device" + i, [file("a", "running")]));
+        const past = [send("t5", "device5", [file("a", "queued", { forced: true }), file("b", "queued", { forced: true })])].concat(fourRunning);
+        same(rules.schedule(past), ["t5/0", "t5/1"], "four sends running (the limit): forced files start anyway, both");
+        same(rules.schedule([send("t6", "device6", [file("x", "queued")]), send("t5", "device5", [file("a", "running", { forced: true })])].concat(fourRunning.slice(1))),
+             [], "… and count toward the limit for the others");
+        same(rules.schedule([save("s1", [file("w1", "running"), file("w2", "queued"), file("w3", "queued", { forced: true })])]), ["s1/2"],
+             "saves: \"Fetch now\" starts its file beside the running one");
         same(rules.schedule([]), [], "no transfers: nothing");
         same(rules.schedule(null), [], "no list: nothing");
     }
@@ -137,91 +144,117 @@ TestCase {
         const sendsFull = [save("s1", [file("w", "queued")])].concat(fourRunning.slice(1).map(transfer => send(transfer.id, transfer.targetId, [file("a", "running")])))
             .concat([send("t9", "device9", [file("a", "running")])]);
         same(rules.schedule(sendsFull), ["s1/0"], "four sends running do not hold a save back: its pool has its own limit");
-        same(rules.schedule([save("s1", [file("w1", "running"), file("w2", "queued")])]), [], "saves: one at a time without an extra slot");
-        same(rules.schedule([save("s1", [file("w1", "running", { extraSlot: true }), file("w2", "queued"), file("w3", "queued")])]), ["s1/1"],
-             "saves: \"Fetch now\" starts the next beside it");
+        same(rules.schedule([save("s1", [file("w1", "running"), file("w2", "queued")])]), [], "saves: one at a time");
     }
 
     function sameName() {
         const clash = [send("t2", "laptop", [file("photo.jpg", "queued"), file("other.jpg", "queued")]),
-                       send("t1", "laptop", [file("photo.jpg", "running", { extraSlot: true })])];
-        same(rules.schedule(clash), ["t2/1"], "the same name to the same device never runs twice; the file behind it goes");
-        const free = [send("t2", "laptop", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "sent", { extraSlot: true })])];
+                       send("t1", "laptop", [file("photo.jpg", "sent"), file("photo.jpg", "running")])];
+        same(rules.schedule(clash.map(transfer => transfer.id === "t2" ? send("t2", "laptop", [file("photo.jpg", "queued", { forced: true }), file("other.jpg", "queued", { forced: true })])
+                                                                       : transfer)),
+             ["t2/1"], "the same name to the same device never runs twice, forced or not; the file behind it goes");
+        const free = [send("t2", "laptop", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "sent")])];
         same(rules.schedule(free), ["t2/0"], "the name free again: it starts");
         const otherDevice = [send("t2", "phone", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "running")])];
         same(rules.schedule(otherDevice), ["t2/0"], "the same name to another device runs beside it");
-        same(rules.schedule([send("t1", "laptop", [file("a", "running", { extraSlot: true }), file("b", "running", { extraSlot: true }), file("x", "queued"), file("x", "queued")])]),
-             ["t1/2"], "two queued of one name: never started together");
+        same(rules.schedule([send("t1", "laptop", [file("a", "running"), file("x", "queued", { forced: true }), file("x", "queued", { forced: true })])]),
+             ["t1/1"], "two forced of one name: never started together");
+        same(rules.schedule([send("t1", "laptop", [file("x", "queued", { forced: true }), file("x", "queued")])]), ["t1/0"],
+             "a forced file and a queued one of its name: the forced one only");
     }
 
     function offers() {
-        const late = suite.now + 3 * minute;
-        const options = { now: late, stallMs: rules.stallMs, maxParallel: rules.maxParallel };
-        const offered = (transfers, key, extra) => rules.fileOffers(transfers, key, Object.assign({}, options, extra ?? {}));
+        const options = { now: suite.now + 3 * minute, stallMs: rules.stallMs, maxParallel: rules.maxParallel };
+        const offered = (transfers, key) => rules.fileOffers(transfers, key, options);
+        const cancel = { action: "cancel", label: "×", available: true, tooltip: "Cancel this file", confirm: true, confirmLabel: "Cancel?" };
+        const now = label => ({ action: "now", label: label, available: true, tooltip: "", confirm: false, confirmLabel: "" });
+        const greyed = { action: "now", label: "Send now", available: false, tooltip: "A file of this name is going there", confirm: false, confirmLabel: "" };
 
         const sending = [send("t1", "laptop", [file("a", "running"), file("b", "queued")])];
-        same(offered(sending, "t1/0"), [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }],
-             "a stalled send with a file behind it: Skip and \"Send now\"");
-        const saving = [save("s1", [file("a", "running"), file("b", "queued")])];
-        same(offered(saving, "s1/0"), [{ action: "skip", label: "Skip" }, { action: "now", label: "Fetch now" }],
-             "a stalled save: Skip and \"Fetch now\"");
-        same(offered(sending, "t1/0", { now: suite.now + minute }), [{ action: "skip", label: "Skip" }], "running, not stalled: Skip only");
-        same(offered(sending, "t1/1"), [{ action: "skip", label: "Skip" }], "queued: Skip");
-        same(offered([send("t1", "laptop", [file("a", "starting"), file("b", "queued")])], "t1/0"),
-             [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }], "starting counts as running");
-        same(offered([send("t1", "laptop", [file("a", "running")])], "t1/0"), [{ action: "skip", label: "Skip" }],
-             "stalled, nothing behind it: no \"Send now\"");
-        same(offered([send("t2", "laptop", [file("b", "queued")]), send("t1", "laptop", [file("a", "running")])], "t1/0"),
-             [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }], "a file of another transfer to the same device waits: \"Send now\"");
-        same(offered([send("t2", "phone", [file("b", "queued")]), send("t1", "laptop", [file("a", "running")])], "t1/0"),
-             [{ action: "skip", label: "Skip" }], "only another device's file waits: not this pool's");
-        same(offered([send("t1", "laptop", [file("a", "running", { extraSlot: true }), file("b", "running"), file("c", "queued")])], "t1/0"),
-             [{ action: "skip", label: "Skip" }], "already given its extra slot: once");
-        const fullSends = [send("t1", "laptop", [file("a", "running"), file("b", "queued")]), send("t2", "d2", [file("a", "running")]),
+        same(offered(sending, "t1/1"), [now("Send now"), cancel], "queued: \"Send now\" and the \"×\" that asks");
+        same(offered(sending, "t1/0"), [cancel], "running (here stalled for 3 min): the \"×\" only, nothing borrowed");
+        same(offered([send("t1", "laptop", [file("a", "running", { progressAt: suite.now + 3 * minute })])], "t1/0"), [cancel], "running, moving: the \"×\"");
+        same(offered([send("t1", "laptop", [file("a", "starting"), file("b", "queued")])], "t1/0"), [cancel], "starting counts as running");
+        same(offered([save("s1", [file("a", "running"), file("b", "queued")])], "s1/1"), [now("Fetch now"), cancel], "a save's queued file: \"Fetch now\"");
+        same(offered([send("t1", "laptop", [file("a", "running")])], "t1/0"), [cancel], "one file: nothing waits, no \"Send now\"");
+        same(offered([send("t2", "laptop", [file("b", "queued")]), send("t1", "laptop", [file("a", "running")])], "t2/0"), [now("Send now"), cancel],
+             "a second transfer's file waiting for the device: \"Send now\"");
+        const fullSends = [send("t5", "d5", [file("a", "queued")]), send("t1", "laptop", [file("a", "running")]), send("t2", "d2", [file("a", "running")]),
                            send("t3", "d3", [file("a", "running")]), send("t4", "d4", [file("a", "running")])];
-        same(offered(fullSends, "t1/0"), [{ action: "skip", label: "Skip" }], "four sends running: no room under maxParallel");
-        same(offered(fullSends.concat([save("s1", [file("w", "running"), file("v", "queued")])]), "s1/0"),
-             [{ action: "skip", label: "Skip" }, { action: "now", label: "Fetch now" }], "sends' limit does not count against saves");
+        same(offered(fullSends, "t5/0"), [now("Send now"), cancel], "the limit of 4 reached: \"Send now\" still available");
+        same(offered([send("t2", "laptop", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "running")])], "t2/0"), [greyed, cancel],
+             "a file of the same name going to that device: greyed, with why");
+        same(offered([send("t2", "laptop", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "sent")])], "t2/0"), [now("Send now"), cancel],
+             "… the other one ended: available");
+        same(offered([send("t2", "phone", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "running")])], "t2/0"), [now("Send now"), cancel],
+             "… going to another device: available");
+        same(offered([save("s2", [file("photo.jpg", "queued")]), save("s1", [file("photo.jpg", "running")])], "s2/0"), [now("Fetch now"), cancel],
+             "saves are not told apart by name: available");
         for (const state of ["sent", "saved", "left", "failed", "skipped", "cancelled"])
             same(offered([send("t1", "laptop", [file("a", state), file("b", "queued")])], "t1/0"), [], state + ": no buttons");
-        same(offered([send("t2", "laptop", [file("photo.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "running")])], "t1/0"),
-             [{ action: "skip", label: "Skip" }], "the only file behind it has the same name to the same device: no \"Send now\"");
-        same(offered([send("t2", "laptop", [file("photo.jpg", "queued"), file("other.jpg", "queued")]), send("t1", "laptop", [file("photo.jpg", "running")])], "t1/0"),
-             [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }], "… with another file behind that one: \"Send now\" starts it");
         same(offered(sending, "t9/0"), [], "no such transfer: none");
         same(offered(sending, "t1/5"), [], "no such file: none");
         same(offered(sending, "junk"), [], "not a key: none");
 
-        same(rules.transferOffers(sending[0]), [{ action: "cancel", label: "Cancel" }], "a running transfer: Cancel");
-        same(rules.transferOffers(send("t1", "laptop", [file("a", "sent"), file("b", "skipped")])), [{ action: "clear", label: "Clear" }],
-             "an ended one: Clear");
+        same(rules.transferOffers(sending[0]), [{ action: "cancel", label: "×", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel?" }],
+             "a running transfer: the \"×\" that asks, for all its files");
+        same(rules.transferOffers(send("t1", "laptop", [file("a", "queued")], { checking: true }))[0].action, "cancel", "… being checked too");
+        same(rules.transferOffers(send("t1", "laptop", [file("a", "sent"), file("b", "skipped")])),
+             [{ action: "clear", label: "Clear", available: true, tooltip: "", confirm: false, confirmLabel: "" }], "an ended one: Clear, without asking");
         same(rules.transferOffers(null), [], "none: nothing");
+    }
+
+    // The page's summary: what runs, what waits, and the problems in the warning tone
+    function summary() {
+        const options = { now: suite.now + minute, stallMs: rules.stallMs, progressKnown: true };
+        const said = (transfers, waiting, extra) => rules.pageSummary(transfers, waiting, Object.assign({}, options, extra ?? {}));
+        same(said([], 0), { text: "", tone: "normal" }, "nothing happens: empty");
+        same(said(null, undefined), { text: "", tone: "normal" }, "… nothing read: empty");
+        same(said([send("t2", "phone", [file("a", "running")]), send("t1", "laptop", [file("b", "running"), file("c", "queued"), file("d", "sent")])], 0),
+             { text: "3 sending", tone: "normal" }, "the files still to send, across devices");
+        same(said([save("s1", [file("w1", "saved"), file("w2", "running"), file("w3", "queued")])], 0).text, "Saving 2 of 3", "a save: \"Saving 2 of 3\"");
+        same(said([save("s1", [file("w1", "running")])], 0).text, "Saving 1 file", "… one file");
+        same(said([], 3), { text: "3 files waiting", tone: "normal" }, "files in Tailscale's inbox");
+        same(said([], 1).text, "1 file waiting", "… one");
+        same(said([send("t1", "laptop", [file("a", "running"), file("b", "queued")]), save("s1", [file("w1", "running"), file("w2", "queued"), file("w3", "queued")])], 2).text,
+             "2 sending · Saving 1 of 3 · 2 files waiting", "all of it, joined");
+        same(said([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 3 * minute }), file("b", "queued")])], 0),
+             { text: "2 sending · No progress on 1 file", tone: "warning" }, "a stall: said, in the warning tone");
+        same(said([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 3 * minute })])], 0, { progressKnown: false }),
+             { text: "1 sending", tone: "normal" }, "… not while a send's progress cannot be read");
+        same(said([send("t1", "laptop", [file("a", "sent"), file("b", "failed", { reason: "Gone" })])], 0), { text: "1 file failed", tone: "warning" },
+             "a failed file in a transfer the page shows: said, warning");
+        same(said([send("t1", "laptop", [file("b", "failed")], { pageCleared: true, popupCleared: false })], 0), { text: "", tone: "normal" },
+             "… cleared from the page: not");
+        same(said([send("t1", "laptop", [file("a", "sent"), file("b", "skipped")])], 0).text, "", "ended well or cancelled: nothing to say");
     }
 
     function words() {
         const late = suite.now + 3 * minute + 10000;
         const sendRow = (state, extra, at) => rules.fileRow(send("t1", "laptop", []), file("photo.jpg", state, extra), at ?? suite.now + 1000);
         const saveRow = (state, extra, at) => rules.fileRow(save("s1", []), file("photo.jpg", state, extra), at ?? suite.now + 1000);
-        same(sendRow("running", { bytes: 400 }), { name: "photo.jpg", text: "40 %", bar: { kind: "normal", value: 0.4 } }, "running: its percent and bar");
-        same(sendRow("running", { bytes: 400 }, late), { name: "photo.jpg", text: "No progress for 3 min", bar: { kind: "normal", value: 0.4 } },
-             "stalled: the stall line, the bar where it stopped");
-        same(sendRow("running", { size: -1 }), { name: "photo.jpg", text: "Sending…", bar: { kind: "normal", value: -1 } }, "size unknown: a bar of unknown length");
-        same(saveRow("running", { size: -1 }), { name: "photo.jpg", text: "Saving…", bar: { kind: "normal", value: -1 } }, "a save, size unknown");
-        same(saveRow("running", { size: -1 }, late).text, "No progress for 3 min", "a stalled save, size unknown");
-        same(sendRow("queued"), { name: "photo.jpg", text: "Queued", bar: null }, "queued");
-        same(sendRow("sent"), { name: "photo.jpg", text: "Sent", bar: { kind: "success", value: 1 } }, "sent");
-        same(saveRow("saved", { savedAs: "photo (1).jpg" }), { name: "photo.jpg", text: "Saved as photo (1).jpg", bar: { kind: "success", value: 1 } },
+        same(sendRow("running", { bytes: 400 }), { name: "photo.jpg", text: "40 %", tone: "normal", bar: { kind: "normal", value: 0.4 } }, "running: its percent and bar");
+        same(sendRow("running", { bytes: 400 }, late), { name: "photo.jpg", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 } },
+             "stalled: the stall line in the warning tone, the bar where it stopped, in warning");
+        same(sendRow("running", { size: -1 }), { name: "photo.jpg", text: "Sending…", tone: "normal", bar: { kind: "normal", value: -1 } }, "size unknown: a bar of unknown length");
+        same(saveRow("running", { size: -1 }), { name: "photo.jpg", text: "Saving…", tone: "normal", bar: { kind: "normal", value: -1 } }, "a save, size unknown");
+        same([saveRow("running", { size: -1 }, late).text, saveRow("running", { size: -1 }, late).bar], ["No progress for 3 min", { kind: "warning", value: -1 }],
+             "a stalled save, size unknown");
+        same(sendRow("queued"), { name: "photo.jpg", text: "Queued", tone: "muted", bar: null }, "queued: muted, no bar");
+        same(sendRow("sent"), { name: "photo.jpg", text: "Sent", tone: "success", bar: { kind: "success", value: 1 } }, "sent");
+        same(saveRow("saved", { savedAs: "photo (1).jpg" }), { name: "photo.jpg", text: "Saved as photo (1).jpg", tone: "success", bar: { kind: "success", value: 1 } },
              "saved under another name");
         same(saveRow("saved", { savedAs: "photo.jpg" }).text, "Saved", "saved under its own name");
-        same(sendRow("failed", { reason: rules.notStarted }), { name: "photo.jpg", text: "The program could not be started.", bar: { kind: "danger", value: 1 } },
-             "failed: why");
+        same(sendRow("failed", { reason: rules.notStarted }), { name: "photo.jpg", text: "The program could not be started.", tone: "warning", bar: { kind: "warning", value: 1 } },
+             "failed: why, a problem — warning, not danger");
+        same(sendRow("failed", { reason: "Link", problem: "Link" }).tone, "warning", "refused by the check: warning too");
         same(sendRow("failed").text, "Failed", "failed without a reason");
-        same(sendRow("skipped"), { name: "photo.jpg", text: "Skipped", bar: null }, "skipped: no bar");
-        same(sendRow("cancelled"), { name: "photo.jpg", text: "Cancelled", bar: null }, "cancelled: no bar");
-        same(saveRow("left"), { name: "photo.jpg", text: "Left waiting · name taken", bar: null }, "left");
+        same(sendRow("skipped"), { name: "photo.jpg", text: "Cancelled", tone: "muted", bar: null }, "the file's own \"×\" (skipped): \"Cancelled\", no bar");
+        same(sendRow("cancelled"), { name: "photo.jpg", text: "Cancelled", tone: "muted", bar: null }, "cancelled: no bar");
+        same(saveRow("left"), { name: "photo.jpg", text: "Left waiting · name taken", tone: "muted", bar: null }, "left");
         same(rules.fileRow(send("t1", "laptop", []), file("a‮jpg.exe", "sent"), suite.now).name, "a�jpg.exe", "a name for the screen: nothing invisible");
-        same(rules.fileRow(null, null, suite.now), { name: "", text: "", bar: null }, "no file: nothing");
-        same([rules.nowLabel("send"), rules.nowLabel("save")], ["Send now", "Fetch now"], "the second button's word per kind");
+        same(rules.fileRow(null, null, suite.now), { name: "", text: "", tone: "normal", bar: null }, "no file: nothing");
+        same([rules.nowLabel("send"), rules.nowLabel("save")], ["Send now", "Fetch now"], "a waiting file's button per kind");
     }
 
     function transfers() {
@@ -299,20 +332,31 @@ TestCase {
         // The popup's sends to one device, read as one
         const options = { now: suite.now, stallMs: 2 * suite.minute, maxParallel: 4, progressKnown: true };
         same(rules.popupDevice([], "p1", options), null, "no send: nothing");
-        same(rules.popupDevice([send("t1", "p1", [file("a", "running")], { origin: "page" })], "p1", options)?.cancelIds, ["t1"], "the page's send: on the device's line too, with Cancel");
+        same(rules.popupDevice([send("t1", "p1", [file("a", "running")], { origin: "page" })], "p1", options)?.cancelIds, ["t1"], "the page's send: on the device's line too, with its \"×\"");
         const first = mine("t1", "p1", [file("a", "running", { bytes: 400 })]);
         const queued = mine("t2", "p1", [file("b", "queued"), file("c", "queued")]);
         const both = rules.popupDevice([queued, first], "p1", options);
         same([both.state, both.files.map(item => item.name), both.cancelIds, both.clearIds], ["sending", ["a", "b", "c"], ["t2", "t1"], []],
-             "a second send queued behind the first: both on the device's line, oldest files first; Cancel stops both");
+             "a second send queued behind the first: both on the device's line, oldest files first; its \"×\" stops both");
+        same(both.offers, [{ action: "cancel", label: "×", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel?", ids: ["t2", "t1"] }],
+             "… the \"×\" that asks, with what it stops");
+        same([both.problem, both.waiting], [false, { key: "t2/0", name: "b", text: "Queued",
+                                                     offers: [{ action: "now", label: "Send now", available: true, tooltip: "", confirm: false, confirmLabel: "" }] }],
+             "… no problem; the first waiting file with its \"Send now\"");
         same(both.files[0], { path: "/home/user/a", name: "a", ok: true, size: 1000, sent: 400, outcome: "sending", problem: "" }, "… a running file, its bytes");
         same(rules.popupDevice([mine("t1", "p1", [file("a", "queued")], { checking: true })], "p1", options).state, "checking", "checking");
         same(rules.popupDevice([queued, first], "p1", Object.assign({}, options, { progressKnown: false })).known, false, "the progress cannot be read: said");
         const done = mine("t0", "p1", [file("z", "sent")]);
         const withOld = rules.popupDevice([first, done], "p1", options);
-        same([withOld.files.map(item => item.name), withOld.clearIds], [["a"], ["t0"]], "while one runs: only the running ones on the line; the ended one waits for its \"×\"");
+        same([withOld.files.map(item => item.name), withOld.clearIds], [["a"], ["t0"]], "while one runs: only the running ones on the line; the ended one waits for its Clear");
+        same([withOld.waiting, rules.popupDevice([done], "p1", options).offers],
+             [null, [{ action: "clear", label: "Clear", available: true, tooltip: "", confirm: false, confirmLabel: "", ids: ["t0"] }]],
+             "nothing waiting: no waiting line; ended: Clear, with what it clears");
         const device = (files, extra) => rules.popupDevice([mine("t1", "p1", files, extra)], "p1", options);
-        same(device([file("a", "sent"), file("b", "failed", { problem: "Link", reason: "Link" })]).state, "done", "a file the check refused does not make it failed");
+        same([device([file("a", "sent"), file("b", "failed", { problem: "Link", reason: "Link" })]).state, device([file("a", "sent"), file("b", "failed", { problem: "Link", reason: "Link" })]).problem],
+             ["done", true], "a file the check refused does not make it failed, but it is a problem");
+        same([device([file("a", "failed", { reason: "Gone" })]).problem, device([file("a", "sent")]).problem, device([file("a", "cancelled")]).problem], [true, false, false],
+             "failed: a problem; sent or cancelled: none");
         same([device([file("a", "failed", { reason: "Device can't receive files" })]).state, device([file("a", "failed", { reason: "Device can't receive files" })]).message],
              ["failed", "Device can't receive files"], "failed, with the file's reason");
         same(device([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }).message, "Nothing to send", "… nothing passed the check");
@@ -321,10 +365,14 @@ TestCase {
         same(rules.popupDevice([mine("t2", "p1", [file("b", "sent")]), mine("t1", "p1", [file("a", "failed", { reason: "Gone" })])], "p1", options).state, "failed",
              "two ended: one failed, the line says failed");
         const stalled = mine("t1", "p1", [file("a", "running", { bytes: 10, progressAt: suite.now - 3 * suite.minute }), file("b", "queued")]);
-        same(rules.popupDevice([stalled], "p1", options).stall, { key: "t1/0", name: "a", text: "No progress for 3 min",
-                                                                  offers: [{ action: "skip", label: "Skip" }, { action: "now", label: "Send now" }] },
-             "a stalled file: its line with Skip and \"Send now\"");
-        same(rules.popupDevice([stalled], "p1", Object.assign({}, options, { progressKnown: false })).stall, null, "… not while its progress cannot be read");
+        const stalledDevice = rules.popupDevice([stalled], "p1", options);
+        same(stalledDevice.stall, { key: "t1/0", name: "a", text: "No progress for 3 min",
+                                    offers: [{ action: "cancel", label: "×", available: true, tooltip: "Cancel this file", confirm: true, confirmLabel: "Cancel?" }] },
+             "a stalled file: its line with its \"×\" only, no \"Send now\" on it");
+        same([stalledDevice.problem, stalledDevice.waiting?.key, stalledDevice.waiting?.offers.map(offer => offer.label)], [true, "t1/1", ["Send now"]],
+             "… a problem; the file behind it has its \"Send now\"");
+        same([rules.popupDevice([stalled], "p1", Object.assign({}, options, { progressKnown: false })).stall,
+              rules.popupDevice([stalled], "p1", Object.assign({}, options, { progressKnown: false })).problem], [null, false], "… not while its progress cannot be read");
         same(rules.popupDevice([mine("t1", "p1", [file("a", "running")])], "p1", options).stall, null, "moving: no stall line");
         same(rules.popupTargets([mine("t3", "p2", [file("c", "sent")]), mine("t2", "p1", [file("b", "queued")]), mine("t1", "p1", [file("a", "sent")]),
                                  send("t0", "p3", [file("d", "sent")], { origin: "page" }), mine("tx", "p4", [file("e", "sent")], { popupCleared: true })]),
@@ -335,39 +383,54 @@ TestCase {
         const saving = save("s1", [file("w1", "saved", { savedAs: "w1" }), file("w2", "running", { bytes: 500 }), file("w3", "queued"), file("w4", "queued"), file("w5", "queued")],
                             { origin: "page" });
         const part = rules.popupSave([saving], options);
-        same([part.kind, part.text, part.bar, part.canCancel, part.cancelIds, part.canClear], ["saving", "Saving 2 of 5", { kind: "normal", value: 0.3 }, true, ["s1"], false],
-             "a save running: \"Saving 2 of 5\", the bytes so far, Cancel");
+        same([part.kind, part.text, part.tone, part.bar, part.offers.map(offer => [offer.action, offer.label, offer.ids]), part.problem],
+             ["saving", "Saving 2 of 5", "normal", { kind: "normal", value: 0.3 }, [["cancel", "×", ["s1"]]], false],
+             "a save running: \"Saving 2 of 5\", the bytes so far, the \"×\" that asks");
+        same(part.waiting?.offers.map(offer => offer.label), ["Fetch now"], "… the first waiting file with \"Fetch now\"");
+        same(rules.popupSave([saving], Object.assign({}, options, { split: true })).offers, [], "… two panels: no button on the line (the files panel's header has it)");
         same(rules.popupSave([save("s1", [file("w1", "running", { size: -1 })])], options).text, "Saving 1 file", "one file: \"Saving 1 file\"");
         same(rules.popupSave([save("s1", [file("w1", "running", { size: -1 })])], options).bar, { kind: "normal", value: -1 }, "… no size known: a bar of unknown length");
         const stuck = save("s1", [file("w1", "running", { progressAt: suite.now - 2 * suite.minute }), file("w2", "queued")]);
-        same(rules.popupSave([stuck], options).stall, { key: "s1/0", name: "w1", text: "No progress for 2 min",
-                                                       offers: [{ action: "skip", label: "Skip" }, { action: "now", label: "Fetch now" }] },
-             "a stalled save: Skip and \"Fetch now\"");
-        same(rules.popupSave([stuck], Object.assign({}, options, { split: true })).stall, null, "… two panels: in the files panel instead");
+        const stuckPart = rules.popupSave([stuck], options);
+        same([stuckPart.stall?.key, stuckPart.stall?.text, stuckPart.stall?.offers.map(offer => offer.action)], ["s1/0", "No progress for 2 min", ["cancel"]],
+             "a stalled save: its line with its \"×\" only");
+        same([stuckPart.problem, stuckPart.tone, stuckPart.bar.kind], [true, "warning", "warning"], "… the line and its bar in warning");
+        same([rules.popupSave([stuck], Object.assign({}, options, { split: true })).stall, rules.popupSave([stuck], Object.assign({}, options, { split: true })).problem],
+             [null, true], "… two panels: the stall line in the files panel instead, the warning stays");
         const result = (files, extra) => rules.popupSave([save("s1", files, extra)], options);
         same([result([file("w1", "saved", { savedAs: "w1 (1)" })]).text, result([file("w1", "saved", { savedAs: "w1 (1)" })]).tone, result([file("w1", "saved")]).bar],
              ["Saved w1 (1)", "success", { kind: "success", value: 1 }], "one saved: under its new name, the bar full");
         same(result([file("w1", "saved"), file("w2", "saved")]).text, "Saved 2 files", "all saved: counted");
         same([result([file("w1", "saved"), file("w2", "failed", { reason: "Disk full" })]).text, result([file("w1", "saved"), file("w2", "failed")]).bar],
-             ["Saved 1 of 2", { kind: "danger", value: 1 }], "one failed: \"Saved 1 of 2\", the bar in danger");
+             ["Saved 1 of 2", { kind: "warning", value: 1 }], "one failed: \"Saved 1 of 2\", the bar in warning");
         same(result([file("w1", "failed", { reason: "Disk full" })]).text, "Disk full", "none saved: why");
         same([result([file("w1", "cancelled")], { message: "Stopped: logged out" }).text, result([file("w1", "skipped")]).text], ["Stopped: logged out", "Cancelled"],
              "cancelled: the stop's words");
         same(result([file("w1", "left")]).text, "Left waiting · name taken", "left waiting");
-        same([result([file("w1", "saved")]).canClear, result([file("w1", "saved")]).clearIds], [true, ["s1"]], "ended: \"×\" clears it from the popup");
+        same([result([file("w1", "saved")]).offers.map(offer => [offer.action, offer.label, offer.ids]), result([file("w1", "saved")]).clearIds], [[["clear", "Clear", ["s1"]]], ["s1"]],
+             "ended: Clear clears it from the popup");
         same(rules.popupSave([save("s1", [file("w1", "saved")], { popupCleared: true })], options), null, "cleared there: gone from the popup");
 
-        // The files panel: a header per device, "Received files" last, the rows by key
-        const panel = rules.popupPanel([save("s2", [file("w1", "running")]), mine("t3", "p2", [file("x", "sent")], { targetName: "<b>desk</b>" }), queued, first,
-                                        send("t0", "p9", [file("p", "running")], { origin: "page", targetName: "laptop" })]);
+        // The file list: a header per device, the saves last, the rows by key
+        const listed = [save("s2", [file("w1", "running")]), mine("t3", "p2", [file("x", "sent")], { targetName: "<b>desk</b>" }), queued, first,
+                        send("t0", "p9", [file("p", "running")], { origin: "page", targetName: "laptop" })];
+        const panel = rules.fileList(listed, "popup");
         same(panel.keys, ["send:p2", "t3/0", "send:p1", "t2/0", "t2/1", "t1/0", "send:p9", "t0/0", "save", "s2/0"],
              "headers, each with its files (newest transfer first); the page's send too");
-        same([panel.byKey["send:p9"].title, panel.byKey["send:p9"].offers], ["laptop", [{ action: "cancel", label: "Cancel", ids: ["t0"] }]], "… its header and Cancel");
+        same([panel.byKey["send:p9"].title, panel.byKey["send:p9"].offers],
+             ["laptop", [{ action: "cancel", label: "×", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel?", ids: ["t0"] }]],
+             "… its header and the \"×\" that asks");
         same([panel.byKey["send:p2"].title, panel.byKey["save"].title], ["<b>desk</b>", "Received files"], "a header names its device (shown as plain text)");
-        same(panel.byKey["send:p1"].offers, [{ action: "cancel", label: "Cancel", ids: ["t2", "t1"] }], "… Cancel stops every running send to it");
-        same(panel.byKey["send:p2"].offers, [{ action: "clear", label: "Clear", ids: ["t3"] }], "… Clear once they ended");
+        same(panel.byKey["send:p1"].offers.map(offer => [offer.action, offer.ids]), [["cancel", ["t2", "t1"]]], "… the \"×\" stops every running send to it");
+        same(panel.byKey["send:p2"].offers, [{ action: "clear", label: "Clear", available: true, tooltip: "", confirm: false, confirmLabel: "", ids: ["t3"] }],
+             "… Clear once they ended");
+        same(["send:p2", "send:p1", "send:p9", "save"].map(key => panel.byKey[key].rule), [false, true, true, true], "a rule above every header but the first");
         same(panel.byKey["t2/1"], { kind: "file", transferId: "t2", index: 1 }, "a row's key names its transfer and file");
-        same(rules.popupPanel(null), { keys: [], byKey: {} }, "nothing: empty");
+        const page = rules.fileList(listed.concat([mine("t8", "p8", [file("y", "sent")], { pageCleared: true })]), "page");
+        same(["send:p1", "send:p9", "save"].map(key => page.byKey[key].title), ["To p1 · 3 files", "To laptop · 1 file", "Saving 1 file"],
+             "the page's titles: \"To laptop · 3 files\", \"Saving 1 file\"");
+        same([page.keys.includes("send:p8"), panel.keys.length], [false, 10], "… what the page cleared is not on its list");
+        same([rules.fileList(null, "popup"), rules.fileList([], "page")], [{ keys: [], byKey: {} }, { keys: [], byKey: {} }], "nothing: empty");
     }
 
     function sending() {
@@ -410,22 +473,29 @@ TestCase {
         assertEqual(rules.stalledFor(stuck, suite.now + 10 * minute, undefined, false), 0, "progress not readable (the event stream down, no curl): never stalled");
         assertEqual(rules.stalledFor(stuck, suite.now + 10 * minute, undefined, true), 10, "… readable: stalled");
         same(rules.fileRow(send("t1", "laptop", [stuck]), file("a.bin", "running", { progressAt: suite.now, bytes: 400 }), suite.now + 10 * minute, undefined, false),
-             { name: "a.bin", text: "Sending…", bar: { kind: "normal", value: -1 } }, "… the row says \"Sending…\", a bar of unknown length, no old percent");
-        same(rules.fileOffers([send("t1", "laptop", [stuck, file("b.bin", "queued")])], "t1/0", { now: suite.now + 10 * minute, progressKnown: false }).map(offer => offer.action),
-             ["skip"], "… Skip only, no \"Send now\"");
+             { name: "a.bin", text: "Sending…", tone: "normal", bar: { kind: "normal", value: -1 } }, "… the row says \"Sending…\", a bar of unknown length, no old percent");
         const devices = [{ id: "p1", name: "laptop", available: true }, { id: "p2", name: "phone", available: true },
                          { id: "p3", name: "tablet", available: true }, { id: "p4", name: "desk", available: false }];
-        same(rules.sendButton(devices, [], 2), { label: "Send", available: false, targetIds: [] }, "Send: no device picked → off");
-        same(rules.sendButton(devices, ["p2"], 2), { label: "Send to phone", available: true, targetIds: ["p2"] }, "… one device, files chosen: to it");
-        same(rules.sendButton(devices, ["p3", "p1", "p2"], 2), { label: "Send to 3 devices", available: true, targetIds: ["p1", "p2", "p3"] },
+        const sendOf = (label, available, targetIds) => ({ action: "send", label: label, available: available, tooltip: "", confirm: false, confirmLabel: "",
+                                                           targetIds: targetIds, cancelIds: [] });
+        same(rules.sendButton(devices, [], 2), sendOf("Send", false, []), "Send: no device picked → off");
+        same(rules.sendButton(devices, ["p2"], 2), sendOf("Send to phone", true, ["p2"]), "… one device, files chosen: to it");
+        same(rules.sendButton(devices, ["p3", "p1", "p2"], 2), sendOf("Send to 3 devices", true, ["p1", "p2", "p3"]),
              "… three devices: one label, the action to all three");
-        same(rules.sendButton(devices, ["p1", "p4"], 2), { label: "Send to laptop", available: true, targetIds: ["p1"] },
+        same(rules.sendButton(devices, ["p1", "p4"], 2), sendOf("Send to laptop", true, ["p1"]),
              "… one of two unavailable: it drops out of the label and of the action");
-        same(rules.sendButton(devices, ["p4"], 2), { label: "Send", available: false, targetIds: [] }, "… only an unavailable one: off");
+        same(rules.sendButton(devices, ["p4"], 2), sendOf("Send", false, []), "… only an unavailable one: off");
         same(rules.sendButton(devices, ["gone", "p1"], 2).targetIds, ["p1"], "… a device gone from the tailnet: nothing sent to it");
-        same(rules.sendButton(devices, ["p1", "p2"], 0), { label: "Send to 2 devices", available: false, targetIds: ["p1", "p2"] },
+        same(rules.sendButton(devices, ["p1", "p2"], 0), sendOf("Send to 2 devices", false, ["p1", "p2"]),
              "… nothing chosen (they moved into the transfers): off");
-        same(rules.sendButton(null, ["p1"], 2), { label: "Send", available: false, targetIds: [] }, "… no targets read: off");
+        same(rules.sendButton(null, ["p1"], 2), sendOf("Send", false, []), "… no targets read: off");
+        const pageSends = [send("t3", "p3", [file("a", "sent")], { origin: "page" }), send("t2", "p2", [file("a", "running")], { origin: "page" }),
+                           send("t1", "p1", [file("a", "queued")], { origin: "page", checking: true }), send("t0", "p1", [file("a", "running")], { origin: "popup" })];
+        same(rules.sendButton(devices, ["p1", "p2"], 0, pageSends),
+             { action: "cancel", label: "×", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel?", targetIds: ["p1", "p2"], cancelIds: ["t2", "t1"] },
+             "the page's sends running, nothing chosen: the \"×\" that asks, stopping them (not the popup's, not the ended one)");
+        same(rules.sendButton(devices, ["p1"], 1, pageSends).label, "Send to laptop", "… files chosen again: Send");
+        same(rules.sendButton(devices, ["p1"], 0, [pageSends[0], pageSends[3]]).action, "send", "… only the popup's or ended sends: Send");
         same(rules.keptTargets(devices, ["p1", "p2"], ""), ["p1", "p2"], "the choice kept: the devices there and available");
         same(rules.keptTargets(devices, ["p2", "p4", "gone", "p1"], ""), ["p1", "p2"], "… one offline and one gone from the tailnet drop out");
         const phoneOffline = devices.map(device => device.id === "p2" ? Object.assign({}, device, { available: false }) : device);
@@ -457,13 +527,13 @@ TestCase {
         same(line([file("a", "cancelled")], { message: "<b>x</b>\n‮y" }), "<b>x</b>��y", "… a message for the screen (shown as plain text)");
         same(rules.transferText(null), "", "… no transfer: nothing");
 
-        same(rules.incomingRow({ name: "a.bin", size: 1000, received: 400 }), { name: "a.bin", text: "Receiving · 40 %", bar: { kind: "normal", value: 0.4 } },
+        same(rules.incomingRow({ name: "a.bin", size: 1000, received: 400 }), { name: "a.bin", text: "Receiving · 40 %", tone: "normal", bar: { kind: "normal", value: 0.4 } },
              "a file coming in: its share and bar");
-        same(rules.incomingRow({ name: "a.bin", size: -1, received: 400 }), { name: "a.bin", text: "Receiving…", bar: { kind: "normal", value: -1 } },
+        same(rules.incomingRow({ name: "a.bin", size: -1, received: 400 }), { name: "a.bin", text: "Receiving…", tone: "normal", bar: { kind: "normal", value: -1 } },
              "… its size unknown: a bar of unknown length");
         same(rules.incomingRow({ name: "evil‮gpj", size: 10, received: 20 }).name, "evil�gpj", "… a name for the screen");
         same(rules.incomingRow({ name: "a", size: 10, received: 20 }).bar.value, 1, "… never past full");
-        same(rules.incomingRow(null), { name: "", text: "", bar: null }, "… none: nothing");
+        same(rules.incomingRow(null), { name: "", text: "", tone: "normal", bar: null }, "… none: nothing");
 
         const ended = send("t1", "laptop", [file("a", "sent")], { origin: "popup" });
         assert(rules.shownIn(ended, "page") && rules.shownIn(ended, "popup"), "an ended send from the popup: in both views");
@@ -551,23 +621,17 @@ TestCase {
              [true, false, true, true], "readable: a save always, a send only while the stream is up");
         const stuck = file("a.bin", "running", { progressAt: suite.now, bytes: 400 });
         same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 3 * minute + 10000, undefined, false),
-             { name: "a.bin", text: "No progress for 3 min", bar: { kind: "normal", value: 0.4 } }, "a save stalls with the event stream down");
+             { name: "a.bin", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 } }, "a save stalls with the event stream down");
         same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 1000, undefined, false).text, "40 %", "… and shows its percent");
-        same(rules.fileOffers([save("s1", [stuck, file("b.bin", "queued")])], "s1/0", { now: suite.now + 10 * minute, progressKnown: false }),
-             [{ action: "skip", label: "Skip" }, { action: "now", label: "Fetch now" }], "… with Skip and \"Fetch now\"");
-        same(rules.fileOffers([save("s1", [stuck])], "s1/0", { now: suite.now + 10 * minute }).map(offer => offer.action), ["skip"],
-             "nothing waits behind it: no \"Fetch now\"");
-        same(rules.fileOffers([save("s1", [file("a.bin", "running", { progressAt: suite.now, extraSlot: true }), file("b.bin", "queued")])], "s1/0",
-                              { now: suite.now + 10 * minute }).map(offer => offer.action), ["skip"], "\"Fetch now\" pressed already: not again");
         same(rules.saveReason({ ok: false, failedToStart: true, code: -1, error: "" }), rules.notStarted, "a save that cannot start: the sentence");
         same(rules.saveReason({ ok: false, failedToStart: false, code: -1, error: "argv" }), rules.notStarted, "… one the runner would not run");
         same(rules.saveReason({ ok: false, failedToStart: false, code: 143, error: "" }), "Not saved", "ended without saying how: not saved");
         same(rules.saveReason(null), rules.notStarted, "no result: the sentence");
     }
 
-    // A transfer's progress notification: none before notifyAfterMs, its words, Skip and
-    // "Send now" / "Fetch now" on a stall, the toast per mode, announced on a stall, done and
-    // failed only
+    // A transfer's progress notification: none before notifyAfterMs, its words, Skip (the
+    // stalled file's) and "Send now" / "Fetch now" (the first waiting file's) on a stall, the
+    // toast per mode, announced on a stall, done and failed only
     function notifications() {
         const started = suite.now;
         const at = (ms) => started + ms;
@@ -599,11 +663,15 @@ TestCase {
         assert(!ask(Object.assign(sending(), { files: sending().files.map(item => Object.assign({}, item, { state: "sent" })) }), 5000, "stay").wanted,
                "a short send that ended without one: none at its end");
 
-        // A stall: its line, Skip and "Send now" on the first stalled file, announced once
+        // A stall: its line, Skip on the stalled file and "Send now" on the first waiting one, announced once
         const stallAt = 2500 + rules.stallMs + 60000;
         const stalled = ask(sending(), stallAt, "stay", first);
         same([stalled.body, stalled.stallKey, stalled.announce], ["a.jpg: No progress for 3 min", "t1/0", true], "a file stalls: its line, announced");
-        same(stalled.actions, [{ action: "skip", label: "Skip", key: "t1/0" }, { action: "now", label: "Send now", key: "t1/0" }], "… Skip and \"Send now\" for that file");
+        same(stalled.actions, [{ action: "skip", label: "Skip", key: "t1/0" }, { action: "now", label: "Send now", key: "t1/1" }],
+             "… Skip for that file, \"Send now\" for the first waiting one");
+        const behindSame = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started }), file("a.jpg", "queued"), file("c.jpg", "queued")], { startedAt: started });
+        same(ask(behindSame, rules.stallMs + 1000, "stay", ask(behindSame, 3000, "stay")).actions.map(action => action.key), ["t1/0", "t1/2"],
+             "… a waiting file of the stalled one's name cannot start: the next one gets \"Send now\"");
         same(ask(sending(), stallAt + 60000, "stay", stalled).announce, false, "still stalled a minute on: not announced again");
         same(ask(sending(), stallAt + 60000, "stay", stalled).body, "a.jpg: No progress for 4 min", "… the minutes move");
         const moving = send("t1", "laptop", [file("a.jpg", "running", { size: 1000, bytes: 600, progressAt: at(stallAt) }), file("b.jpg", "queued", { size: 1000 }),
@@ -652,7 +720,7 @@ TestCase {
         const unknown = ask(sending(), stallAt + 60000, "stay", stalled, { progressKnown: false });
         same([unknown.stallKey, unknown.announce, unknown.stalled], ["", false, ["t1/0"]], "progress unknown for a while: no stall, nothing forgotten");
         same(ask(sending(), stallAt + 2 * minute, "stay", unknown).announce, false, "… readable again: not announced again");
-        const both = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started }), file("b.jpg", "running", { progressAt: started, extraSlot: false }),
+        const both = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started }), file("b.jpg", "running", { progressAt: started }),
                                            file("c.jpg", "queued")], { startedAt: started });
         const bothStalled = ask(both, rules.stallMs + minute, "stay", first);
         same([bothStalled.stallKey, bothStalled.stalled, bothStalled.announce], ["t1/0", ["t1/0", "t1/1"], true], "two files stall: the first's actions, both remembered, announced once");
