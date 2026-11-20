@@ -1345,7 +1345,7 @@ Singleton {
         return url === "" || /^https:\/\/(controlplane|login)\.tailscale\.com\/?$/.test(url);
     }
 
-    // The admin console's page of this machine (the default control server only; else "")
+    // The web console's page of this machine (the default control server only; else "")
     function adminMachineUrl(status, prefs) {
         if (!_isDefaultControl(prefs))
             return "";
@@ -2375,7 +2375,7 @@ Singleton {
         case "ssh":
             return on ? "Start the SSH server" : "Stop the SSH server";
         case "webClient":
-            return on ? "Start the web interface" : "Stop the web interface";
+            return on ? "Share this computer's settings" : "Stop sharing this computer's settings";
         case "advertiseExitNode":
             return on ? "Offer an exit node" : "Stop offering an exit node";
         case "autoUpdate":
@@ -2465,7 +2465,7 @@ Singleton {
         case "ssh":
             return set(_flag("ssh", value("on")), (value("on") === true ? "Starting" : "Stopping") + " Tailscale's SSH server");
         case "webClient":
-            return set(_flag("webclient", value("on")), (value("on") === true ? "Starting" : "Stopping") + " Tailscale's web interface");
+            return set(_flag("webclient", value("on")), value("on") === true ? "Sharing this computer's settings" : "No longer sharing this computer's settings");
         case "advertiseExitNode":
             return set(_flag("advertise-exit-node", value("on")), (value("on") === true ? "Offering" : "No longer offering") + " this computer as an exit node");
         case "autoUpdate":
@@ -2687,7 +2687,7 @@ Singleton {
         if (days > keyExpiryWarningDays)
             return null;
         const when = remaining < 86400000 ? "within a day" : (days === 1 ? "in 1 day" : "in " + days + " days");
-        return { kind: "key-expiring", days: days, text: "This computer's Tailscale key expires " + when + ": renew it, or turn expiry off, in the admin console" };
+        return { kind: "key-expiring", days: days, text: "This computer's Tailscale key expires " + when + ": renew it, or turn expiry off, in the web console" };
     }
 
     // The local networks for routeShadowsLan, from the shell's Api.localNetworks rows ({ device,

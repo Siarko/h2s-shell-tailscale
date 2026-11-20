@@ -15,7 +15,7 @@
 # exit-node chooser under the row lists the fixture's nodes; the VPN settings page opens, and
 # its card's "Settings…" goes to the module's settings page (settings currentPage); step 2 on
 # that page: the accounts read (through pkexec) and listed, a switch to the other account that
-# the page and the entry follow, renaming this device, a key about to expire (a warning, the admin console), a
+# the page and the entry follow, renaming this device, a key about to expire (a warning, the web console), a
 # netcheck run and the diagnostics section opened by a click; step 3: a rename while disconnected
 # (shown as set, "the tailnet shows it after connecting"), a route and the exit node offered through
 # pkexec (waiting for approval, the route kept beside the exit node, approved by the stand-in's
@@ -237,13 +237,13 @@ check_within 10 "rename this device to box: prefs say so" profiles_is hostname b
 check "… through pkexec: set --hostname=box" grep -qP "^pkexec\t\S+/timeout\t-k\t3\t60\t$standins/tailscale\tset\t--hostname=box\$" "$tools/pkexec.log"
 
 # The key about to expire (3 days): no attention (nothing renews it without harm) — the status
-# line and the page say it, with the admin console's link
+# line and the page say it, with the web console's link
 printf 'key-expiring\n' > "$tools/state/scenario"
 shell_ipc tailscale refresh > /dev/null
 key_in_status() { shell_ipc tailscale state | grep -q '"status":"Tailnet only · key expires in 3 days"'; }
 check_within 10 "a key expiring in 3 days: the entry's status line says it" key_in_status
 check "… no attention, no action" test "$(ts_field attention)|$(ts_field attentionAction)" = "|"
-check_within 5 "… the page offers the admin console" item_on_screen tailscaleAdminConsole
+check_within 5 "… the page offers the web console" item_on_screen tailscaleAdminConsole
 check "… the key's state: soon" profiles_is keyState soon
 check "… still connected" ts_is state activated
 sleep 1
@@ -439,7 +439,7 @@ check_within 10 "tailnet lock read: off" test "$(ts_lock_field read)|$(ts_lock_f
 cp "$tools/fixtures/lock-locked-out.json" "$tools/state/lock.json"
 shell_ipc tailscale readTailnetLock > /dev/null
 check_within 10 "locked out by tailnet lock: read" test "$(ts_lock_field lockedOut)" = true
-check_within 5 "… the entry needs the user: Open admin console" ts_is attentionAction "Open admin console"
+check_within 5 "… the entry needs the user: Open web console" ts_is attentionAction "Open web console"
 show_item tailscaleLockState
 screenshot settings-tailscale-locked-out
 rm -f "$tools/state/lock.json"

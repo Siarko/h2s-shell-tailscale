@@ -446,7 +446,7 @@ TestCase {
         });
         thenLogs(approval, "the admin page", () => {
             assertEqual(approval.client.opened, 1, "attend: a link opened");
-            assert(opened("https://login.tailscale.com/admin/machines"), "… the admin console");
+            assert(opened("https://login.tailscale.com/admin/machines"), "… the web console");
         });
 
         // ---- operator: log out with no pkexec at all ----

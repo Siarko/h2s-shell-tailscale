@@ -930,7 +930,7 @@ QtObject {
     }
 
     function attend() {
-        // Locked out by tailnet lock: the admin console, where a trusted device signs this one
+        // Locked out by tailnet lock: the web console, where a trusted device signs this one
         if (_shownAttention?.lockedOut === true) {
             const url = TailscaleRules.adminMachineUrl(status, prefs);
             return openUrl(url !== "" ? url : TailscaleRules.adminMachinesUrl);

@@ -49,7 +49,7 @@ module/
   DeviceRow.qml                one device on the page
   CopyChips.qml                addresses and names to copy with a click
   ConfirmButton.qml            a button that asks first, its question taken back when it hides
-  SharingSection.qml           exit node and route offers, forwarding, web interface, More
+  SharingSection.qml           exit node and route offers, forwarding, shared settings, More
   SshSection.qml               SSH server
   Taildrop{Rules,Client,Section}.qml     Taildrop
   TaildropSendRow.qml          the popup's row under a device: files chosen, Send, its sends' line

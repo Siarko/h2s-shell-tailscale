@@ -96,7 +96,8 @@ ColumnLayout {
                 }
                 SmallButton {
                     visible: parent.modelData.url !== ""
-                    label: "Admin console"
+                    label: "Web console"
+                    tooltip: "login.tailscale.com"
                     onClicked: root.client.openUrl(parent.modelData.url)
                 }
             }

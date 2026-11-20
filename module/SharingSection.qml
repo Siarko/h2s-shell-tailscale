@@ -5,8 +5,8 @@ import qs.api
 
 // The page's "Sharing": what this computer offers to the tailnet — itself as an exit node, its
 // networks as subnet routes (each with an admin's approval), IP forwarding when it is off, the
-// web interface; the rarer switches collapsed under "More". Every change is a `tailscale set`
-// (TailscaleClient's sharing functions; the rules decide what is valid: TailscaleRules,
+// sharing of its Tailscale settings; the rarer switches collapsed under "More". Every change is a
+// `tailscale set` (TailscaleClient's sharing functions; the rules decide what is valid: TailscaleRules,
 // "Sharing this computer"). Routes are the user's own networks; tags come from the tailnet:
 // all shown as plain text.
 ColumnLayout {
@@ -183,11 +183,12 @@ ColumnLayout {
         spacing: 8
         Hint {
             Layout.fillWidth: true
-            text: "An admin of the tailnet approves what is offered, in the admin console."
+            text: "An admin of the tailnet approves what is offered, in the web console."
         }
         SmallButton {
             objectName: "tailscaleApproveInConsole"
-            label: "Open the admin console"
+            label: "Web console"
+            tooltip: "login.tailscale.com"
             onClicked: root.client.openUrl(root.sharing.adminUrl)
         }
     }
@@ -237,11 +238,11 @@ ColumnLayout {
         }
     }
 
-    // ── The web interface ──
+    // ── This computer's settings, shared on port 5252 ──
     SwitchRow {
         Layout.topMargin: 6
-        label: "Web interface"
-        hint: "Devices of the tailnet can view this computer's Tailscale settings on port " + TailscaleRules.webClientPort + " and, after logging in, change them"
+        label: "Share this computer's settings"
+        hint: "Devices of the tailnet open them on port " + TailscaleRules.webClientPort + " and, after logging in, change them"
         checked: root.sharing?.webClient === true
         need: root.need
         onToggled: root._free && root.client.setSwitch("webClient", !checked)

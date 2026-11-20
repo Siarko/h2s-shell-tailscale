@@ -136,6 +136,13 @@ TestCase {
         assert(pageTexts.length >= 12, "page: the crafted names in every new section (" + pageTexts.length + " texts)");
         // The exit node per network is on the network cards now (NetworkExitCard): no table here
         assertEqual(textsWith(page, "By network").length + textsWith(page, "Add a network").length, 0, "page: no per-network exit node table");
+        // Tailscale's site is the "Web console"; the switch that serves this computer's own
+        // settings on port 5252 says what it shares
+        same([textsWith(page, "Admin console").length, textsWith(page, "admin console").length, textsWith(page, "Web interface").length], [0, 0, 0],
+             "page: no \"Admin console\" nor \"Web interface\" left");
+        assert(textsWith(page, "Web console").length >= 2, "page: the web console's buttons (" + textsWith(page, "Web console").length + ")");
+        assertEqual(textsWith(page, "Share this computer's settings").length, 1, "page: the switch \"Share this computer's settings\"");
+        assert(textsWith(page, "port 5252").length === 1, "page: its hint names the port");
         page.destroy();
         // The lock beside "Switch": on the accounts not in use, and only for a user who is not
         // the operator (the operator switches without a password). The module is set after the

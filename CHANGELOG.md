@@ -89,6 +89,8 @@ Needs h2s-shell with module API 1.33.
 - The lock beside an account's "Switch" no longer shows for the operator, who switches without a password.
 - "Funnel on" is a warning button, not a danger one: it asks first as before.
 - Warning lines on the page, the card and the popup are the shell's notice line.
+- "Admin console" is "Web console" everywhere, with login.tailscale.com on its tooltip; the entry's action reads "Open web console".
+- The switch "Web interface" is "Share this computer's settings", its hint naming port 5252.
 
 ### Removed
 

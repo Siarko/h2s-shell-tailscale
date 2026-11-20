@@ -4,7 +4,7 @@
 
 | What | Why |
 |---|---|
-| Renewing the key | a bare `login` disconnects and, with the same account, resets this device's settings. The page links the admin console instead. |
+| Renewing the key | a bare `login` disconnects and, with the same account, resets this device's settings. The page links the web console instead. |
 | Changing tags | `--advertise-tags` is a flag of `up` only, and changing tags re-authenticates. Tags are shown. |
 | Changing the netfilter mode | it can break the system's firewall. It is shown. |
 | `tailscale bugreport` | it uploads logs |

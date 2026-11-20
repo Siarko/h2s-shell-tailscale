@@ -410,7 +410,7 @@ TestCase {
         then(plain, "config read", () => plain.client.serve.config !== null, () => {
             assert(!plain.client.serve.add({ kind: "proxy", port: 443, localPort: 3000 }), "HTTPS off: refused");
             assertEqual(plain.client.serve.message, "HTTPS certificates are off for this tailnet", "… said plainly");
-            assertEqual(plain.client.serve.ready.problems[0]?.url, ServeRules.adminDnsUrl, "… with the admin console");
+            assertEqual(plain.client.serve.ready.problems[0]?.url, ServeRules.adminDnsUrl, "… with the web console");
             plain.client.networkExit.setChoice("home-uuid", "none", "", "Home");
             plain.client.networkExit.networks = home;
         });
@@ -419,10 +419,10 @@ TestCase {
         });
         then(plain, "lock read", () => plain.client.tailnetLock.lock?.lockedOut === true, () => {
             assert(/Locked out by tailnet lock/.test(plain.client.entry.attention?.reason ?? ""), "locked out: the entry asks for the user");
-            assertEqual(plain.client.entry.attention?.action, "Open admin console", "… its action");
+            assertEqual(plain.client.entry.attention?.action, "Open web console", "… its action");
             const before = plain.client.opened;
             plain.client.attend();
-            assertEqual(plain.client.opened, before + 1, "… attend opens the admin console");
+            assertEqual(plain.client.opened, before + 1, "… attend opens the web console");
         });
         logs(plain, "nothing ran", () => {
             assertEqual(count(plain.logLines, /^serve --bg|^set /), 0, "no serve change, no set");

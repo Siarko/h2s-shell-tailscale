@@ -75,7 +75,7 @@ stand-ins and nothing reaches a real pkexec. This lets tests drive the stand-in 
 
 | Function | Effect |
 |---|---|
-| `sharing` | JSON: exit node offered and its approval, route count and states, connector, web interface, SSH, IP forwarding |
+| `sharing` | JSON: exit node offered and its approval, route count and states, connector, shared settings (`webClient`), SSH, IP forwarding |
 | `advertiseRoute <network>` | offer a subnet route (operator) |
 | `removeRoute <network>` | stop offering a route (operator) |
 | `advertiseExitNode <true\|false>` | offer this computer as an exit node (operator) |

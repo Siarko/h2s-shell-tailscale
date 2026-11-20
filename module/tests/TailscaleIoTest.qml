@@ -348,7 +348,7 @@ TestCase {
                 ["acceptDns", { on: true }, "Use Tailscale DNS"], ["acceptDns", { on: false }, "Ignore Tailscale DNS"],
                 ["shieldsUp", { on: true }, "Block incoming connections"], ["shieldsUp", { on: false }, "Allow incoming connections"],
                 ["ssh", { on: true }, "Start the SSH server"], ["ssh", { on: false }, "Stop the SSH server"],
-                ["webClient", { on: true }, "Start the web interface"], ["webClient", { on: false }, "Stop the web interface"],
+                ["webClient", { on: true }, "Share this computer's settings"], ["webClient", { on: false }, "Stop sharing this computer's settings"],
                 ["advertiseExitNode", { on: true }, "Offer an exit node"], ["advertiseExitNode", { on: false }, "Stop offering an exit node"],
                 ["autoUpdate", { on: true }, "Turn on automatic updates"], ["autoUpdate", { on: false }, "Turn off automatic updates"],
                 ["snat", { on: true }, "Turn on source NAT"], ["snat", { on: false }, "Turn off source NAT"],

@@ -43,7 +43,8 @@ ColumnLayout {
             text: "A trusted device must sign this one"
         }
         SmallButton {
-            label: "Admin console"
+            label: "Web console"
+            tooltip: "login.tailscale.com"
             onClicked: root.client.attend()
         }
     }

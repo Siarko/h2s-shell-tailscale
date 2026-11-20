@@ -75,7 +75,8 @@ ColumnLayout {
             }
             SmallButton {
                 visible: root.cert?.problem === "HTTPS certificates are off for this tailnet"
-                label: "Admin console"
+                label: "Web console"
+                tooltip: "login.tailscale.com"
                 onClicked: root.client.openUrl(ServeRules.adminDnsUrl)
             }
         }

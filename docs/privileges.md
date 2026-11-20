@@ -50,7 +50,7 @@ The words the prompt shows for each action:
 | Tailscale DNS | Use Tailscale DNS, Ignore Tailscale DNS |
 | shields up | Block incoming connections, Allow incoming connections |
 | SSH server | Start the SSH server, Stop the SSH server |
-| web interface | Start the web interface, Stop the web interface |
+| shared settings | Share this computer's settings, Stop sharing this computer's settings |
 | exit node offer | Offer an exit node, Stop offering an exit node |
 | offered routes | Change offered routes |
 | app connector | Offer an app connector, Stop the app connector |
@@ -75,7 +75,7 @@ Only after a click, and only when Tailscale refused it as you:
 | `up`, `down` | connect, disconnect |
 | `login` | log in, add an account |
 | `logout` | log out |
-| `set …` | exit node, switches, hostname, nickname, operator, sharing, SSH, web interface, More, updates |
+| `set …` | exit node, switches, hostname, nickname, operator, sharing, SSH, shared settings, More, updates |
 | `switch <id>`, `switch remove <id>` | switch or remove an account |
 | `switch --list --json` | read the account list |
 | `serve …`, `funnel …`, `serve reset` | serve and Funnel |

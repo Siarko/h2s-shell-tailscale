@@ -134,7 +134,7 @@ TestCase {
         const prefs = rules.parsePrefs(fixture("prefs-running.json"));
         const view = rules.stateOf(expiring, prefs, { now: now });
         same([view.phase, view.attention, view.status], ["running", null, "Tailnet only · key expires in 3 days"], "key in 3 days, connected: no attention, the status line says it");
-        assert(view.warnings.some(warning => warning.kind === "key-expiring" && /admin console/.test(warning.text)), "… a warning naming the admin console: " + view.warnings.map(warning => warning.text).join(" | "));
+        assert(view.warnings.some(warning => warning.kind === "key-expiring" && /web console/.test(warning.text)), "… a warning naming the web console: " + view.warnings.map(warning => warning.text).join(" | "));
         assertEqual(rules.entry(expiring, prefs, { now: now }).attention, null, "… no attention on the entry the shell shows");
         const stopped = Object.assign({}, expiring, { backendState: "Stopped" });
         const stoppedView = rules.stateOf(stopped, prefs, { now: now });

@@ -78,7 +78,7 @@ TestCase {
              "the serve fixture: all there");
         const plain = ServeRules.preconditions(plainStatus, prefs);
         same(plain.problems.map(problem => problem.kind), ["https"], "real status: HTTPS certificates off");
-        assertEqual(plain.problems[0].url, ServeRules.adminDnsUrl, "with the admin console's DNS page");
+        assertEqual(plain.problems[0].url, ServeRules.adminDnsUrl, "with the web console's DNS page");
         same(ServeRules.preconditions(null, null).problems.map(problem => problem.kind), ["not-connected"], "nothing read: not connected");
         const shields = ServeRules.preconditions(serveStatus, Object.assign({}, prefs, { shieldsUp: true }));
         same([shields.canFunnel, shields.funnelProblems.map(problem => problem.kind)], [false, ["shields-up"]], "shields up: no Funnel");

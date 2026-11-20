@@ -314,7 +314,7 @@ TestCase {
         const none = _popup.createObject(null, { client: null });
         assertEqual(find(none, "tailscalePopupStatus")?.text, "Not available", "popup without a client: says so");
         assert(shown(find(none, "tailscalePopupSettings")), "… Settings… offered");
-        assert(!shown(find(none, "tailscalePopupConnect")) && !shown(find(none, "tailscalePopupAdmin")), "… no Connect, no admin console");
+        assert(!shown(find(none, "tailscalePopupConnect")) && !shown(find(none, "tailscalePopupAdmin")), "… no Connect, no web console");
         none.destroy();
 
         const stoppedDaemon = _popup.createObject(null, { client: client("not-running", "", {
@@ -370,7 +370,8 @@ TestCase {
         assert(shown(find(popup, "tailscalePopupSelf")), "… this device's addresses");
         assert(shown(find(popup, "tailscalePopupSave")), "… Save for the operator");
         assertEqual(find(popup, "tailscalePopupWaiting")?.text, "2 files received", "… the waiting files (the client's own line)");
-        assert(shown(find(popup, "tailscalePopupAdmin")), "… the admin console");
+        assert(shown(find(popup, "tailscalePopupAdmin")), "… the web console");
+        same([find(popup, "tailscalePopupAdmin")?.label, find(popup, "tailscalePopupAdmin")?.tooltip], ["Web console", "login.tailscale.com"], "… named so, its site in the tooltip");
         popup.availableHeight = 200;
         assertEqual(popup.implicitHeight, 200, "… taller than the popup allows: cut to its available height");
         assert(find(popup, "tailscalePopupScroll").interactive, "… and scrolls");

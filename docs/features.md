@@ -29,12 +29,12 @@ When something needs you, the entry says so and offers one button:
 | logged out | Log in |
 | a daemon fresh from the package (no node key) | Log in |
 | key expired | Log in |
-| waiting for an admin's approval | opens the admin console |
+| waiting for an admin's approval | opens the web console |
 | `tailscaled` not running | Start |
 | `tailscale` not installed | Check again |
 | not trusted | Check again |
 | exit node offline for over a minute | Use none |
-| locked out by tailnet lock (while connected) | Open admin console |
+| locked out by tailnet lock (while connected) | Open web console |
 
 The entry also covers "Not answering — state unknown".
 "Not trusted" means the `tailscale` the shell found on PATH could be replaced by your user. Then nothing runs.
@@ -160,7 +160,7 @@ If a login does not finish, the page offers "Switch back" to the previous accoun
 - A name must be one DNS label: letters, digits and inner dashes, at most 63 characters.
 - Tailscale addresses and MagicDNS name, copied with a click.
 - Online state and home relay.
-- Key expiry. A warning starts 14 days before. The page links the admin console to renew the key.
+- Key expiry. A warning starts 14 days before. The page links the web console to renew the key.
 
 A personal tailnet is shown by its MagicDNS suffix, for example `tail1234.ts.net`.
 
@@ -179,9 +179,9 @@ The traffic counters update while the page is open.
 - Offer this computer as an exit node.
 - Offer subnet routes. A route is checked before it is sent.
 - Each offer shows its approval: approved, waiting for an admin, standby, or unknown.
-- The admin console's page for this machine is linked while something waits.
+- The web console's page for this machine is linked while something waits.
 - IP forwarding is read from `/proc`. If it is off, the page shows the NixOS lines to fix it.
-- The web interface (port 5252) with its link.
+- "Share this computer's settings": Tailscale's settings page on port 5252 for the tailnet, with its link.
 
 Under **More**:
 
@@ -323,7 +323,7 @@ The popup holds:
 - devices, online first, with "Send file…" for the operator and "All devices…" past the limit; under a device, the files chosen for it with Send, then its sends' progress and result
 - received files with Save, then the saves' progress ("Saving 2 of 5") and result
 - with more than 2 files in its transfers, a second panel with every file (see [Taildrop](#taildrop))
-- "Settings…" and "Admin console"
+- "Settings…" and "Web console"
 
 The widget and popup start no timers or processes of their own.
 Widget options are in [settings.md](settings.md#bar-widget).

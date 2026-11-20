@@ -49,7 +49,7 @@ TestCase {
              "prefs: the exit-node pair read as the exit node, the rest as subnet routes");
         same(prefs.advertiseRoutesAll.length, 5, "… the whole list kept too");
         same([prefs.ssh, prefs.webClient, prefs.snat, prefs.statefulFiltering, prefs.netfilterMode, prefs.advertiseConnector, prefs.postureChecking, prefs.relayServerPort],
-             [true, true, true, true, "on", true, true, 40000], "prefs: SSH, web interface, SNAT, stateful filtering, netfilter, connector, posture, relay port");
+             [true, true, true, true, "on", true, true, 40000], "prefs: SSH, shared settings, SNAT, stateful filtering, netfilter, connector, posture, relay port");
         same(prefs.advertiseTags, ["tag:server", "tag:relay"], "prefs: tags asked for");
         const plain = rules.parsePrefs(fixture("prefs-running.json"));
         same([plain.advertiseExitNode, plain.advertiseRoutes, plain.statefulFiltering, plain.relayServerPort, plain.advertiseConnector],
@@ -70,10 +70,10 @@ TestCase {
         assert(/admin/.test(share.routes[2].text), "… a pending route says it waits for an admin: " + share.routes[2].text);
         same([share.exitNode.offered, share.exitNode.state], [true, "pending"], "exit node offered, not approved (no /0 in AllowedIPs)");
         assertEqual(share.pendingCount, 2, "two things wait for approval");
-        assertEqual(share.adminUrl, "https://login.tailscale.com/admin/machines/100.64.0.1", "the admin console's page of this machine");
+        assertEqual(share.adminUrl, "https://login.tailscale.com/admin/machines/100.64.0.1", "the web console's page of this machine");
         same([share.tagsRequested, share.tagsApplied], [["tag:server", "tag:relay"], ["tag:server"]], "tags asked for and applied (read only)");
         same(share.families, [4, 6], "forwarding matters for IPv4 and IPv6 (the exit node)");
-        assertEqual(share.webClientUrl, "http://100.64.0.1:5252", "the web interface's link");
+        assertEqual(share.webClientUrl, "http://100.64.0.1:5252", "the shared settings' link");
 
         const approved = rules.parseStatus(fixture("status-sharing.json").replace('"10.20.0.0/16"\n    ],', '"10.20.0.0/16",\n      "0.0.0.0/0",\n      "::/0"\n    ],'));
         assertEqual(rules.sharing(approved, prefs).exitNode.state, "approved", "exit node approved: both /0 in AllowedIPs");
@@ -86,7 +86,7 @@ TestCase {
         assertEqual(rules.sharing(null, null).known, false, "nothing read: unknown");
         assertEqual(rules.sharing(status, rules.parsePrefs("{}")).offersAny, false, "empty prefs: nothing offered");
         const headscale = rules.parsePrefs(fixture("prefs-sharing.json").replace("https://controlplane.tailscale.com", "https://hs.example.com"));
-        assertEqual(rules.sharing(status, headscale).adminUrl, "", "another control server: no admin console link");
+        assertEqual(rules.sharing(status, headscale).adminUrl, "", "another control server: no web console link");
     }
 
     function routeChecks() {
@@ -242,7 +242,7 @@ TestCase {
         same(rules.commandFor("statefulFiltering", { on: true }).argv, ["tailscale", "set", "--stateful-filtering=true"], "stateful filtering on");
         same(rules.commandFor("connector", { on: true }).argv, ["tailscale", "set", "--advertise-connector=true"], "app connector on");
         same(rules.commandFor("autoUpdate", { on: false }).argv, ["tailscale", "set", "--auto-update=false"], "auto-update off");
-        same(rules.commandFor("webClient", { on: true }).argv, ["tailscale", "set", "--webclient=true"], "web interface on");
+        same(rules.commandFor("webClient", { on: true }).argv, ["tailscale", "set", "--webclient=true"], "sharing this computer's settings on");
         const share = rules.sharing(rules.parseStatus(fixture("status-running.json")), rules.parsePrefs(fixture("prefs-running.json")));
         same([share.snat, share.statefulFiltering, share.netfilterMode, share.relayServerPort, share.webClient, share.webClientUrl, share.autoUpdate, share.updateCheck],
              [true, false, "on", null, false, "", null, true], "the real prefs: defaults as 1.104.4 has them");

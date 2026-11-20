@@ -429,18 +429,19 @@ ColumnLayout {
         texts: root.device ? [root.device.ipv4, root.device.ipv6].concat(root.device.namePending ? [] : [root.device.dnsName]) : []
     }
     // No button renews the key here: a bare `login` would drop the connection and reset this
-    // device's settings (tailscale.md §8 step 2) — the admin console renews it, or turns it off
+    // device's settings (tailscale.md §8 step 2) — the web console renews it, or turns it off
     RowLayout {
         visible: ["warning", "soon", "expired"].includes(root.device?.key.state ?? "")
         Layout.fillWidth: true
         spacing: 8
         Hint {
             Layout.fillWidth: true
-            text: "Key expiry can be renewed or turned off in the admin console."
+            text: "Key expiry can be renewed or turned off in the web console."
         }
         SmallButton {
             objectName: "tailscaleAdminConsole"
-            label: "Open the admin console"
+            label: "Web console"
+            tooltip: "login.tailscale.com"
             onClicked: root.client.openUrl(TailscaleRules.adminMachinesUrl)
         }
     }

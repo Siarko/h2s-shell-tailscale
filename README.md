@@ -13,7 +13,7 @@ It works through the `tailscale` CLI and the daemon's local API.
 - Rename this device and see when its key expires.
 - Turn on accepted routes, Tailscale DNS and shields up.
 - Offer this computer as an exit node or subnet router.
-- Run Tailscale's SSH server and web interface.
+- Run Tailscale's SSH server; share this computer's settings in the tailnet.
 - Send and receive files with Taildrop.
 - Share local ports with serve and Funnel.
 - Get an HTTPS certificate for this device.
