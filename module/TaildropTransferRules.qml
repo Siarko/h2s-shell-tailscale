@@ -364,7 +364,8 @@ Singleton {
     // ---- What a file says ----
 
     // A file's row → { name (plain, for the screen), text, tone, bar, status, wave }.
-    // `status` fileStatus's; `tone`, its text's: "normal" while running, "warning" when
+    // `text` while running: its status word and percent ("Sending · 67 %", "Saving · 12 %"),
+    // the word alone ("Sending…") while its size is unknown. `status` fileStatus's; `tone`, its text's: "normal" while running, "warning" when
     // stalled, "danger" when failed (also refused by the check), "success" when sent or saved,
     // "muted" when queued, cancelled or left. `bar`: null (none), or { kind, value } for the
     // public ProgressBar: "normal" while running (-1 while its size is unknown), "warning"
@@ -387,8 +388,9 @@ Singleton {
         if (isActive(state)) {
             const minutes = stalledFor(file, now, stall);
             const percent = TaildropRules.percent(bytes, size);
+            const word = transfer?.kind === "save" ? "Saving" : "Sending";
             const text = minutes > 0 ? "No progress for " + minutes + " min"
-                : percent >= 0 ? percent + " %" : transfer?.kind === "save" ? "Saving…" : "Sending…";
+                : percent >= 0 ? word + " · " + percent + " %" : word + "…";
             const tone = minutes > 0 ? "warning" : "normal";
             return row(text, tone, { kind: tone, value: size > 0 ? Math.min(1, bytes / size) : -1 });
         }
@@ -415,6 +417,12 @@ Singleton {
         const percent = TaildropRules.percent(received, size);
         return { name: TaildropRules.displayName(item.name), text: percent >= 0 ? "Receiving · " + percent + " %" : "Receiving…", tone: "normal",
                  bar: { kind: "normal", value: size > 0 ? Math.min(1, received / size) : -1 }, status: "receiving", wave: true };
+    }
+
+    // The header above the files still coming in (the page's panel): "Receiving" while one
+    // comes in, "" (no header) while none does
+    function incomingTitle(count) {
+        return _number(count, 0) > 0 ? "Receiving" : "";
     }
 
     // ---- A transfer ----
@@ -888,14 +896,27 @@ Singleton {
         return count > 2;
     }
 
+    // The page's title for the saves: "Saving to Downloads · 2 files" — the folder's last
+    // part (plain, capped: displayName) when every file goes to one folder; "Saving · 3
+    // files" when they go to several or the folder is not known
+    function saveGroupTitle(files) {
+        const list = Array.isArray(files) ? files.filter(file => _isObject(file)) : [];
+        const folders = list.map(file => String(file.folder ?? "")).filter((folder, index, all) => all.indexOf(folder) === index);
+        const trimmed = folders.length === 1 ? folders[0].replace(/\/+$/, "") : "";
+        const name = folders.length === 1 && folders[0] !== "" ? (trimmed === "" ? "/" : TaildropRules.displayName(TaildropRules.baseName(trimmed))) : "";
+        return (name !== "" ? "Saving to " + name : "Saving") + " · " + _filesWord(list.length);
+    }
+
     // The file list, keyed for its Repeater, for a view ("popup": its files panel; "page":
     // the page's) → { keys, byKey }: a header per device sent to ("send:<device id>") and
-    // one for the saves ("save", last), each followed by its transfers' file keys (fileKey;
-    // oldest transfer first: the order they go in), of the transfers the view shows (shownIn).
+    // one for the saves ("save": last in the popup, first on the page, right under the files
+    // coming in), each followed by its transfers' file keys (fileKey; oldest transfer first:
+    // the order they go in), of the transfers the view shows (shownIn).
     // byKey[header] = { kind: "header", title (plain: the popup "laptop", "Received files";
-    // the page "To laptop · 3 files", "Saving 2 files"), rule (a line above it: every header
-    // but the first), offers ["Cancel all", which asks and stops every running transfer
-    // under it (groupCancelOffer, `ids`), or Clear for every ended one (clearOffer, `ids`)] };
+    // the page "To laptop · 3 files", "Saving to Downloads · 2 files": saveGroupTitle), rule
+    // (a line above it: every header but the first), offers ["Cancel all", which asks and
+    // stops every running transfer under it (groupCancelOffer, `ids`), or Clear for every
+    // ended one (clearOffer, `ids`)] };
     // byKey[file] = { kind: "file", transferId, index } — its offers are fileOffers'
     function fileList(transfers, view) {
         const where = view === "page" ? "page" : "popup";
@@ -913,12 +934,15 @@ Singleton {
         }
         const keys = [];
         const byKey = {};
-        groups.filter(item => item.key !== "save").concat(groups.filter(item => item.key === "save")).forEach((group, order) => {
+        const sends = groups.filter(item => item.key !== "save");
+        const saves = groups.filter(item => item.key === "save");
+        (where === "page" ? saves.concat(sends) : sends.concat(saves)).forEach((group, order) => {
             const running = group.transfers.filter(transfer => _runningTransfer(transfer)).map(transfer => String(transfer.id));
             const ended = group.transfers.filter(transfer => !_runningTransfer(transfer)).map(transfer => String(transfer.id));
             const count = group.transfers.reduce((sum, transfer) => sum + _files(transfer).filter(file => _isObject(file)).length, 0);
             const title = where === "popup" ? (group.key === "save" ? "Received files" : group.name)
-                : group.key === "save" ? "Saving " + _filesWord(count) : "To " + group.name + " · " + _filesWord(count);
+                : group.key === "save" ? saveGroupTitle([].concat(...group.transfers.map(transfer => _files(transfer))))
+                : "To " + group.name + " · " + _filesWord(count);
             keys.push(group.key);
             byKey[group.key] = { kind: "header", title: title, rule: order > 0,
                                  offers: running.length > 0 ? [groupCancelOffer(running)] : [clearOffer(ended)] };

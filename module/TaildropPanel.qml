@@ -8,12 +8,13 @@ import qs.api
 // may be picked, one transfer each), the files (the shell's chooser, pasted absolute paths,
 // or dropped here), Send, which turns into the "×" that asks and stops the page's sends while
 // they run and nothing is chosen; the receive part — the files waiting in Tailscale's inbox
-// with Save and Open folder, the files still coming in; then Taildrop's one file list
-// (TaildropFileList, the page's transfers), as in the popup's files panel. A 1-px rule under
-// each part. Taildrop off on this computer: no send part, a note that Tailscale still accepts
-// files and keeps them in its inbox (TaildropRules.offState), the receive part and the list
-// as before (saving by hand, and the "×" of what still runs). It does not scroll: its holder does. Every action is TaildropClient's, every
-// decision the rules'.
+// with Save and Open folder, the files still coming in under "Receiving"; then Taildrop's one
+// file list (TaildropFileList, the page's transfers: the saves first, then the sends to each
+// device), as in the popup's files panel. A 1-px rule under each part. Taildrop off on this
+// computer: no send part, a note that Tailscale still accepts files and keeps them in its
+// inbox (TaildropRules.offState), the receive part and the list as before (saving by hand,
+// and the "×" of what still runs). It does not scroll: its holder does. Every action is
+// TaildropClient's, every decision the rules'.
 ColumnLayout {
     id: root
     objectName: "taildropPanel"
@@ -288,6 +289,18 @@ ColumnLayout {
     Notice {
         visible: text !== ""
         text: root.taildrop?.saveError ?? ""
+    }
+    Text {
+        objectName: "taildropIncomingTitle"
+        visible: text !== ""
+        textFormat: Text.PlainText
+        Layout.fillWidth: true
+        elide: Text.ElideRight
+        wrapMode: Text.NoWrap
+        text: TaildropTransferRules.incomingTitle(Object.keys(root._incomingByName).length)
+        font.family: Api.theme.fontFamily
+        font.pixelSize: Api.theme.fontSizeBody
+        color: Api.theme.textPrimary
     }
     Repeater {
         model: ScriptModel {

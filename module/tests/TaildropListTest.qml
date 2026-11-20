@@ -188,16 +188,16 @@ TestCase {
             file("g.bin", "left"),
             file("h.bin", "running", { bytes: 0, progressAt: suite.now - 2 * suite.minute }),
             file("i.bin", "queued")
-        ]);
+        ].map(item => Object.assign(item, { folder: "/home/user/Downloads" })));
         const done = send("send-1", "phone", [file("j.txt", "sent"), file("k.txt", "cancelled")], { message: "Stopped: disconnected" });
         fake.taildrop = taildropOf(calls, [sending, saving, done], { incoming: [{ name: "l.iso", size: 2000, received: 500 }] });
         const panel = makePanel(fake);
 
         // --- the headers: the "×" while running, Clear once ended ---
-        same(keysIn(panel), ["send:p-laptop", "send-2/0", "send-2/1", "send-2/2", "send-2/3", "send-2/4", "send:p-phone", "send-1/0", "send-1/1",
-                             "save", "save-1/0", "save-1/1", "save-1/2", "save-1/3"], "one list: a header per device, the saves last, each with its files");
+        same(keysIn(panel), ["save", "save-1/0", "save-1/1", "save-1/2", "save-1/3", "send:p-laptop", "send-2/0", "send-2/1", "send-2/2", "send-2/3", "send-2/4",
+                             "send:p-phone", "send-1/0", "send-1/1"], "one list: the saves first, then a header per device, each with its files");
         const headers = ["send:p-laptop", "send:p-phone", "save"].map(key => headerOf(panel, key));
-        same(headers.map(header => [header.title, header.buttons]), [["To laptop · 5 files", ["Cancel all"]], ["To phone · 2 files", ["Clear"]], ["Saving 4 files", ["Cancel all"]]],
+        same(headers.map(header => [header.title, header.buttons]), [["To laptop · 5 files", ["Cancel all"]], ["To phone · 2 files", ["Clear"]], ["Saving to Downloads · 4 files", ["Cancel all"]]],
              "the page's titles, \"Cancel all\" or Clear");
         same([headers[0].button("Cancel all").confirm, headers[0].button("Cancel all").confirmLabel, headers[0].button("Cancel all").tooltip, headers[1].button("Clear").confirm],
              [true, "Cancel all?", "Cancel all files", false], "… \"Cancel all\" asks \"Cancel all?\" first; Clear does not");
@@ -226,6 +226,8 @@ TestCase {
         same(incoming.map(item => [findAll(item, "taildropFileName")[0].text, findAll(item, "taildropFileState")[0].text,
                                    findAll(item, "taildropFileCancel").concat(findAll(item, "taildropNow")).filter(button => shown(button)).length]),
              [["l.iso", "Receiving · 25 %", 0]], "a file coming in: its share, no button");
+        const incomingTitle = findAll(panel, "taildropIncomingTitle")[0];
+        same([shown(incomingTitle), incomingTitle.text, incomingTitle.textFormat], [true, "Receiving", Text.PlainText], "… under a \"Receiving\" header");
         same(incoming.map(item => [findAll(item, "taildropStatusIcon")[0].text, String(findAll(item, "taildropStatusIcon")[0].color), findAll(item, "taildropFileBar")[0].wave]),
              [[statuses.receiving.icon, String(Api.theme.accent), true]], "… the receiving icon in the accent, its bar waving");
         same(findAll(panel, "taildropPanelRule").filter(item => shown(item)).length, 2, "a rule under the send part and under the receive part");
@@ -244,12 +246,13 @@ TestCase {
         const moved = send("send-2", "laptop", sending.files.map((item, index) => index === 1 ? Object.assign({}, item, { bytes: 900, progressAt: suite.now }) : item));
         const fresh = send("send-3", "desk", [file("m.txt", "queued")]);
         fake.taildrop = taildropOf(calls, [fresh, moved, saving], { incoming: [] });
-        same(keysIn(panel).slice(0, 4), ["send:p-desk", "send-3/0", "send:p-laptop", "send-2/0"], "a new device's group on top; the cleared one gone");
+        same(keysIn(panel).slice(5, 9), ["send:p-desk", "send-3/0", "send:p-laptop", "send-2/0"], "a new device's group on top of the devices (under the saves); the cleared one gone");
         assert(listItem(panel, "send:p-phone") === null && listItem(panel, "send-1/0") === null, "… its header and capsules gone with it");
         assert(listItem(panel, "send:p-laptop") === before.header && cardOf(panel, "send-2/1") === before.stalled && cardOf(panel, "save-1/2") === before.saveRow,
                "… the others keep their capsules (the same delegates)");
-        same(rows("send-2/1"), ["b.txt", "90 %", ["normal", 0.9], ["×"]], "… and show their file's news: moving again, out of warning");
+        same(rows("send-2/1"), ["b.txt", "Sending · 90 %", ["normal", 0.9], ["×"]], "… and show their file's news: moving again, out of warning");
         same(findAll(panel, "taildropIncoming").filter(item => shown(item)).length, 0, "the file that came in: its capsule gone");
+        assert(!shown(findAll(panel, "taildropIncomingTitle")[0]), "… and the \"Receiving\" header with it");
 
         // A send's progress unknown (the event stream down): "Sending…" and a bar of unknown length
         fake.taildrop = taildropOf(calls, [moved], { progressKnown: false });
@@ -474,7 +477,7 @@ TestCase {
         fake.taildrop = taildropOf(calls, [mine("send-6", "laptop", [file("d.txt", "queued")])].concat(moved), popupExtra());
         assert(panelItem("send:p-laptop") === before[0] && panelItem("send-3/0") === before[1] && panelItem("send-4/0") === before[2],
                "the transfers read anew, one more added: the same rows (delegates)");
-        same(findAll(panelItem("send-4/0"), "taildropFileState")[0].text, "15 %", "… showing their file's news");
+        same(findAll(panelItem("send-4/0"), "taildropFileState")[0].text, "Sending · 15 %", "… showing their file's news");
         same(findAll(panel, "taildropListItem").filter(item => shown(item)).map(item => item.modelData).slice(0, 3), ["send:p-laptop", "send-3/0", "send-6/0"],
              "… the new send under its device's header, after the older send's file");
 
@@ -706,7 +709,7 @@ TestCase {
             return [parts.name.text, parts.state.text, parts.bar ? [parts.bar.kind, Math.round(parts.bar.value * 100) / 100] : null, parts.buttons.map(button => button.label)];
         };
         same(look("send-2/0"), ["a.txt", "Sent", ["success", 1], []], "sent: its capsule, full green bar, no button");
-        same(look("send-2/1"), ["b.txt", "40 %", ["normal", 0.4], ["×"]], "running: its share, its bar, its \"×\"");
+        same(look("send-2/1"), ["b.txt", "Sending · 40 %", ["normal", 0.4], ["×"]], "running: its share, its bar, its \"×\"");
         same(look("send-2/2"), ["c.txt", "No progress for 4 min", ["warning", 0.2], ["×"]], "stalled: the stall line, the bar in warning, its \"×\" only");
         same(look("send-2/3"), ["d.txt", "Queued", null, ["Send now", "×"]], "queued: no bar, \"Send now\" and its \"×\"");
         same(look("send-2/4"), ["e.txt", "Not readable", ["danger", 1], []], "failed: why, the bar full in danger");
@@ -789,7 +792,7 @@ TestCase {
         list.taildrop = fake.taildrop;
         assert(header("send:p-laptop") === before.header && cardOf(list, "send-2/2") === before.stalled && cardOf(list, "save-1/0") === before.save,
                "the transfers read anew, a device added, one gone: the same capsules");
-        same(look("send-2/2"), ["c.txt", "90 %", ["normal", 0.9], ["×"]], "… showing their file's news: moving again, out of warning");
+        same(look("send-2/2"), ["c.txt", "Sending · 90 %", ["normal", 0.9], ["×"]], "… showing their file's news: moving again, out of warning");
         same([rule("send:p-desk"), rule("send:p-laptop"), listItem(list, "send:p-phone")], [false, true, null],
              "… the new first group without a rule, the next with one; the phone's group gone");
 

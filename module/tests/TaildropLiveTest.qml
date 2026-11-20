@@ -814,7 +814,7 @@ TestCase {
         }, () => {
             assertEqual(saves(saveProgress)[0].files[0].size, 40000, "the size from the listing");
             const row = fileRowOf(saveProgress, "big.bin");
-            assert(/^\d+ %$/.test(row?.state ?? ""), "the page's row shows its share: " + row?.state);
+            assert(/^Saving · \d+ %$/.test(row?.state ?? ""), "the page's row shows its share: " + row?.state);
             assert(shown(row.cancel), "… with its \"×\"");
         });
         then(saveProgress, "saved", () => savesIdle(saveProgress), () => {

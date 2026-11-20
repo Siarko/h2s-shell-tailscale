@@ -319,7 +319,10 @@ TestCase {
         const late = suite.now + 3 * minute + 10000;
         const sendRow = (state, extra, at) => rules.fileRow(send("t1", "laptop", []), file("photo.jpg", state, extra), at ?? suite.now + 1000);
         const saveRow = (state, extra, at) => rules.fileRow(save("s1", []), file("photo.jpg", state, extra), at ?? suite.now + 1000);
-        same(sendRow("running", { bytes: 400 }), { name: "photo.jpg", text: "40 %", tone: "normal", bar: { kind: "normal", value: 0.4 }, status: "sending", wave: true }, "running: its percent and bar");
+        same(sendRow("running", { bytes: 400 }), { name: "photo.jpg", text: "Sending · 40 %", tone: "normal", bar: { kind: "normal", value: 0.4 }, status: "sending", wave: true },
+             "running: its status word, percent and bar");
+        same(saveRow("running", { bytes: 120 }), { name: "photo.jpg", text: "Saving · 12 %", tone: "normal", bar: { kind: "normal", value: 0.12 }, status: "saving", wave: true },
+             "a save running: \"Saving · 12 %\"");
         same(sendRow("running", { bytes: 400 }, late), { name: "photo.jpg", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 }, status: "stalled", wave: false },
              "stalled: the stall line in the warning tone, the bar where it stopped, in warning");
         same(sendRow("running", { size: -1 }), { name: "photo.jpg", text: "Sending…", tone: "normal", bar: { kind: "normal", value: -1 }, status: "sending", wave: true }, "size unknown: a bar of unknown length");
@@ -528,8 +531,21 @@ TestCase {
         same(["send:p2", "send:p1", "send:p9", "save"].map(key => panel.byKey[key].rule), [false, true, true, true], "a rule above every header but the first");
         same(panel.byKey["t2/1"], { kind: "file", transferId: "t2", index: 1 }, "a row's key names its transfer and file");
         const page = rules.fileList(listed.concat([mine("t8", "p8", [file("y", "sent")], { pageCleared: true })]), "page");
-        same(["send:p1", "send:p9", "save"].map(key => page.byKey[key].title), ["To p1 · 3 files", "To laptop · 1 file", "Saving 1 file"],
-             "the page's titles: \"To laptop · 3 files\", \"Saving 1 file\"");
+        same(["send:p1", "send:p9", "save"].map(key => page.byKey[key].title), ["To p1 · 3 files", "To laptop · 1 file", "Saving · 1 file"],
+             "the page's titles: \"To laptop · 3 files\", the saves' (no folder known: \"Saving · 1 file\")");
+        same(page.keys, ["save", "s2/0", "send:p2", "t3/0", "send:p1", "t1/0", "t2/0", "t2/1", "send:p9", "t0/0"],
+             "the page: the saves first (under the files coming in), then the devices");
+        same(["save", "send:p2"].map(key => page.byKey[key].rule), [false, true], "… the rule above every header but the first there too");
+        const into = (folder, name) => file(name ?? "a", "queued", { folder: folder });
+        same([rules.saveGroupTitle([into("/home/user/Downloads"), into("/home/user/Downloads", "b")]), rules.saveGroupTitle([into("/home/user/Downloads/")]),
+              rules.saveGroupTitle([into("/home/user/Downloads"), into("/srv/in", "b")]), rules.saveGroupTitle([into("")]), rules.saveGroupTitle([into("/")]),
+              rules.saveGroupTitle([into("/tmp/<b>x\n‮y")]), rules.saveGroupTitle(null)],
+             ["Saving to Downloads · 2 files", "Saving to Downloads · 1 file", "Saving · 2 files", "Saving · 1 file", "Saving to / · 1 file",
+              "Saving to <b>x��y · 1 file", "Saving · 0 files"],
+             "the saves' title: the folder's last part (plain, for the screen), \"Saving\" alone for several folders or none known");
+        same(rules.saveGroupTitle([into("/x/" + "a".repeat(200))]).length, "Saving to ".length + 111 + " · 1 file".length, "… a long folder name capped");
+        same(rules.fileList([save("s5", [into("/home/user/Downloads"), into("/home/user/Downloads", "b")])], "page").byKey["save"].title,
+             "Saving to Downloads · 2 files", "… as the page's list titles it");
         same([page.keys.includes("send:p8"), panel.keys.length], [false, 10], "… what the page cleared is not on its list");
         same([rules.fileList(null, "popup"), rules.fileList([], "page")], [{ keys: [], byKey: {} }, { keys: [], byKey: {} }], "nothing: empty");
     }
@@ -630,6 +646,8 @@ TestCase {
 
         same(rules.incomingRow({ name: "a.bin", size: 1000, received: 400 }), { name: "a.bin", text: "Receiving · 40 %", tone: "normal", bar: { kind: "normal", value: 0.4 }, status: "receiving", wave: true },
              "a file coming in: its share and bar");
+        same([rules.incomingTitle(1), rules.incomingTitle(0), rules.incomingTitle(undefined)], ["Receiving", "", ""],
+             "the header over files coming in: \"Receiving\" while one comes in, none otherwise");
         same(rules.incomingRow({ name: "a.bin", size: -1, received: 400 }), { name: "a.bin", text: "Receiving…", tone: "normal", bar: { kind: "normal", value: -1 }, status: "receiving", wave: true },
              "… its size unknown: a bar of unknown length");
         same(rules.incomingRow({ name: "evil‮gpj", size: 10, received: 20 }).name, "evil�gpj", "… a name for the screen");
@@ -742,7 +760,7 @@ TestCase {
         const stuck = file("a.bin", "running", { progressAt: suite.now, bytes: 400 });
         same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 3 * minute + 10000, undefined, false),
              { name: "a.bin", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 }, status: "stalled", wave: false }, "a save stalls with the event stream down");
-        same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 1000, undefined, false).text, "40 %", "… and shows its percent");
+        same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 1000, undefined, false).text, "Saving · 40 %", "… and shows its percent");
         same(rules.saveReason({ ok: false, failedToStart: true, code: -1, error: "" }), rules.notStarted, "a save that cannot start: the sentence");
         same(rules.saveReason({ ok: false, failedToStart: false, code: -1, error: "argv" }), rules.notStarted, "… one the runner would not run");
         same(rules.saveReason({ ok: false, failedToStart: false, code: 143, error: "" }), "Not saved", "ended without saying how: not saved");
