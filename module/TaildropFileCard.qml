@@ -62,6 +62,7 @@ Rectangle {
                 elide: Text.ElideRight
                 text: root.row?.text ?? ""
                 color: root.row?.tone === "warning" ? Api.theme.warning
+                    : root.row?.tone === "danger" ? Api.theme.error
                     : root.row?.tone === "success" ? Api.theme.success
                     : root.row?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
             }

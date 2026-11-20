@@ -23,6 +23,7 @@ ColumnLayout {
     readonly property string _label: line?.label ?? ""
     readonly property bool _nameLine: line?.nameLine === true && _label !== ""
     readonly property color _tone: line?.tone === "success" ? Api.theme.success : line?.tone === "warning" ? Api.theme.warning
+        : line?.tone === "danger" ? Api.theme.error
         : line?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
 
     visible: line !== null

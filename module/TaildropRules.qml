@@ -412,7 +412,7 @@ Singleton {
     //           Send (sends to one device queue behind each other, to others run beside),
     //           "×" drops them
     //   state   its sends (from the popup or the page): { kind, label, nameLine, names,
-    //           fraction, bar, text, tone, offers, cancelIds, clearIds, stall, waiting }
+    //           fraction, bar, status, text, tone, offers, cancelIds, clearIds, stall, waiting }
     //     "sending"  one runs (a second queued behind it counts with it): the share sent over
     //                all their files, the bar, "Cancel all", which asks "Cancel all?" and
     //                stops every one of them (popupDevice's offers, `ids`); while one panel (not `split`), the
@@ -425,11 +425,14 @@ Singleton {
     // `nameLine`: one file — its name (`label`) stands alone on the first line, its text and
     // button under it; stalled, that text is the stall's ("No progress for 3 min") and there
     // is no `stall` line. Otherwise a problem replaces the share in `text`: a file stalled
-    // "No progress", files failed or refused by the check "1 failed". `tone` "warning" on a problem (a file stalled, failed or refused:
-    // popupDevice's `problem`). `bar`: null (none), or { kind, value } for the public
-    // ProgressBar — running "normal" ("warning" on a problem), its share sent (-1 while
-    // checking, while no size is known or the progress cannot be read: of unknown length);
-    // sent "success", full; failed "warning", full; none when cancelled.
+    // "No progress", files failed or refused by the check "1 failed". `tone` on a problem
+    // (popupDevice's `problem`, its kind `problemKind`): "danger" with a file failed or
+    // refused, "warning" with one stalled. `bar`: null (none), or { kind, value } for the
+    // public ProgressBar — running "normal" (the problem's tone on one), its share sent (-1
+    // while checking, while no size is known or the progress cannot be read: of unknown
+    // length); sent "success", full; failed (or sent with files refused) "danger", full; none
+    // when cancelled. `status` (TaildropTransferRules.statuses): checking queued; sending, or
+    // stalled / failed on a problem; ended done, failed or cancelled.
     function popupRow(choices, device, deviceId, split) {
         const id = String(deviceId ?? "");
         if (id === "")
@@ -452,14 +455,15 @@ Singleton {
         if (device.state === "checking" || device.state === "sending") {
             const totals = sendTotals(files);
             const fraction = device.state === "checking" || device.known === false ? -1 : totals.fraction;
-            const tone = device.problem === true ? "warning" : "normal";
+            const tone = device.problem !== true ? "normal" : device.problemKind === "danger" ? "danger" : "warning";
             // One file stalled: it is the line itself — its text says so, no second line
             const stall = !split && _isObject(device.stall) ? device.stall : null;
             const ownStall = nameLine && stall !== null;
             // A problem is what the line says, not the share: "No progress", "1 failed"
             const failed = files.filter(file => file.outcome === "failed" || file.outcome === "refused").length;
             const problemText = device.problem !== true ? "" : _isObject(device.stall) ? "No progress" : failed > 0 ? failed + " failed" : "";
-            return { kind: "sending", label: label, nameLine: nameLine, names: names(files), fraction: fraction, bar: { kind: tone, value: fraction },
+            const status = device.state === "checking" ? "queued" : tone === "danger" ? "failed" : tone === "warning" ? "stalled" : "sending";
+            return { kind: "sending", label: label, nameLine: nameLine, names: names(files), fraction: fraction, bar: { kind: tone, value: fraction }, status: status,
                      text: ownStall ? String(stall.text ?? "") : device.state === "checking" ? "Checking…" : problemText !== "" ? problemText
                          : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
                      tone: tone, offers: offers, cancelIds: ids(device.cancelIds), clearIds: [],
@@ -476,8 +480,9 @@ Singleton {
             : [message || "Not sent", good.length === 0 && refused.length === 1 ? String(refused[0].problem) : ""].filter(part => part !== "").join(" · ");
         const problem = device.state === "failed" || (device.state === "done" && refused.length > 0);
         return { kind: "result", label: label, nameLine: nameLine, names: names(files), fraction: device.state === "done" ? 1 : -1, text: text,
-                 bar: device.state === "done" ? { kind: problem ? "warning" : "success", value: 1 } : device.state === "failed" ? { kind: "warning", value: 1 } : null,
-                 tone: problem ? "warning" : device.state === "done" ? "success" : "muted",
+                 bar: device.state === "done" ? { kind: problem ? "danger" : "success", value: 1 } : device.state === "failed" ? { kind: "danger", value: 1 } : null,
+                 status: problem ? "failed" : device.state === "done" ? "done" : "cancelled",
+                 tone: problem ? "danger" : device.state === "done" ? "success" : "muted",
                  offers: offers, cancelIds: [], clearIds: ids(device.clearIds), stall: null, waiting: null };
     }
 
@@ -627,15 +632,14 @@ Singleton {
     // the module's own: Tailscale still accepts files sent here and keeps them in its inbox)
     // → { summary, tone, panelNote, canSend, notifyArrivals, autoSave }. On: nothing to say,
     // everything allowed. Off: no sending, no arrival notifications, no auto-save; the page's
-    // summary says so in muted text — with the files in the inbox when `waitingCount` > 0, else
-    // that files are still accepted (also while the count is unknown, -1) — and the panel's
-    // note says what still happens. `enabled` anything but false counts as on (the default)
+    // pill says so in muted text — "Off · 2 in inbox" with files in the inbox (`waitingCount`
+    // > 0), else "Off" (also while the count is unknown, -1) — and the panel's note says what
+    // still happens. `enabled` anything but false counts as on (the default)
     function offState(enabled, waitingCount) {
         if (enabled !== false)
             return { summary: "", tone: "normal", panelNote: "", canSend: true, notifyArrivals: true, autoSave: true };
         const count = Math.floor(Number(waitingCount));
-        const summary = Number.isFinite(count) && count > 0 ? "Off · " + (count === 1 ? "1 file" : count + " files") + " in Tailscale's inbox"
-            : "Off · Tailscale still accepts files";
+        const summary = Number.isFinite(count) && count > 0 ? "Off · " + count + " in inbox" : "Off";
         return { summary: summary, tone: "muted",
                  panelNote: "Taildrop is off here. Tailscale still accepts files sent to this computer and keeps them in its inbox until saved.",
                  canSend: false, notifyArrivals: false, autoSave: false };

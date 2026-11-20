@@ -5,7 +5,7 @@ import ".."
 // TaildropTransferRules: every file state's buttons and words (the "×" that asks, a send's
 // "Send now", a save's "Fetch now"), their tones, the stall line's times, the scheduler's
 // pools, files started at once (`forced`), limit across pools and same-name rule, late
-// answers, a transfer's totals, lines and buttons, the page's summary, the file list, the
+// answers, a transfer's totals, lines and buttons, each file's status and the page's pills, the file list, the
 // popup's split, the page's Send turning into the "×",
 // which bus entry is whose (its own run and peer only, never across files), why a send failed, a transfer's state line, a file still coming in,
 // which view shows it, the popup row's view of it, the per-file save argv and its output lines, a
@@ -44,7 +44,8 @@ TestCase {
         pools();
         sameName();
         offers();
-        summary();
+        statuses();
+        pills();
         words();
         transfers();
         lateAnswers();
@@ -204,63 +205,128 @@ TestCase {
         same(rules.transferOffers(null), [], "none: nothing");
     }
 
-    // The page's summary: what runs, what waits, and the problems in the warning tone
-    function summary() {
-        const options = { now: suite.now + minute, stallMs: rules.stallMs, progressKnown: true };
-        const said = (transfers, waiting, extra) => rules.pageSummary(transfers, waiting, Object.assign({}, options, extra ?? {}));
-        const plain = text => ({ text: text, tone: "normal" });
-        const problem = text => ({ text: text, tone: "warning" });
-        same(said([], 0), { parts: [], text: "", tone: "normal" }, "nothing happens: empty");
-        same(said(null, undefined), { parts: [], text: "", tone: "normal" }, "… nothing read: empty");
-        same(said([send("t2", "phone", [file("a", "running")]), send("t1", "laptop", [file("b", "running"), file("c", "queued"), file("d", "sent")])], 0),
-             { parts: [plain("2 sending"), plain("1 waiting")], text: "2 sending · 1 waiting", tone: "normal" },
-             "the files being sent and those queued behind them, counted apart, across devices");
-        same(said([send("t1", "laptop", [file("b", "starting"), file("c", "queued")])], 0).text, "1 sending · 1 waiting", "… a starting file is sending");
-        same(said([save("s1", [file("w1", "saved"), file("w2", "running"), file("w3", "queued")])], 0).text, "Saving 2 of 3", "a save: \"Saving 2 of 3\"");
-        same(said([save("s1", [file("w1", "running")])], 0).text, "Saving 1 file", "… one file");
-        same(said([], 3), { parts: [plain("3 files waiting")], text: "3 files waiting", tone: "normal" }, "files in Tailscale's inbox");
-        same(said([], 1).text, "1 file waiting", "… one");
-        same(said([], -1, { busWaiting: true }).parts, [plain("Files waiting")], "… the count unknown, the event stream saying files wait: \"Files waiting\"");
-        same(said([], -1).text, "", "… the count unknown, nothing said to wait: nothing");
-        same(said([send("t1", "laptop", [file("a", "running"), file("b", "queued")]), save("s1", [file("w1", "running"), file("w2", "queued"), file("w3", "queued")])], 2).text,
-             "1 sending · 1 waiting · Saving 1 of 3 · 2 files waiting", "all of it, joined, in this order");
-        same(said([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 3 * minute }), file("b", "queued")])], 0),
-             { parts: [plain("1 sending"), plain("1 waiting"), problem("No progress on 1 file")], text: "1 sending · 1 waiting · No progress on 1 file", tone: "warning" },
-             "a stall: said, only that part in the warning tone");
-        same(said([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 3 * minute })])], 0, { progressKnown: false }),
-             { parts: [plain("1 sending")], text: "1 sending", tone: "normal" }, "… not while a send's progress cannot be read");
-        same(said([send("t1", "laptop", [file("a", "sent"), file("b", "failed", { reason: "Gone" })])], 0), { parts: [problem("1 failed")], text: "1 failed", tone: "warning" },
-             "a failed file in a transfer the page shows: \"1 failed\", warning");
-        same(said([send("t1", "laptop", [file("b", "failed")], { pageCleared: true, popupCleared: false })], 0), { parts: [], text: "", tone: "normal" },
-             "… cleared from the page: not");
-        same(said([send("t1", "laptop", [file("a", "sent"), file("b", "skipped")])], 0).text, "", "ended well or cancelled: nothing to say");
+    // Each file in exactly one of the nine statuses, each status with its icon, kind and words
+    function statuses() {
+        same(rules.statusOrder, ["sending", "receiving", "saving", "inbox", "queued", "stalled", "failed", "cancelled", "done"], "nine statuses, in the pills' order");
+        same(rules.statusOrder.map(status => rules.statuses[status].icon.codePointAt(0).toString(16)),
+             ["f062", "f063", "f019", "f01c", "f017", "f071", "f057", "f05e", "f00c"], "one icon each: ↑ ↓ download tray clock ⚠ ✕ ⊘ ✓");
+        same(rules.statusOrder.map(status => rules.statuses[status].kind),
+             ["normal", "normal", "normal", "muted", "muted", "warning", "danger", "muted", "success"], "one kind each: failed in danger, stalled in warning");
+        same(rules.offIcon.codePointAt(0).toString(16), "f011", "off: ⏻");
+        const late = suite.now + rules.stallMs;
+        const status = (transfer, state, at, known) => rules.fileStatus(file("a", state), transfer, at ?? suite.now + 1000, rules.stallMs, known);
+        const sendTo = send("t1", "laptop", []);
+        const saving = save("s1", []);
+        same(rules.fileStates.map(state => status(sendTo, state)),
+             ["queued", "sending", "sending", "done", "done", "inbox", "failed", "cancelled", "cancelled"], "a send's file in each state: one status");
+        same(["starting", "running"].map(state => status(saving, state)), ["saving", "saving"], "a save's running file: saving");
+        same([status(sendTo, "running", late - 1), status(sendTo, "running", late), status(saving, "running", late)], ["sending", "stalled", "stalled"],
+             "no progress for stallMs (from progressAt): stalled, sends and saves");
+        same([status(sendTo, "running", late, false), status(saving, "running", late, false)], ["sending", "stalled"],
+             "… a send's progress unreadable: never stalled; a save's is always readable");
+        same(rules.fileStatus(file("a", "running", { progressAt: suite.now }), sendTo, suite.now + 500, 300), "stalled", "a shortened stall time");
+        same([rules.fileStatus(null, sendTo, suite.now), rules.fileStatus(file("a", "weird"), sendTo, suite.now)], ["", ""], "not a file: no status");
+        same([rules.statusLine("queued", 3), rules.statusLine("inbox", 2), rules.statusLine("saving", 1), rules.statusLine("done", 5)],
+             ["3 queued", "2 in Tailscale's inbox", "1 saving to the folder", "5 done"], "a status's line with its count");
+        same(rules.statusLine("stalled", 2, { minutes: [5, 3] }), "2 with no progress for 3 min", "stalled: the shortest stall");
+        same([rules.statusLine("failed", 1, { reasons: ["Not readable"] }), rules.statusLine("failed", 2, { reasons: ["Gone", "Gone"] }),
+              rules.statusLine("failed", 2, { reasons: ["Gone", "Not readable"] }), rules.statusLine("failed", 1, { reasons: [""] })],
+             ["1 failed · Not readable", "2 failed · Gone", "2 failed", "1 failed"], "failed: the shared reason, else none");
+        same([rules.statusLine("queued", 0), rules.statusLine("nope", 2)], ["", ""], "no count or no status: nothing");
+        // Waves only where the bar moves
+        const row = (transfer, state, at) => rules.fileRow(transfer, file("a", state), at ?? suite.now + 1000);
+        same([row(sendTo, "running").wave, row(saving, "running").wave, row(sendTo, "running", late).wave, row(sendTo, "queued").wave,
+              row(sendTo, "sent").wave, row(sendTo, "failed").wave, rules.incomingRow({ name: "a", size: 10, received: 2 }).wave],
+             [true, true, false, false, false, false, true], "a bar waves while sending, saving or receiving, never stalled or ended");
+    }
+
+    // The page's pills: Sending X/Y and Receiving X/Y with their statuses, the finished
+    // variants, Taildrop off, "No transfers"
+    function pills() {
+        const options = { now: suite.now + 1000, stallMs: rules.stallMs, progressKnown: true };
+        const pillsOf = (transfers, incoming, waiting, off, extra) => rules.statusPills(transfers, incoming ?? [], waiting === undefined ? [] : waiting, off ?? null,
+                                                                                      Object.assign({}, options, extra ?? {}));
+        const brief = result => result.pills.map(pill => [pill.key, pill.label, pill.kind, pill.parts.map(part => part.text + " " + part.kind + " " + part.tip)]);
+        const stuck = { progressAt: suite.now - 3 * minute };
+        const sends = [send("t2", "phone", [file("e", "queued"), file("f", "queued")]),
+                       send("t1", "laptop", [file("a", "sent"), file("b", "running"), file("c", "running", stuck), file("d", "queued")])];
+        const both = pillsOf(sends.concat([save("s1", [file("w1", "saved"), file("w2", "running"), file("w3", "queued")])]),
+                             [{ name: "in.bin", size: 10, received: 2 }], [{ name: "w2" }, { name: "w3" }, { name: "x" }, { name: "y" }]);
+        same(brief(both), [["send", "Sending 1/6", "normal", ["1 normal 1 sending", "3 muted 3 queued", "1 warning 1 with no progress for 3 min", "1 success 1 done"]],
+                           ["receive", "Receiving 1/6", "normal", ["1 normal 1 receiving", "1 normal 1 saving to the folder", "2 muted 2 in Tailscale's inbox",
+                                                                   "1 muted 1 queued", "1 success 1 done"]]],
+             "sends across devices and the received files: X done of Y, each status once in its order; the save's files never counted again as in the inbox");
+        same([both.pills[0].icon.codePointAt(0).toString(16), both.pills[1].icon.codePointAt(0).toString(16), both.none], ["f062", "f063", ""], "… ↑ and ↓ lead, no \"No transfers\"");
+        same(both.pills[0].parts[2], { icon: rules.statuses.stalled.icon, text: "1", kind: "warning", tip: "1 with no progress for 3 min", line: "1 with no progress for 3 min" },
+             "… a part: icon, count, kind, tip and line");
+        for (const pill of both.pills) {
+            const counted = pill.parts.reduce((sum, part) => sum + Number(part.text), 0);
+            assertEqual(String(counted), pill.label.split("/")[1], pill.key + ": the parts add up to Y, no file twice");
+        }
+        same(brief(pillsOf([send("t1", "laptop", [file("a", "running", stuck)])], [], [], null, { progressKnown: false })),
+             [["send", "Sending 0/1", "normal", ["1 normal 1 sending"]]], "a send's progress unreadable: sending, never stalled");
+        same(brief(pillsOf([send("t1", "laptop", [file("a", "queued"), file("b", "queued")], { checking: true })])), [["send", "Sending 0/2", "normal", ["2 muted 2 queued"]]],
+             "a send being checked: its files queued");
+
+        // Finished
+        const sentAll = pillsOf([send("t1", "laptop", [file("a", "sent"), file("b", "sent")]), send("t0", "phone", [file("c", "sent")])]);
+        same(brief(sentAll), [["send", "Sent 3/3", "success", []]], "every file sent: \"Sent 3/3\" in success, no parts");
+        same(sentAll.pills[0].icon, rules.statuses.done.icon, "… its lead ✓");
+        same(brief(pillsOf([save("s1", [file("w1", "saved"), file("w2", "saved")])])), [["receive", "Saved 2/2", "success", []]], "every file saved: \"Saved 2/2\"");
+        const oneFailed = pillsOf([send("t1", "laptop", [file("a", "sent"), file("b", "failed", { reason: "Not readable", problem: "Not readable" }), file("c", "sent")])]);
+        same(brief(oneFailed), [["send", "Sent 2/3 ·", "normal", ["1 danger 1 failed · Not readable"]]], "finished with a failure: \"Sent 2/3 ·\" and the failure, its reason");
+        same(oneFailed.pills[0].icon, "", "… the lead ↑");
+        same(brief(pillsOf([send("t1", "laptop", [file("a", "failed", { reason: "Gone" }), file("b", "failed", { reason: "Gone" }), file("c", "cancelled")])])),
+             [["send", "Sent 0/3 ·", "normal", ["2 danger 2 failed · Gone", "1 muted 1 cancelled"]]], "shared reason; a cancelled file too");
+        same(brief(pillsOf([send("t1", "laptop", [file("a", "failed", { reason: "Gone" }), file("b", "failed", { reason: "Not readable" })])]))[0][3],
+             ["2 danger 2 failed"], "mixed reasons: none said");
+        same(brief(pillsOf([save("s1", [file("w1", "saved"), file("w2", "failed", { reason: "Disk full" })])])), [["receive", "Saved 1/2 ·", "normal", ["1 danger 1 failed · Disk full"]]],
+             "a save finished with a failure");
+
+        // What the page cleared, a pill that vanishes, nothing
+        same(brief(pillsOf([send("t1", "laptop", [file("a", "sent")], { pageCleared: true }), save("s1", [file("w1", "running")])])),
+             [["receive", "Receiving 0/1", "normal", ["1 normal 1 saving to the folder"]]], "sends cleared from the page: their pill vanishes");
+        same(brief(pillsOf([], [], [{ name: "a" }, { name: "b" }])), [["receive", "Receiving 0/2", "normal", ["2 muted 2 in Tailscale's inbox"]]],
+             "only files in the inbox: the receiving pill");
+        same(pillsOf([save("s1", [file("w1", "skipped")], { pageCleared: true })], [], [{ name: "w1" }]).pills[0].parts.map(part => part.tip), ["1 in Tailscale's inbox"],
+             "a cancelled save cleared from the page: its file back in the inbox count");
+        same(pillsOf([], [], []), { pills: [], none: "No transfers" }, "nothing: no pill, \"No transfers\"");
+        same(pillsOf(null, null, null), { pills: [], none: "No transfers" }, "nothing read: the same");
+        same(brief(pillsOf([], [], null, null, { busWaiting: true })), [["receive", "Receiving", "normal", [" muted Files in Tailscale's inbox"]]],
+             "the inbox not readable while the event stream says files wait: the part without a count");
+
+        // Taildrop off
+        const off = count => pillsOf([send("t1", "laptop", [file("a", "running")])], [], [], TaildropRules.offState(false, count));
+        same(off(2), { pills: [{ key: "off", icon: rules.offIcon, label: "Off · 2 in inbox", kind: "muted", parts: [] }], none: "" }, "off with 2 waiting: one muted pill in place of both");
+        same(off(0).pills.map(pill => pill.label), ["Off"], "off, none waiting: \"Off\"");
+        same(pillsOf([], [], [], TaildropRules.offState(true, 2)), { pills: [], none: "No transfers" }, "on: no off pill");
     }
 
     function words() {
         const late = suite.now + 3 * minute + 10000;
         const sendRow = (state, extra, at) => rules.fileRow(send("t1", "laptop", []), file("photo.jpg", state, extra), at ?? suite.now + 1000);
         const saveRow = (state, extra, at) => rules.fileRow(save("s1", []), file("photo.jpg", state, extra), at ?? suite.now + 1000);
-        same(sendRow("running", { bytes: 400 }), { name: "photo.jpg", text: "40 %", tone: "normal", bar: { kind: "normal", value: 0.4 } }, "running: its percent and bar");
-        same(sendRow("running", { bytes: 400 }, late), { name: "photo.jpg", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 } },
+        same(sendRow("running", { bytes: 400 }), { name: "photo.jpg", text: "40 %", tone: "normal", bar: { kind: "normal", value: 0.4 }, status: "sending", wave: true }, "running: its percent and bar");
+        same(sendRow("running", { bytes: 400 }, late), { name: "photo.jpg", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 }, status: "stalled", wave: false },
              "stalled: the stall line in the warning tone, the bar where it stopped, in warning");
-        same(sendRow("running", { size: -1 }), { name: "photo.jpg", text: "Sending…", tone: "normal", bar: { kind: "normal", value: -1 } }, "size unknown: a bar of unknown length");
-        same(saveRow("running", { size: -1 }), { name: "photo.jpg", text: "Saving…", tone: "normal", bar: { kind: "normal", value: -1 } }, "a save, size unknown");
+        same(sendRow("running", { size: -1 }), { name: "photo.jpg", text: "Sending…", tone: "normal", bar: { kind: "normal", value: -1 }, status: "sending", wave: true }, "size unknown: a bar of unknown length");
+        same(saveRow("running", { size: -1 }), { name: "photo.jpg", text: "Saving…", tone: "normal", bar: { kind: "normal", value: -1 }, status: "saving", wave: true }, "a save, size unknown");
         same([saveRow("running", { size: -1 }, late).text, saveRow("running", { size: -1 }, late).bar], ["No progress for 3 min", { kind: "warning", value: -1 }],
              "a stalled save, size unknown");
-        same(sendRow("queued"), { name: "photo.jpg", text: "Queued", tone: "muted", bar: null }, "queued: muted, no bar");
-        same(sendRow("sent"), { name: "photo.jpg", text: "Sent", tone: "success", bar: { kind: "success", value: 1 } }, "sent");
-        same(saveRow("saved", { savedAs: "photo (1).jpg" }), { name: "photo.jpg", text: "Saved as photo (1).jpg", tone: "success", bar: { kind: "success", value: 1 } },
+        same(sendRow("queued"), { name: "photo.jpg", text: "Queued", tone: "muted", bar: null, status: "queued", wave: false }, "queued: muted, no bar");
+        same(sendRow("sent"), { name: "photo.jpg", text: "Sent", tone: "success", bar: { kind: "success", value: 1 }, status: "done", wave: false }, "sent");
+        same(saveRow("saved", { savedAs: "photo (1).jpg" }), { name: "photo.jpg", text: "Saved as photo (1).jpg", tone: "success", bar: { kind: "success", value: 1 }, status: "done", wave: false },
              "saved under another name");
         same(saveRow("saved", { savedAs: "photo.jpg" }).text, "Saved", "saved under its own name");
-        same(sendRow("failed", { reason: rules.notStarted }), { name: "photo.jpg", text: "The program could not be started.", tone: "warning", bar: { kind: "warning", value: 1 } },
-             "failed: why, a problem — warning, not danger");
-        same(sendRow("failed", { reason: "Link", problem: "Link" }).tone, "warning", "refused by the check: warning too");
+        same(sendRow("failed", { reason: rules.notStarted }), { name: "photo.jpg", text: "The program could not be started.", tone: "danger", bar: { kind: "danger", value: 1 }, status: "failed", wave: false },
+             "failed: why, in danger (a stall stays warning)");
+        same(sendRow("failed", { reason: "Link", problem: "Link" }).tone, "danger", "refused by the check: danger too");
         same(sendRow("failed").text, "Failed", "failed without a reason");
-        same(sendRow("skipped"), { name: "photo.jpg", text: "Cancelled", tone: "muted", bar: null }, "the file's own \"×\" (skipped): \"Cancelled\", no bar");
-        same(sendRow("cancelled"), { name: "photo.jpg", text: "Cancelled", tone: "muted", bar: null }, "cancelled: no bar");
-        same(saveRow("left"), { name: "photo.jpg", text: "Left waiting · name taken", tone: "muted", bar: null }, "left");
+        same(sendRow("skipped"), { name: "photo.jpg", text: "Cancelled", tone: "muted", bar: null, status: "cancelled", wave: false }, "the file's own \"×\" (skipped): \"Cancelled\", no bar");
+        same(sendRow("cancelled"), { name: "photo.jpg", text: "Cancelled", tone: "muted", bar: null, status: "cancelled", wave: false }, "cancelled: no bar");
+        same(saveRow("left"), { name: "photo.jpg", text: "Left waiting · name taken", tone: "muted", bar: null, status: "inbox", wave: false }, "left");
         same(rules.fileRow(send("t1", "laptop", []), file("a‮jpg.exe", "sent"), suite.now).name, "a�jpg.exe", "a name for the screen: nothing invisible");
-        same(rules.fileRow(null, null, suite.now), { name: "", text: "", tone: "normal", bar: null }, "no file: nothing");
+        same(rules.fileRow(null, null, suite.now), { name: "", text: "", tone: "normal", bar: null, status: "", wave: false }, "no file: nothing");
         same([rules.nowLabel("send"), rules.nowLabel("save")], ["Send now", "Fetch now"], "a waiting file's button per kind");
     }
 
@@ -347,10 +413,11 @@ TestCase {
              "a second send queued behind the first: both on the device's line, oldest files first; its \"×\" stops both");
         same(both.offers, [{ action: "cancel", label: "Cancel all", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel all?", ids: ["t2", "t1"] }],
              "… \"Cancel all\", which asks \"Cancel all?\", with what it stops");
-        same([both.problem, both.waiting], [false, { key: "t2/0", name: "b", text: "Queued",
-                                                     offers: [{ action: "now", label: "Send now", available: true, tooltip: "", confirm: false, confirmLabel: "" }] }],
+        same([both.problem, both.problemKind, both.waiting], [false, "", { key: "t2/0", name: "b", text: "Queued",
+                                                     offers: [{ action: "now", label: "Send now", available: true, tooltip: "", confirm: false, confirmLabel: "" }], status: "queued" }],
              "… no problem; the first waiting file with its \"Send now\"");
-        same(both.files[0], { path: "/home/user/a", name: "a", ok: true, size: 1000, sent: 400, outcome: "sending", problem: "" }, "… a running file, its bytes");
+        same(both.files[0], { path: "/home/user/a", name: "a", ok: true, size: 1000, sent: 400, outcome: "sending", problem: "", status: "sending" }, "… a running file, its bytes");
+        same(both.files.map(item => item.status), ["sending", "queued", "queued"], "… each line with its status");
         same(rules.popupDevice([mine("t1", "p1", [file("a", "queued")], { checking: true })], "p1", options).state, "checking", "checking");
         same(rules.popupDevice([queued, first], "p1", Object.assign({}, options, { progressKnown: false })).known, false, "the progress cannot be read: said");
         const done = mine("t0", "p1", [file("z", "sent")]);
@@ -364,6 +431,8 @@ TestCase {
              ["done", true], "a file the check refused does not make it failed, but it is a problem");
         same([device([file("a", "failed", { reason: "Gone" })]).problem, device([file("a", "sent")]).problem, device([file("a", "cancelled")]).problem], [true, false, false],
              "failed: a problem; sent or cancelled: none");
+        same([device([file("a", "failed", { reason: "Gone" })]).problemKind, device([file("a", "failed", { reason: "Gone" })]).files[0].status], ["danger", "failed"],
+             "… failed in danger, its line failed");
         same(rules.popupDevice([mine("t1", "p1", [file("a", "running", { progressAt: suite.now }), file("b", "queued", { problem: "Link" })])], "p1", options).problem, true,
              "a file refused by the check (`problem` set) in a running send: a problem");
         same([device([file("a", "failed", { reason: "Device can't receive files" })]).state, device([file("a", "failed", { reason: "Device can't receive files" })]).message],
@@ -376,10 +445,13 @@ TestCase {
         const stalled = mine("t1", "p1", [file("a", "running", { bytes: 10, progressAt: suite.now - 3 * suite.minute }), file("b", "queued")]);
         const stalledDevice = rules.popupDevice([stalled], "p1", options);
         same(stalledDevice.stall, { key: "t1/0", name: "a", text: "No progress for 3 min",
-                                    offers: [{ action: "cancel", label: "×", available: true, tooltip: "Cancel this file", confirm: true, confirmLabel: "Cancel?" }] },
+                                    offers: [{ action: "cancel", label: "×", available: true, tooltip: "Cancel this file", confirm: true, confirmLabel: "Cancel?" }], status: "stalled" },
              "a stalled file: its line with its \"×\" only, no \"Send now\" on it");
-        same([stalledDevice.problem, stalledDevice.waiting?.key, stalledDevice.waiting?.offers.map(offer => offer.label)], [true, "t1/1", ["Send now"]],
-             "… a problem; the file behind it has its \"Send now\"");
+        same([stalledDevice.problem, stalledDevice.problemKind, stalledDevice.files[0].status, stalledDevice.waiting?.key, stalledDevice.waiting?.offers.map(offer => offer.label)],
+             [true, "warning", "stalled", "t1/1", ["Send now"]], "… a problem in warning (a stall); the file behind it has its \"Send now\"");
+        const stalledAndFailed = rules.popupDevice([mine("t1", "p1", [file("a", "running", { progressAt: suite.now - 3 * suite.minute }), file("b", "failed", { reason: "Gone" }),
+                                                                      file("c", "queued")])], "p1", options);
+        same(stalledAndFailed.problemKind, "danger", "… a stall beside a failed file: danger, the worse one");
         same([rules.popupDevice([stalled], "p1", Object.assign({}, options, { progressKnown: false })).stall,
               rules.popupDevice([stalled], "p1", Object.assign({}, options, { progressKnown: false })).problem], [null, false], "… not while its progress cannot be read");
         same(rules.popupDevice([mine("t1", "p1", [file("a", "running")])], "p1", options).stall, null, "moving: no stall line");
@@ -392,8 +464,8 @@ TestCase {
         const saving = save("s1", [file("w1", "saved", { savedAs: "w1" }), file("w2", "running", { bytes: 500 }), file("w3", "queued"), file("w4", "queued"), file("w5", "queued")],
                             { origin: "page" });
         const part = rules.popupSave([saving], options);
-        same([part.kind, part.text, part.tone, part.bar, part.offers.map(offer => [offer.action, offer.label, offer.ids]), part.problem],
-             ["saving", "Saving 2 of 5", "normal", { kind: "normal", value: 0.3 }, [["cancel", "Cancel all", ["s1"]]], false],
+        same([part.kind, part.text, part.tone, part.bar, part.offers.map(offer => [offer.action, offer.label, offer.ids]), part.problem, part.status],
+             ["saving", "Saving 2 of 5", "normal", { kind: "normal", value: 0.3 }, [["cancel", "Cancel all", ["s1"]]], false, "saving"],
              "a save running: \"Saving 2 of 5\", the bytes so far, \"Cancel all\" (which asks)");
         same(part.waiting?.offers.map(offer => offer.label), ["Fetch now"], "… the first waiting file with \"Fetch now\"");
         same(rules.popupSave([saving], Object.assign({}, options, { split: true })).offers, [], "… two panels: no button on the line (the files panel's header has it)");
@@ -403,7 +475,9 @@ TestCase {
         const stuckPart = rules.popupSave([stuck], options);
         same([stuckPart.stall?.key, stuckPart.stall?.text, stuckPart.stall?.offers.map(offer => offer.action)], ["s1/0", "No progress for 2 min", ["cancel"]],
              "a stalled save: its line with its \"×\" only");
-        same([stuckPart.problem, stuckPart.tone, stuckPart.bar.kind], [true, "warning", "warning"], "… the line and its bar in warning");
+        same([stuckPart.problem, stuckPart.tone, stuckPart.bar.kind, stuckPart.status], [true, "warning", "warning", "stalled"], "… the line and its bar in warning, stalled");
+        const failing = rules.popupSave([save("s1", [file("w1", "failed", { reason: "Disk full" }), file("w2", "running")])], options);
+        same([failing.tone, failing.bar.kind, failing.status], ["danger", "danger", "failed"], "a file failed while the rest save: danger, failed");
         same([rules.popupSave([stuck], Object.assign({}, options, { split: true })).stall, rules.popupSave([stuck], Object.assign({}, options, { split: true })).problem],
              [null, true], "… two panels: the stall line in the files panel instead, the warning stays");
         const result = (files, extra) => rules.popupSave([save("s1", files, extra)], options);
@@ -411,7 +485,10 @@ TestCase {
              ["Saved w1 (1)", "success", { kind: "success", value: 1 }], "one saved: under its new name, the bar full");
         same(result([file("w1", "saved"), file("w2", "saved")]).text, "Saved 2 files", "all saved: counted");
         same([result([file("w1", "saved"), file("w2", "failed", { reason: "Disk full" })]).text, result([file("w1", "saved"), file("w2", "failed")]).bar],
-             ["Saved 1 of 2", { kind: "warning", value: 1 }], "one failed: \"Saved 1 of 2\", the bar in warning");
+             ["Saved 1 of 2", { kind: "danger", value: 1 }], "one failed: \"Saved 1 of 2\", the bar in danger");
+        same([result([file("w1", "saved"), file("w2", "failed")]).tone, result([file("w1", "saved"), file("w2", "failed")]).status], ["danger", "failed"], "… its line in danger, failed");
+        same([result([file("w1", "saved")]).status, result([file("w1", "cancelled")]).status, result([file("w1", "left")]).status], ["done", "cancelled", "inbox"],
+             "ended lines: done, cancelled, left waiting in the inbox");
         same(result([file("w1", "failed", { reason: "Disk full" })]).text, "Disk full", "none saved: why");
         same([result([file("w1", "cancelled")], { message: "Stopped: logged out" }).text, result([file("w1", "skipped")]).text], ["Stopped: logged out", "Cancelled"],
              "cancelled: the stop's words");
@@ -482,7 +559,7 @@ TestCase {
         assertEqual(rules.stalledFor(stuck, suite.now + 10 * minute, undefined, false), 0, "progress not readable (the event stream down, no curl): never stalled");
         assertEqual(rules.stalledFor(stuck, suite.now + 10 * minute, undefined, true), 10, "… readable: stalled");
         same(rules.fileRow(send("t1", "laptop", [stuck]), file("a.bin", "running", { progressAt: suite.now, bytes: 400 }), suite.now + 10 * minute, undefined, false),
-             { name: "a.bin", text: "Sending…", tone: "normal", bar: { kind: "normal", value: -1 } }, "… the row says \"Sending…\", a bar of unknown length, no old percent");
+             { name: "a.bin", text: "Sending…", tone: "normal", bar: { kind: "normal", value: -1 }, status: "sending", wave: true }, "… the row says \"Sending…\", a bar of unknown length, no old percent");
         const devices = [{ id: "p1", name: "laptop", available: true }, { id: "p2", name: "phone", available: true },
                          { id: "p3", name: "tablet", available: true }, { id: "p4", name: "desk", available: false }];
         const sendOf = (label, available, targetIds) => ({ action: "send", label: label, available: available, tooltip: "", confirm: false, confirmLabel: "",
@@ -536,13 +613,13 @@ TestCase {
         same(line([file("a", "cancelled")], { message: "<b>x</b>\n‮y" }), "<b>x</b>��y", "… a message for the screen (shown as plain text)");
         same(rules.transferText(null), "", "… no transfer: nothing");
 
-        same(rules.incomingRow({ name: "a.bin", size: 1000, received: 400 }), { name: "a.bin", text: "Receiving · 40 %", tone: "normal", bar: { kind: "normal", value: 0.4 } },
+        same(rules.incomingRow({ name: "a.bin", size: 1000, received: 400 }), { name: "a.bin", text: "Receiving · 40 %", tone: "normal", bar: { kind: "normal", value: 0.4 }, status: "receiving", wave: true },
              "a file coming in: its share and bar");
-        same(rules.incomingRow({ name: "a.bin", size: -1, received: 400 }), { name: "a.bin", text: "Receiving…", tone: "normal", bar: { kind: "normal", value: -1 } },
+        same(rules.incomingRow({ name: "a.bin", size: -1, received: 400 }), { name: "a.bin", text: "Receiving…", tone: "normal", bar: { kind: "normal", value: -1 }, status: "receiving", wave: true },
              "… its size unknown: a bar of unknown length");
         same(rules.incomingRow({ name: "evil‮gpj", size: 10, received: 20 }).name, "evil�gpj", "… a name for the screen");
         same(rules.incomingRow({ name: "a", size: 10, received: 20 }).bar.value, 1, "… never past full");
-        same(rules.incomingRow(null), { name: "", text: "", tone: "normal", bar: null }, "… none: nothing");
+        same(rules.incomingRow(null), { name: "", text: "", tone: "normal", bar: null, status: "", wave: false }, "… none: nothing");
 
         const ended = send("t1", "laptop", [file("a", "sent")], { origin: "popup" });
         assert(rules.shownIn(ended, "page") && rules.shownIn(ended, "popup"), "an ended send from the popup: in both views");
@@ -649,7 +726,7 @@ TestCase {
              [true, false, true, true], "readable: a save always, a send only while the stream is up");
         const stuck = file("a.bin", "running", { progressAt: suite.now, bytes: 400 });
         same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 3 * minute + 10000, undefined, false),
-             { name: "a.bin", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 } }, "a save stalls with the event stream down");
+             { name: "a.bin", text: "No progress for 3 min", tone: "warning", bar: { kind: "warning", value: 0.4 }, status: "stalled", wave: false }, "a save stalls with the event stream down");
         same(rules.fileRow(save("s1", [stuck]), stuck, suite.now + 1000, undefined, false).text, "40 %", "… and shows its percent");
         same(rules.saveReason({ ok: false, failedToStart: true, code: -1, error: "" }), rules.notStarted, "a save that cannot start: the sentence");
         same(rules.saveReason({ ok: false, failedToStart: false, code: -1, error: "argv" }), rules.notStarted, "… one the runner would not run");
@@ -657,8 +734,8 @@ TestCase {
         same(rules.saveReason(null), rules.notStarted, "no result: the sentence");
     }
 
-    // A transfer's progress notification: none before notifyAfterMs, its words, Skip (the
-    // stalled file's) and "Send now" / "Fetch now" (the first waiting file's) on a stall, the
+    // A transfer's progress notification: none before notifyAfterMs, its words ("b.jpg · 2 of
+    // 3"), Skip (the stalled file's, never "Send now") on a stall, the
     // toast per mode, announced on a stall, done and failed only
     function notifications() {
         const started = suite.now;
@@ -672,8 +749,13 @@ TestCase {
         assert(!ask(sending(), 2999, "stay").wanted, "none before 3 s");
         const first = ask(sending(), 3000, "stay");
         same([first.wanted, first.summary, first.body, first.progress, first.state, first.actions, first.toast, first.announce],
-             [true, "Sending 3 files to laptop", "a.jpg", 8, "running", [], "whileRunning", false],
-             "at 3 s: the device and the count, the current file, the share of bytes, no announce (the toast itself is the start)");
+             [true, "Sending 3 files to laptop", "a.jpg · 1 of 3", 8, "running", [], "whileRunning", false],
+             "at 3 s: the device and the count, the current file and its place, the share of bytes, no announce (the toast itself is the start)");
+        const second = send("t1", "laptop", [file("a.jpg", "sent"), file("b.jpg", "running", { progressAt: at(2500) }), file("c.jpg", "queued")], { startedAt: started });
+        same(ask(second, 4000, "stay").body, "b.jpg · 2 of 3", "the second file under way: \"2 of 3\"");
+        const refusedFirst = send("t1", "laptop", [file("a.jpg", "failed", { problem: "Link", reason: "Link" }), file("b.jpg", "running", { progressAt: at(2500) }),
+                                                   file("c.jpg", "queued")], { startedAt: started });
+        same(ask(refusedFirst, 4000, "stay").body, "b.jpg · 1 of 2", "… a file the check refused is not counted");
         same(ask(sending(), 3000, "brief").toast, "brief", "\"brief\": a brief toast");
         same([ask(sending(), 3000, "").toast, ask(sending(), 3000, "loud").toast], ["whileRunning", "whileRunning"], "no mode or an unknown one: the default, on screen");
         same([rules.notificationMode("brief"), rules.notificationMode("stay"), rules.notificationMode(undefined), rules.notificationMode(3)],
@@ -686,39 +768,31 @@ TestCase {
         const checking = Object.assign(sending(), { checking: true });
         same([ask(checking, 3000, "stay").wanted, ask(checking, 3000, "stay").summary], [true, "Sending 3 files to laptop"], "a send still checked counts as running");
         const saving = save("s1", [file("x.pdf", "saved", { size: 500 }), file("y.pdf", "running", { size: 500, bytes: 0, progressAt: at(2000) })], { startedAt: started });
-        same([ask(saving, 3000, "stay").summary, ask(saving, 3000, "stay").body, ask(saving, 3000, "stay").progress], ["Saving 2 files", "y.pdf", 50],
-             "a save: \"Saving 2 files\", the file being saved");
+        same([ask(saving, 3000, "stay").summary, ask(saving, 3000, "stay").body, ask(saving, 3000, "stay").progress], ["Saving 2 files", "y.pdf · 2 of 2", 50],
+             "a save: \"Saving 2 files\", the file being saved and its place");
+        same(ask(one, 4000, "stay").body, "a.jpg", "one file: its name alone");
         assert(!ask(Object.assign(sending(), { files: sending().files.map(item => Object.assign({}, item, { state: "sent" })) }), 5000, "stay").wanted,
                "a short send that ended without one: none at its end");
 
-        // A stall: its line, Skip on the stalled file and "Send now" on the first waiting one, announced once
+        // A stall: its line and Skip on the stalled file only (never "Send now"), announced once
         const stallAt = 2500 + rules.stallMs + 60000;
         const stalled = ask(sending(), stallAt, "stay", first);
         same([stalled.body, stalled.stallKey, stalled.announce], ["a.jpg: No progress for 3 min", "t1/0", true], "a file stalls: its line, announced");
-        same(stalled.actions, [{ action: "skip", label: "Skip", key: "t1/0" }, { action: "now", label: "Send now", key: "t1/1" }],
-             "… Skip for that file, \"Send now\" for the first waiting one");
-        const behindSame = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started }), file("a.jpg", "queued"), file("c.jpg", "queued")], { startedAt: started });
-        same(ask(behindSame, rules.stallMs + 1000, "stay", ask(behindSame, 3000, "stay")).actions.map(action => action.key), ["t1/0", "t1/2"],
-             "… a waiting file of the stalled one's name cannot start: the next one gets \"Send now\"");
+        same(stalled.actions, [{ action: "skip", label: "Skip", key: "t1/0" }], "… Skip for that file only, though files wait behind it");
         const lone = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started })], { startedAt: started });
         const behind = send("t2", "laptop", [file("b.jpg", "queued")], { startedAt: started });
-        const across = rules.notification(lone, at(rules.stallMs + 1000), "stay", { previous: rules.notification(lone, at(3000), "stay", { transfers: [behind, lone] }),
-                                                                                     transfers: [behind, lone] });
-        same(across.actions, [{ action: "skip", label: "Skip", key: "t1/0" }, { action: "now", label: "Send now", key: "t2/0" }],
-             "… a separate send to the same device waiting: its file gets \"Send now\"");
-        const elsewhere = send("t2", "phone", [file("b.jpg", "queued")], { startedAt: started });
-        same(rules.notification(lone, at(rules.stallMs + 1000), "stay", { previous: rules.notification(lone, at(3000), "stay", { transfers: [elsewhere, lone] }),
-                                                                          transfers: [elsewhere, lone] }).actions.map(action => action.action), ["skip"],
-             "… one to another device: not this stall's \"Send now\"");
+        same(rules.notification(lone, at(rules.stallMs + 1000), "stay", { previous: rules.notification(lone, at(3000), "stay", { transfers: [behind, lone] }),
+                                                                          transfers: [behind, lone] }).actions.map(action => action.label), ["Skip"],
+             "… a separate send to the same device waiting: still Skip only");
         same(ask(sending(), stallAt + 60000, "stay", stalled).announce, false, "still stalled a minute on: not announced again");
         same(ask(sending(), stallAt + 60000, "stay", stalled).body, "a.jpg: No progress for 4 min", "… the minutes move");
         const moving = send("t1", "laptop", [file("a.jpg", "running", { size: 1000, bytes: 600, progressAt: at(stallAt) }), file("b.jpg", "queued", { size: 1000 }),
                                             file("c.jpg", "queued", { size: 1000 })], { startedAt: started });
         const again = ask(moving, stallAt + 1000, "stay", stalled);
-        same([again.body, again.actions, again.announce, again.stallKey], ["a.jpg", [], false, ""], "moving again: the name back, no actions, nothing announced");
+        same([again.body, again.actions, again.announce, again.stallKey], ["a.jpg · 1 of 3", [], false, ""], "moving again: the name back, no actions, nothing announced");
         const saveStall = save("s1", [file("y.pdf", "running", { progressAt: started }), file("z.pdf", "queued")], { startedAt: started });
-        same(ask(saveStall, rules.stallMs + 1000, "stay", ask(saveStall, 3000, "stay")).actions.map(action => action.label), ["Skip", "Fetch now"],
-             "a save's stall: Skip and \"Fetch now\"");
+        const saveStalled = ask(saveStall, rules.stallMs + 1000, "stay", ask(saveStall, 3000, "stay"));
+        same([saveStalled.body, saveStalled.actions.map(action => action.label)], ["y.pdf: No progress for 2 min", ["Skip"]], "a save's stall: its line, Skip only (no \"Fetch now\")");
         const alone = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started })], { startedAt: started });
         same(ask(alone, rules.stallMs + 1000, "stay", ask(alone, 3000, "stay")).actions.map(action => action.label), ["Skip"],
              "nothing waits behind it: Skip only");
@@ -728,7 +802,7 @@ TestCase {
         // Skip: the next file goes on, nothing announced
         const skipped = send("t1", "laptop", [file("a.jpg", "skipped"), file("b.jpg", "running", { progressAt: at(stallAt) }), file("c.jpg", "queued")], { startedAt: started });
         const afterSkip = ask(skipped, stallAt + 1000, "stay", stalled);
-        same([afterSkip.body, afterSkip.actions, afterSkip.announce, afterSkip.state], ["b.jpg", [], false, "running"], "Skip: the next file named, nothing announced");
+        same([afterSkip.body, afterSkip.actions, afterSkip.announce, afterSkip.state], ["b.jpg · 2 of 3", [], false, "running"], "Skip: the next file named, nothing announced");
 
         // The end
         const done = send("t1", "laptop", [file("a.jpg", "sent"), file("b.jpg", "sent")], { startedAt: started });

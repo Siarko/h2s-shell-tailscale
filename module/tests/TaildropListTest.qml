@@ -204,7 +204,7 @@ TestCase {
         const outlined = button => findAll(button, "confirmButtonOutline").some(item => shown(item));
         same([outlined(rowOf(panel, "send-2/2").button("Send now")), outlined(rowOf(panel, "send-2/2").button("×"))], [true, false],
              "… \"Send now\" with its face drawn on the card (the \"×\" has its own border)");
-        same(rows("send-2/3"), ["d.txt", "Not readable", ["warning", 1], []], "failed: why, the bar in warning");
+        same(rows("send-2/3"), ["d.txt", "Not readable", ["danger", 1], []], "failed: why, the bar in danger");
         same(rows("send-2/4"), ["e.txt", "Cancelled", null, []], "its own \"×\" taken: \"Cancelled\", no bar, no button");
         same(rows("save-1/0"), ["f.bin", "Saved as f (1).bin", ["success", 1], []], "saved under another name");
         same(rows("save-1/1"), ["g.bin", "Left waiting · name taken", null, []], "left waiting");
@@ -680,13 +680,13 @@ TestCase {
         same(look("send-2/1"), ["b.txt", "40 %", ["normal", 0.4], ["×"]], "running: its share, its bar, its \"×\"");
         same(look("send-2/2"), ["c.txt", "No progress for 4 min", ["warning", 0.2], ["×"]], "stalled: the stall line, the bar in warning, its \"×\" only");
         same(look("send-2/3"), ["d.txt", "Queued", null, ["Send now", "×"]], "queued: no bar, \"Send now\" and its \"×\"");
-        same(look("send-2/4"), ["e.txt", "Not readable", ["warning", 1], []], "failed: why, the bar full in warning");
+        same(look("send-2/4"), ["e.txt", "Not readable", ["danger", 1], []], "failed: why, the bar full in danger");
         same(look("send-2/5"), ["f.txt", "Cancelled", null, []], "cancelled by its \"×\": no bar, no button");
         same(look("save-1/1"), ["j.bin", "Queued", null, ["Fetch now", "×"]], "a queued save: \"Fetch now\"");
         const tone = key => String(partsOf(cardOf(list, key)).state.color);
         same([tone("send-2/2"), tone("send-2/4"), tone("send-2/0"), tone("send-2/3"), tone("send-2/1")],
-             [String(Api.theme.warning), String(Api.theme.warning), String(Api.theme.success), String(Api.theme.textMuted), String(Api.theme.textSecondary)],
-             "the text's tone: a stall and a failure in warning, sent in success, queued muted, running plain");
+             [String(Api.theme.warning), String(Api.theme.error), String(Api.theme.success), String(Api.theme.textMuted), String(Api.theme.textSecondary)],
+             "the text's tone: a stall in warning, a failure in the error colour, sent in success, queued muted, running plain");
         const stalledParts = partsOf(cardOf(list, "send-2/2"));
         assert(stalledParts.name.parent !== stalledParts.state.parent && stalledParts.state.parent === stalledParts.buttons[0].parent,
                "the name on a line of its own; the state and the buttons on the next");
@@ -936,17 +936,19 @@ TestCase {
             return section.width > 0 && summary().width > 0 && controls().every(item => item.width > 0);
         }, () => {
             // --- the summary row and its tone ---
-            same(summary().text, "1 sending · 1 waiting · 1 file waiting · No progress on 1 file", "the summary: what is sent, queued and waiting, the stall");
+            // The pills as text until the row is built of StatusPills
+            same(summary().text, "Sending 0/2 · 1 queued · 1 with no progress for 3 min · Receiving 0/1 · 1 in Tailscale's inbox",
+                 "the summary: the sends' pill (queued, the stall) and the received files' (the inbox)");
             same([summaryParts(), shown(summaryLine())],
-                 [[["1 sending", String(Api.theme.textPrimary)], ["1 waiting", String(Api.theme.textPrimary)], ["1 file waiting", String(Api.theme.textPrimary)],
-                   ["No progress on 1 file", String(Api.theme.warning)]], false], "… on one line, only the stall in the warning tone");
+                 [[["Sending 0/2 · 1 queued · 1 with no progress for 3 min", String(Api.theme.textPrimary)],
+                   ["Receiving 0/1 · 1 in Tailscale's inbox", String(Api.theme.textPrimary)]], false], "… one part per pill, on one line");
             assert(findAll(section, "taildropSummaryPart").every(part => part.textFormat === Text.PlainText), "… as plain text");
             fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: 0, waiting: [] }));
             same([summary().text, String(summaryLine().color), summaryParts()], ["No transfers", String(Api.theme.textMuted), []], "nothing happens: \"No transfers\", muted");
-            fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: 3 }));
-            same(summaryParts(), [["3 files waiting", String(Api.theme.textPrimary)]], "files waiting: said, in the plain tone");
-            fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: -1, busWaiting: true }));
-            same(summary().text, "Files waiting", "the count unknown, the event stream saying files wait: \"Files waiting\"");
+            fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: 3, waiting: [{ name: "a" }, { name: "b" }, { name: "c" }] }));
+            same(summaryParts(), [["Receiving 0/3 · 3 in Tailscale's inbox", String(Api.theme.textPrimary)]], "files waiting: the received files' pill");
+            fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: -1, waiting: [], busWaiting: true }));
+            same(summary().text, "Receiving · Files in Tailscale's inbox", "the count unknown, the event stream saying files wait: the inbox without a count");
             fake.taildrop = taildropOf(calls, [stalledSend], extra);
             same(filesButton().label, "Files…", "beside it, \"Files…\"");
             assert(Math.abs(rightEdge(filesButton()) - section.width) <= 1, "… at the right end of the row");
@@ -982,12 +984,12 @@ TestCase {
             const offTaildrop = Object.assign({}, extra, { waitingCount: 2, enabled: false, off: TaildropRules.offState(false, 2), autoSave: false,
                                                            setEnabled: record("enabled") });
             fake.taildrop = taildropOf(calls, [], offTaildrop);
-            same([onSwitch.checked, summary().text, String(summaryLine().color)], [false, "Off · 2 files in Tailscale's inbox", String(Api.theme.textMuted)],
-                 "off: the switch shows it, the summary says the files wait in Tailscale's inbox, muted");
+            same([onSwitch.checked, summaryParts()], [false, [["Off · 2 in inbox", String(Api.theme.textMuted)]]],
+                 "off: the switch shows it, one muted pill says the files wait in the inbox");
             const autoSwitch = findAll(section, "taildropAutoSave")[0];
             same([autoSwitch.checked, autoSwitch.enabled], [false, false], "… the auto-save switch off and unavailable");
             fake.taildrop = taildropOf(calls, [], Object.assign({}, offTaildrop, { waitingCount: 0, off: TaildropRules.offState(false, 0) }));
-            same(summary().text, "Off · Tailscale still accepts files", "… nothing waiting: Tailscale still accepts files");
+            same(summary().text, "Off", "… nothing waiting: \"Off\"");
             same([section.addDropped(["file:///home/user/dropped.txt"]), section.filesOpen], [false, false], "… a drop on the row refused");
             onSwitch.toggled();
             fake.taildrop = taildropOf(calls, [stalledSend], Object.assign({}, extra, { setEnabled: record("enabled") }));

@@ -281,6 +281,10 @@ TestCase {
         const splitTroubled = rules.popupRow(null, Object.assign({}, sending, { problem: true, stall: stall, waiting: waiting }), "p1", true).state;
         same([splitTroubled.stall, splitTroubled.waiting, splitTroubled.tone], [null, null, "warning"],
              "… two panels: the files panel has the lines, not the device's line; the warning stays");
+        const failingSend = rules.popupRow(null, Object.assign({}, sending, { problem: true, problemKind: "danger" }), "p1").state;
+        same([failingSend.tone, failingSend.bar.kind, failingSend.status], ["danger", "danger", "failed"], "a file failed while it sends: danger, failed");
+        same([splitTroubled.status, rules.popupRow(null, sending, "p1").state.status, rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1").state.status],
+             ["stalled", "sending", "queued"], "the line's status: stalled, sending, queued while checked");
 
         const clear = { action: "clear", label: "Clear", available: true, tooltip: "", confirm: false, confirmLabel: "", ids: ["send-1"] };
         const ended = (state, changes) => rules.popupRow(null, Object.assign({}, sending, { state: state, cancelIds: [], clearIds: ["send-1"], offers: [clear] }, changes), "p1").state;
@@ -289,14 +293,15 @@ TestCase {
         same(rules.popupRow(null, Object.assign({}, sending, { state: "done", offers: [clear] }), "p1", true).state.offers, [], "… two panels: no Clear on the line");
         same(ended("done").clearIds, ["send-1"], "… every ended send it shows");
         same(ended("done", { files: [file("a"), file("b", { ok: false, problem: "Folder" })] }).text, "Sent 1 of 2", "… one left out: counted");
-        same([ended("failed", { message: "Device can't receive files" }).text, ended("failed").tone], ["Device can't receive files", "warning"], "failed: why");
+        same([ended("failed", { message: "Device can't receive files" }).text, ended("failed").tone], ["Device can't receive files", "danger"], "failed: why, in danger");
         same([ended("done", { files: [file("a"), file("b", { ok: false, problem: "Folder" })] }).tone, ended("done", { files: [file("a"), file("b", { ok: false, problem: "Folder" })] }).bar],
-             ["warning", { kind: "warning", value: 1 }], "… one refused: a problem, in warning");
+             ["danger", { kind: "danger", value: 1 }], "… one refused: a problem, in danger");
         same(ended("failed", { message: "Nothing to send", files: [file("x", { ok: false, problem: "Not found" })] }).text, "Nothing to send · Not found",
              "… the one file's problem");
         same([ended("cancelled", { message: "Cancelled" }).text, ended("cancelled").tone], ["Cancelled", "muted"], "cancelled");
-        same([ended("done").bar, ended("failed").bar, ended("cancelled").bar], [{ kind: "success", value: 1 }, { kind: "warning", value: 1 }, null],
-             "the bar at the end: full in the success colour, full in the warning colour, none when cancelled");
+        same([ended("done").bar, ended("failed").bar, ended("cancelled").bar], [{ kind: "success", value: 1 }, { kind: "danger", value: 1 }, null],
+             "the bar at the end: full in the success colour, full in the danger colour, none when cancelled");
+        same([ended("done").status, ended("failed").status, ended("cancelled").status], ["done", "failed", "cancelled"], "… the line's status");
         same(ended("done", { stall: stall }).stall, null, "… no stall line once ended");
         const both = rules.popupRow(choice, Object.assign({}, sending, { state: "done", clearIds: ["send-1"] }), "p1");
         same([both.choice.label, both.state.kind], ["report.pdf", "result"], "a new choice beside the last result (Send clears that)");
@@ -341,13 +346,13 @@ TestCase {
         same(on, { summary: "", tone: "normal", panelNote: "", canSend: true, notifyArrivals: true, autoSave: true }, "on: nothing said, everything allowed");
         same(rules.offState(undefined, 0).canSend, true, "… the setting unset: on (the default)");
         const quiet = rules.offState(false, 0);
-        same([quiet.summary, quiet.tone, quiet.canSend, quiet.notifyArrivals, quiet.autoSave], ["Off · Tailscale still accepts files", "muted", false, false, false],
-             "off, nothing waiting: no sending, no arrival notifications, no auto-save; muted, files still accepted");
+        same([quiet.summary, quiet.tone, quiet.canSend, quiet.notifyArrivals, quiet.autoSave], ["Off", "muted", false, false, false],
+             "off, nothing waiting: no sending, no arrival notifications, no auto-save; muted \"Off\"");
         assertEqual(quiet.panelNote, "Taildrop is off here. Tailscale still accepts files sent to this computer and keeps them in its inbox until saved.",
                     "… the panel says what still happens");
-        same(rules.offState(false, 2).summary, "Off · 2 files in Tailscale's inbox", "off with files waiting: their count");
-        same(rules.offState(false, 1).summary, "Off · 1 file in Tailscale's inbox", "… one file");
-        same(rules.offState(false, -1).summary, "Off · Tailscale still accepts files", "… the count unknown (not the operator): files still accepted");
-        same(rules.offState(false, "x").summary, "Off · Tailscale still accepts files", "… not a number: the same");
+        same(rules.offState(false, 2).summary, "Off · 2 in inbox", "off with files waiting: their count");
+        same(rules.offState(false, 1).summary, "Off · 1 in inbox", "… one file");
+        same(rules.offState(false, -1).summary, "Off", "… the count unknown (not the operator): \"Off\"");
+        same(rules.offState(false, "x").summary, "Off", "… not a number: the same");
     }
 }

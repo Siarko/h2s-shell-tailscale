@@ -1046,7 +1046,7 @@ TestCase {
             arrive("off-photo.jpg", "10:01:00");
         });
         then(off, "the arrival counted", () => drop(off).waitingCount === 1, () => {
-            assertEqual(drop(off).off.summary, "Off · 1 file in Tailscale's inbox", "the page says the file waits in Tailscale's inbox");
+            assertEqual(drop(off).off.summary, "Off · 1 in inbox", "the page says the file waits in the inbox");
             same([shown(findAll(popupOf(off), "tailscalePopupWaiting")[0]), shown(findAll(popupOf(off), "tailscalePopupSave")[0])], [true, true],
                  "… the popup its count, with Save");
             same(drop(off)._autoTried, ["left-alone.txt"], "… the names left alone stay so");
@@ -1360,9 +1360,9 @@ TestCase {
         });
         then(popFail, "failed", () => popSend(popFail, peer)?.state === "failed" && popSend(popFail, peer).files.some(file => file.ok), () => {
             const row = sendRowOf(popFail, peer);
-            assertEqual(row.row.state.tone, "warning", "the daemon's failure: in the warning colour");
+            assertEqual(row.row.state.tone, "danger", "the daemon's failure: in danger");
             assertEqual(drop(popFail).transfers.filter(transfer => TaildropTransferRules.shownIn(transfer, "popup")).length, 1, "… the earlier result gave way to it in the popup");
-            same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind], [true, "warning"], "… the bar in the warning colour");
+            same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind], [true, "danger"], "… the bar in danger");
             assert(inRow(row, "taildropPopupState").text !== "" && inRow(row, "taildropPopupState").text !== "Sent", "… with its reason: " + inRow(row, "taildropPopupState").text);
         });
         // ---- Progress notifications: none for a short send, one for a long one ----
@@ -1409,11 +1409,12 @@ TestCase {
             same([Object.keys(drop(noteStay)._notes), drop(noteStay)._endedHandles.length], [[], 1], "… let go by the transfer, kept to close with the client");
         });
 
-        // "Briefly": a brief toast; the stall announced with Skip and "Send now"; Skip pressed in
+        // "Briefly": a brief toast; the stall announced with Skip only; Skip pressed in
         // the notification skips that file (nothing announced), the end announced
         const noteBrief = scenario("note-brief", { stallMs: 4000, env: Object.assign({ TS_FAKE_SEND_STALL: "note-brief-a.bin" }, operator),
                                                    setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/note-brief-a.bin\"", "printf 'bbbb' > \"$1/files/note-brief-b.bin\""] });
-        noteBrief.noteName = "note-brief-a.bin";
+        // Its first file and its place: the body of the first "show"
+        noteBrief.noteName = "note-brief-a.bin · 1 of 2";
         then(noteBrief, "devices read", () => busReady(noteBrief) && noteBrief.client.canChange && drop(noteBrief).targets.length > 0, () => {
             noteBrief.module.settings = { taildropNotifications: "brief" };
             assert(drop(noteBrief).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [noteBrief.dir + "/files/note-brief-a.bin", noteBrief.dir + "/files/note-brief-b.bin"], origin: "page" }),
@@ -1426,8 +1427,8 @@ TestCase {
         });
         then(noteBrief, "the stall announced", () => noteRecords(noteBrief).some(record => record.actions.length > 0), () => {
             const stalled = noteRecords(noteBrief).find(record => record.actions.length > 0);
-            same([stalled.kind, stalled.announce, stalled.actions, stalled.body], ["update", 1, ["Skip", "Send now"], "note-brief-a.bin: No progress for 1 min"],
-                 "the stall: announced, Skip and \"Send now\", its line");
+            same([stalled.kind, stalled.announce, stalled.actions, stalled.body], ["update", 1, ["Skip"], "note-brief-a.bin: No progress for 1 min"],
+                 "the stall: announced, Skip only (never \"Send now\"), its line");
             noteBrief.noteBeforeSkip = noteRecords(noteBrief).length;
             assertEqual(ModuleTestKit.pressNotificationAction(noteBrief.noteHandle, "skip"), "", "Skip pressed in the notification");
             same(sends(noteBrief)[0].files.map(file => file.state)[0], "skipped", "… that file skipped, as the page's Skip");

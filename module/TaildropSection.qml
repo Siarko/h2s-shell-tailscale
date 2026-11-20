@@ -5,14 +5,14 @@ import qs.api
 
 // The page's "Taildrop". Taildrop needs this user to be Tailscale's operator (the LocalAPI's
 // write access; nothing of it runs through pkexec): not the operator, the section says so and
-// offers becoming it. One summary row (TaildropTransferRules.pageSummary: what is sent, saved
-// and waiting, each part in its own tone — only a problem in the warning tone) with
+// offers becoming it. One summary row (TaildropTransferRules.statusPills: the sends' and the
+// received files' pills, each with its statuses) with
 // "Files…", which opens a side panel holding everything that sends, receives and lists files
 // (TaildropPanel); files dropped on the row join the send list and open it. Then the settings, each control at the right end of
 // its row: where received files go, what happens when a name is taken, auto-save, how a
 // transfer's notification shows. The heading's switch turns Taildrop on or off on this
-// computer (TaildropRules.offState: off, the summary says that Tailscale still accepts files
-// and how many wait in its inbox, the auto-save switch shows off and unavailable). Everything
+// computer (TaildropRules.offState: off, one pill says so and how many wait in Tailscale's
+// inbox, the auto-save switch shows off and unavailable). Everything
 // it does is TaildropClient's.
 ColumnLayout {
     id: root
@@ -40,7 +40,8 @@ ColumnLayout {
     }
 
     readonly property var _off: taildrop?.off ?? TaildropRules.offState(true, 0)
-    readonly property var _summary: TaildropTransferRules.pageSummary(taildrop?.transfers ?? [], taildrop?.waitingCount ?? 0,
+    readonly property var _pills: TaildropTransferRules.statusPills(taildrop?.transfers ?? [], taildrop?.incoming ?? [],
+        (taildrop?.waitingCount ?? -1) >= 0 ? taildrop.waiting : null, _off,
         { now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, progressKnown: taildrop?.progressKnown, busWaiting: taildrop?.busWaiting === true })
 
     visible: taildrop !== null && client.cli === "present"
@@ -122,53 +123,61 @@ ColumnLayout {
             id: _summaryRow
             width: parent.width
             spacing: 10
-            // One line: Taildrop off's summary, "No transfers", or the summary's parts, each in
-            // its own tone (only a problem in the warning tone), joined by " · "
+            // One line: "No transfers", or each status pill (Taildrop off's alone) as its label
+            // and its parts' lines, in the pill's colour, joined by " · "
             RowLayout {
                 id: _summary
                 objectName: "taildropSummary"
                 // The line as read (what a test compares)
-                readonly property string text: _single ? _whole.text : root._summary.text
-                readonly property bool _single: root._off.summary !== "" || root._summary.parts.length === 0
-                readonly property var _tones: {
-                    const tones = {};
-                    for (const part of root._summary.parts)
-                        tones[part.text] = part.tone;
-                    return tones;
+                readonly property string text: _single ? _whole.text : root._pills.pills.map(pill => _summary.pillText(pill)).join(" · ")
+                readonly property bool _single: root._pills.pills.length === 0
+                readonly property var _byKey: {
+                    const pills = {};
+                    for (const pill of root._pills.pills)
+                        pills[pill.key] = pill;
+                    return pills;
+                }
+                function pillText(pill) {
+                    return [String(pill?.label ?? "").replace(/ ·$/, "")].concat((pill?.parts ?? []).map(part => part.line)).join(" · ");
+                }
+                function kindColor(kind) {
+                    return kind === "warning" ? Api.theme.warning : kind === "danger" ? Api.theme.error : kind === "success" ? Api.theme.success
+                        : kind === "muted" ? Api.theme.textMuted : Api.theme.textPrimary;
                 }
                 Layout.fillWidth: true
+                // Never wider than the room "Files…" leaves: what does not fit is cut
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
                 clip: true
                 spacing: 0
                 Text {
                     id: _whole
                     objectName: "taildropSummaryLine"
-                    readonly property string tone: root._off.summary !== "" ? root._off.tone : "muted"
                     visible: _summary._single
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     maximumLineCount: 1
-                    text: root._off.summary || "No transfers"
+                    text: root._pills.none
                     font.family: Api.theme.fontFamily
                     font.pixelSize: Api.theme.fontSizeBody
-                    color: tone === "warning" ? Api.theme.warning : tone === "muted" ? Api.theme.textMuted : Api.theme.textPrimary
+                    color: Api.theme.textMuted
                 }
                 Repeater {
                     model: ScriptModel {
-                        values: _summary._single ? [] : root._summary.parts.map(part => part.text)
+                        values: root._pills.pills.map(pill => pill.key)
                     }
                     Text {
                         required property string modelData
                         required property int index
+                        readonly property var pill: _summary._byKey[modelData] ?? null
                         objectName: "taildropSummaryPart"
-                        readonly property string tone: _summary._tones[modelData] ?? "normal"
                         textFormat: Text.PlainText
                         wrapMode: Text.NoWrap
-                        // The separator stays in the plain tone; the part's tone is its own
-                        text: modelData
+                        text: _summary.pillText(pill)
                         font.family: Api.theme.fontFamily
                         font.pixelSize: Api.theme.fontSizeBody
-                        color: tone === "warning" ? Api.theme.warning : Api.theme.textPrimary
+                        color: _summary.kindColor(pill?.kind ?? "normal")
                         leftPadding: index > 0 ? _separator.width : 0
 
                         Text {

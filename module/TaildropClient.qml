@@ -47,8 +47,7 @@ import qs.api
 // is cleared; all are closed when the client is destroyed (the module turned off, where the
 // shell closes them too). How it shows is the setting
 // mod.tailscale.taildropNotifications, read when the handle is made. On a stall its Skip (the
-// stalled file's) and "Send now" / "Fetch now" (the first waiting file's) call what the
-// page's buttons call; dismissing it leaves the transfer going.
+// stalled file's) calls what the file's "×" calls; dismissing it leaves the transfer going.
 QtObject {
     id: root
 
@@ -777,7 +776,7 @@ QtObject {
             if (note?.dismissed === true)
                 continue;
             const answer = TaildropTransferRules.notification(transfer, at, note?.mode ?? "", {
-                previous: note?.last ?? null, transfers: transfers, stallMs: stallMs, maxParallel: maxParallel,
+                previous: note?.last ?? null, stallMs: stallMs,
                 progressKnown: progressKnown, notifyAfterMs: notifyAfterMs });
             if (!answer.wanted) {
                 if (running && _running(transfer)) {
@@ -840,11 +839,7 @@ QtObject {
         const place = TaildropTransferRules.parseKey(key);
         if (place === null || !running)
             return false;
-        if (action === "skip")
-            return skipFile(place.transferId, place.index);
-        if (action === "now")
-            return nowFile(place.transferId, place.index);
-        return false;
+        return action === "skip" ? skipFile(place.transferId, place.index) : false;
     }
 
     // The user closed it: the transfer goes on, nothing more is sent to it

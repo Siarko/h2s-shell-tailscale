@@ -7,7 +7,7 @@ import Quickshell
 // device, or a save of waiting files), each of its files one process. Here: the files'
 // states, when a file counts as stalled, which queued files start (per-device pools, files
 // the user started at once, a limit across pools), what a file and a transfer offer and say,
-// a transfer's totals, the page's summary, what the bar popup shows of them (a device's line,
+// a transfer's totals, each file's status (one of nine) and the page's status pills, what the bar popup shows of them (a device's line,
 // the received part, whether it splits into two panels), the file list, a transfer's
 // progress notification, the per-file save script, its argv and its output lines. No I/O: TaildropClient.qml runs what these
 // decide; suite tests/TaildropTransferTest.qml.
@@ -302,57 +302,119 @@ Singleton {
         return offers;
     }
 
+    // ---- A file's status ----
+
+    // The nine statuses a file is shown in, each with one icon (a glyph of the shell's icon
+    // font) and one kind (StatusPill's and ProgressBar's words: "normal" the accent, "muted",
+    // "warning", "danger", "success") wherever it shows: the pills, a file's capsule, the
+    // popup's lines. `tip`: the words after a count in a pill's tip and line ("3 queued").
+    readonly property var statuses: ({
+        sending:   { icon: "", kind: "normal",  tip: "sending" },
+        receiving: { icon: "", kind: "normal",  tip: "receiving" },
+        saving:    { icon: "", kind: "normal",  tip: "saving to the folder" },
+        inbox:     { icon: "", kind: "muted",   tip: "in Tailscale's inbox" },
+        queued:    { icon: "", kind: "muted",   tip: "queued" },
+        stalled:   { icon: "", kind: "warning", tip: "with no progress" },
+        failed:    { icon: "", kind: "danger",  tip: "failed" },
+        cancelled: { icon: "", kind: "muted",   tip: "cancelled" },
+        done:      { icon: "", kind: "success", tip: "done" }
+    })
+    // The order statuses stand in, in a pill and its expanded lines
+    readonly property var statusOrder: ["sending", "receiving", "saving", "inbox", "queued", "stalled", "failed", "cancelled", "done"]
+    // Taildrop off on this computer: ⏻, muted
+    readonly property string offIcon: ""
+    // The statuses whose bar moves: their bar waves (ProgressBar's `wave`); never stalled
+    readonly property var movingStatuses: ["sending", "receiving", "saving"]
+    // The inbox's part while its count is unknown
+    readonly property string inboxUnknownLine: "Files in Tailscale's inbox"
+
+    // A file's status (one of statuses' keys), "" for what is not a file: queued → queued;
+    // starting or running → stalled (stalledFor, its progress readable: progressReadable with
+    // `known`) else sending (a save: saving); sent, saved → done; failed (also refused by the
+    // check) → failed; skipped, cancelled → cancelled; left (its name taken, it stays in the
+    // inbox) → inbox. A file still coming in (the bus's incoming entry) is "receiving".
+    function fileStatus(file, transfer, now, stall, known) {
+        if (!_isObject(file))
+            return "";
+        const state = String(file.state ?? "");
+        if (isActive(state))
+            return stalledFor(file, now, stall, progressReadable(transfer, known)) > 0 ? "stalled" : transfer?.kind === "save" ? "saving" : "sending";
+        const words = { queued: "queued", sent: "done", saved: "done", failed: "failed", skipped: "cancelled", cancelled: "cancelled", left: "inbox" };
+        return words[state] ?? "";
+    }
+
+    // A status's line with its count ("3 queued"), as a pill's tip and expanded line; "" for
+    // no count or no status. Stalled with how long (the shortest of `extra.minutes`: "1 with
+    // no progress for 3 min"); failed with the reason when every failed file shares one
+    // (`extra.reasons`: "1 failed · Not readable"), else "2 failed"
+    function statusLine(status, count, extra) {
+        const number = Math.floor(_number(count, 0));
+        if (!statuses.hasOwnProperty(status) || number <= 0)
+            return "";
+        const line = number + " " + statuses[status].tip;
+        const minutes = Array.isArray(extra?.minutes) ? extra.minutes.filter(value => _number(value, 0) > 0) : [];
+        if (status === "stalled" && minutes.length > 0)
+            return line + " for " + Math.min(...minutes) + " min";
+        const reasons = Array.isArray(extra?.reasons) ? extra.reasons.map(reason => String(reason ?? "")) : [];
+        if (status === "failed" && reasons.length > 0 && reasons[0] !== "" && reasons.every(reason => reason === reasons[0]))
+            return line + " · " + reasons[0];
+        return line;
+    }
+
     // ---- What a file says ----
 
-    // A file's row → { name (plain, for the screen), text, tone, bar }. `tone`, its text's:
-    // "normal" while running, "warning" for a problem (stalled, failed, refused by the check),
-    // "success" when sent or saved, "muted" when queued, cancelled or left. `bar`: null
-    // (none), or { kind, value } for the public ProgressBar: "normal" while running (-1 while
-    // its size is unknown), "warning" where a stalled file stopped and full when failed,
-    // "success" full when sent or saved; none when queued, cancelled or left. The user's "×"
-    // on a file (state skipped) reads "Cancelled".
+    // A file's row → { name (plain, for the screen), text, tone, bar, status, wave }.
+    // `status` fileStatus's; `tone`, its text's: "normal" while running, "warning" when
+    // stalled, "danger" when failed (also refused by the check), "success" when sent or saved,
+    // "muted" when queued, cancelled or left. `bar`: null (none), or { kind, value } for the
+    // public ProgressBar: "normal" while running (-1 while its size is unknown), "warning"
+    // where a stalled file stopped, "danger" full when failed, "success" full when sent or
+    // saved; none when queued, cancelled or left. `wave`: the bar moves (movingStatuses: sending,
+    // saving; never stalled). The user's "×" on a file (state skipped) reads "Cancelled".
     // `known` false: a send's progress cannot be read now (progressReadable) — "Sending…" and
     // a bar of unknown length, never a percent from before or the stall line
     function fileRow(transfer, file, now, stall, known) {
         if (!_isObject(file))
-            return { name: "", text: "", tone: "normal", bar: null };
+            return { name: "", text: "", tone: "normal", bar: null, status: "", wave: false };
         const name = TaildropRules.displayName(file.name);
         const size = _number(file.size, -1);
         const bytes = Math.max(0, _number(file.bytes, 0));
         const state = String(file.state ?? "");
+        const status = fileStatus(file, transfer, now, stall, known);
+        const row = (text, tone, bar) => ({ name: name, text: text, tone: tone, bar: bar, status: status, wave: movingStatuses.includes(status) });
         if (isActive(state) && !progressReadable(transfer, known))
-            return { name: name, text: transfer?.kind === "save" ? "Saving…" : "Sending…", tone: "normal", bar: { kind: "normal", value: -1 } };
+            return row(transfer?.kind === "save" ? "Saving…" : "Sending…", "normal", { kind: "normal", value: -1 });
         if (isActive(state)) {
             const minutes = stalledFor(file, now, stall);
             const percent = TaildropRules.percent(bytes, size);
             const text = minutes > 0 ? "No progress for " + minutes + " min"
                 : percent >= 0 ? percent + " %" : transfer?.kind === "save" ? "Saving…" : "Sending…";
             const tone = minutes > 0 ? "warning" : "normal";
-            return { name: name, text: text, tone: tone, bar: { kind: tone, value: size > 0 ? Math.min(1, bytes / size) : -1 } };
+            return row(text, tone, { kind: tone, value: size > 0 ? Math.min(1, bytes / size) : -1 });
         }
         if (state === "sent")
-            return { name: name, text: "Sent", tone: "success", bar: { kind: "success", value: 1 } };
+            return row("Sent", "success", { kind: "success", value: 1 });
         if (state === "saved") {
             const savedAs = TaildropRules.displayName(file.savedAs ?? "");
-            return { name: name, text: savedAs !== "" && savedAs !== name ? "Saved as " + savedAs : "Saved", tone: "success", bar: { kind: "success", value: 1 } };
+            return row(savedAs !== "" && savedAs !== name ? "Saved as " + savedAs : "Saved", "success", { kind: "success", value: 1 });
         }
         if (state === "failed")
-            return { name: name, text: TaildropRules.displayName(file.reason ?? "") || "Failed", tone: "warning", bar: { kind: "warning", value: 1 } };
+            return row(TaildropRules.displayName(file.reason ?? "") || "Failed", "danger", { kind: "danger", value: 1 });
         const words = { queued: "Queued", skipped: "Cancelled", cancelled: "Cancelled", left: "Left waiting · name taken" };
-        return { name: name, text: words[state] ?? "", tone: "muted", bar: null };
+        return row(words[state] ?? "", "muted", null);
     }
 
     // A file still coming from a peer into Tailscale's inbox (the bus's incoming entry
     // { name, size, received }) → a row as fileRow's, without buttons: "Receiving · 40 %", or
-    // "Receiving…" while its size is unknown
+    // "Receiving…" while its size is unknown; status "receiving", its bar waving
     function incomingRow(item) {
         if (!_isObject(item))
-            return { name: "", text: "", tone: "normal", bar: null };
+            return { name: "", text: "", tone: "normal", bar: null, status: "", wave: false };
         const size = _number(item.size, -1);
         const received = Math.max(0, _number(item.received, 0));
         const percent = TaildropRules.percent(received, size);
         return { name: TaildropRules.displayName(item.name), text: percent >= 0 ? "Receiving · " + percent + " %" : "Receiving…", tone: "normal",
-                 bar: { kind: "normal", value: size > 0 ? Math.min(1, received / size) : -1 } };
+                 bar: { kind: "normal", value: size > 0 ? Math.min(1, received / size) : -1 }, status: "receiving", wave: true };
     }
 
     // ---- A transfer ----
@@ -603,7 +665,8 @@ Singleton {
     }
 
     // The first stalled file among `group`'s transfers (oldest transfer first) → { key, name,
-    // text ("No progress for 3 min"), offers (fileOffers: its "×" only) }, null none.
+    // text ("No progress for 3 min"), offers (fileOffers: its "×" only), status "stalled" },
+    // null none.
     // `options` { now, stallMs, progressKnown }
     function _firstStall(group, transfers, options) {
         const ready = _list(transfers).filter(transfer => transfer.checking !== true);
@@ -617,14 +680,15 @@ Singleton {
                     continue;
                 const key = fileKey(transfer.id, i);
                 const row = fileRow(transfer, files[i], options?.now, options?.stallMs, known);
-                return { key: key, name: row.name, text: row.text, offers: fileOffers(ready, key) };
+                return { key: key, name: row.name, text: row.text, offers: fileOffers(ready, key), status: "stalled" };
             }
         }
         return null;
     }
 
     // The first queued file among `group`'s transfers (oldest transfer first) → { key, name,
-    // text "Queued", offers (fileOffers' "Send now" / "Fetch now" only) }, null none
+    // text "Queued", offers (fileOffers' "Send now" / "Fetch now" only), status "queued" },
+    // null none
     function _firstWaiting(group, transfers) {
         const ready = _list(transfers).filter(transfer => transfer.checking !== true);
         for (const transfer of group.slice().reverse()) {
@@ -635,16 +699,23 @@ Singleton {
                 continue;
             const key = fileKey(transfer.id, index);
             return { key: key, name: TaildropRules.displayName(transfer.files[index].name), text: "Queued",
-                     offers: fileOffers(ready, key).filter(offer => offer.action === "now") };
+                     offers: fileOffers(ready, key).filter(offer => offer.action === "now"), status: "queued" };
         }
         return null;
     }
 
     // Whether a group of transfers has a problem: a file stalled (`stall`, _firstStall's),
-    // failed, or refused by the check (`problem` set) — its line and bar take the warning tone
+    // failed, or refused by the check (`problem` set) — its line and bar take _problemKind's tone
     function _problem(group, stall) {
-        return stall !== null || group.some(transfer => _files(transfer).some(file => _isObject(file)
-            && (file.state === "failed" || String(file.problem ?? "") !== "")));
+        return _problemKind(group, stall) !== "";
+    }
+
+    // A group's problem as a kind: "danger" with a file failed or refused by the check (the
+    // worse one), else "warning" with a file stalled (`stall`), else ""
+    function _problemKind(group, stall) {
+        if (group.some(transfer => _files(transfer).some(file => _isObject(file) && (file.state === "failed" || String(file.problem ?? "") !== ""))))
+            return "danger";
+        return stall !== null ? "warning" : "";
     }
 
     // The ids of the devices with a send the popup shows (TaildropRules.popupKept keeps them
@@ -662,10 +733,11 @@ Singleton {
     // it — or, when none runs, those ended and not cleared there. → null none, or { targetId,
     // state: checking | sending | done | failed | cancelled, message, known (false: a send's
     // progress cannot be read now), files [{ path, name, ok, size, sent, outcome: sending |
-    // sent | failed | refused | not sent, problem }], cancelIds (what its "×" stops: every
+    // sent | failed | refused | not sent, problem, status (fileStatus) }], cancelIds (what its "×" stops: every
     // running one), clearIds (what its Clear clears: every ended one shown), offers (while
     // sending "Cancel all", which asks, groupCancelOffer with cancelIds; once ended Clear, clearOffer with
-    // clearIds), problem (_problem: the warning tone), stall (_firstStall, while sending),
+    // clearIds), problem (_problem), problemKind (_problemKind: the line's tone, "" none),
+    // stall (_firstStall, while sending),
     // waiting (_firstWaiting, while sending: its "Send now") }. Files the check refused
     // (`problem`) do not count against "done".
     function popupDevice(transfers, deviceId, options) {
@@ -678,15 +750,18 @@ Singleton {
         const running = shown.filter(transfer => _runningTransfer(transfer));
         const group = running.length > 0 ? running : shown;
         const files = [];
-        for (const transfer of group.slice().reverse())
+        for (const transfer of group.slice().reverse()) {
+            const known = progressReadable(transfer, options?.progressKnown);
             for (const file of _files(transfer).filter(item => _isObject(item))) {
                 const problem = String(file.problem ?? "");
                 const state = String(file.state ?? "");
                 const outcome = problem !== "" ? "refused" : state === "sent" ? "sent" : state === "failed" ? "failed"
                     : state === "queued" || isActive(state) ? "sending" : "not sent";
                 files.push({ path: String(file.path ?? ""), name: TaildropRules.displayName(file.name), ok: problem === "",
-                             size: Math.max(0, _number(file.size, 0)), sent: Math.max(0, _number(file.bytes, 0)), outcome: outcome, problem: problem });
+                             size: Math.max(0, _number(file.size, 0)), sent: Math.max(0, _number(file.bytes, 0)), outcome: outcome, problem: problem,
+                             status: transfer.checking === true && !isEnded(state) ? "queued" : fileStatus(file, transfer, options?.now, options?.stallMs, known) });
             }
+        }
         // How one ended send went: cancelled, done (every file that passed the check sent), failed
         const ended = transfer => {
             if (transferState(transfer) === "cancelled")
@@ -713,17 +788,19 @@ Singleton {
         return { targetId: id, state: state, message: message, known: options?.progressKnown !== false, files: files,
                  cancelIds: cancelIds, clearIds: clearIds,
                  offers: running.length > 0 ? [groupCancelOffer(cancelIds)] : [clearOffer(clearIds)],
-                 problem: _problem(group, stall), stall: stall,
+                 problem: _problem(group, stall), problemKind: _problemKind(group, stall), stall: stall,
                  waiting: state === "sending" ? _firstWaiting(running, transfers) : null };
     }
 
     // The popup's received part: its saves read as one line — those running, or, when none
     // runs, those ended and not cleared there. → null none, or { kind: "saving" | "result",
     // text ("Saving 2 of 5"; "Saved photo.jpg", "Saved 3 files", "Saved 2 of 3", why not),
-    // tone (normal | success | warning | muted), bar (null, or { kind, value } for the
+    // tone (normal | success | warning | danger | muted), bar (null, or { kind, value } for the
     // ProgressBar: the bytes so far while saving, -1 unknown; full in success when every file
-    // was saved, full in warning when one failed), problem (_problem: a file stalled or
-    // failed — the tone and the bar in warning), offers (while saving "Cancel all", which
+    // was saved, full in danger when one failed), problem (_problem: a file stalled or
+    // failed — the tone and the bar in _problemKind's: warning stalled, danger failed),
+    // status (the line's: saving, stalled or failed while saving; done, failed, cancelled or
+    // inbox (left waiting) once ended), offers (while saving "Cancel all", which
     // asks, groupCancelOffer with cancelIds; once ended Clear, clearOffer with clearIds; none while the
     // popup is two panels — the files panel's header has them), cancelIds,
     // clearIds, stall (_firstStall) and waiting (_firstWaiting), both while saving and the
@@ -749,37 +826,45 @@ Singleton {
         if (running.length > 0) {
             const fraction = unknown ? -1 : sum.size > 0 ? Math.max(0, Math.min(1, sum.bytes / sum.size)) : 0;
             const stall = _firstStall(running, transfers, options);
-            const problem = _problem(running, stall);
+            const problemKind = _problemKind(running, stall);
+            const problem = problemKind !== "";
             const cancelIds = running.map(transfer => String(transfer.id));
             const one = options?.split !== true;
             return { kind: "saving", text: sum.count === 1 ? "Saving 1 file" : "Saving " + Math.min(sum.count, sum.ended + 1) + " of " + sum.count,
-                     tone: problem ? "warning" : "normal", bar: { kind: problem ? "warning" : "normal", value: fraction }, problem: problem,
+                     tone: problem ? problemKind : "normal", bar: { kind: problem ? problemKind : "normal", value: fraction }, problem: problem,
+                     status: problemKind === "danger" ? "failed" : problemKind === "warning" ? "stalled" : "saving",
                      offers: one ? [groupCancelOffer(cancelIds)] : [], cancelIds: cancelIds, clearIds: [],
                      stall: one ? stall : null, waiting: one ? _firstWaiting(running, transfers) : null };
         }
         let text;
         let tone;
+        let status;
         if (sum.count > 0 && sum.saved === sum.count) {
             const only = files[0];
             text = sum.count === 1 ? "Saved " + (TaildropRules.displayName(only.savedAs ?? "") || TaildropRules.displayName(only.name)) : "Saved " + sum.count + " files";
             tone = "success";
+            status = "done";
         } else if (sum.saved > 0) {
             text = "Saved " + sum.saved + " of " + sum.count;
-            tone = sum.failed > 0 ? "warning" : "muted";
+            tone = sum.failed > 0 ? "danger" : "muted";
+            status = sum.failed > 0 ? "failed" : "done";
         } else if (sum.failed > 0) {
             const failed = files.find(file => file.state === "failed");
             text = TaildropRules.displayName(failed?.reason ?? "") || TaildropRules.displayName(group[0].message ?? "") || "Not saved";
-            tone = "warning";
+            tone = "danger";
+            status = "failed";
         } else if (sum.cancelled + sum.skipped > 0) {
             text = TaildropRules.displayName(group.find(transfer => String(transfer.message ?? "") !== "")?.message ?? "") || "Cancelled";
             tone = "muted";
+            status = "cancelled";
         } else {
             text = sum.left > 0 ? "Left waiting · name taken" : "Not saved";
             tone = "muted";
+            status = sum.left > 0 ? "inbox" : "cancelled";
         }
         return { kind: "result", text: text, tone: tone,
-                 bar: sum.failed > 0 ? { kind: "warning", value: 1 } : tone === "success" ? { kind: "success", value: 1 } : null,
-                 problem: sum.failed > 0, offers: options?.split === true ? [] : [clearOffer(clearIds)], cancelIds: [], clearIds: clearIds, stall: null, waiting: null };
+                 bar: sum.failed > 0 ? { kind: "danger", value: 1 } : tone === "success" ? { kind: "success", value: 1 } : null,
+                 problem: sum.failed > 0, status: status, offers: options?.split === true ? [] : [clearOffer(clearIds)], cancelIds: [], clearIds: clearIds, stall: null, waiting: null };
     }
 
     // Whether the bar popup shows its files in a second panel: more than 2 files in all in the
@@ -848,75 +933,99 @@ Singleton {
         return { keys: keys, byKey: byKey };
     }
 
-    // ---- The page's summary ----
+    // ---- The page's summary: the status pills ----
 
-    // The page's one line on Taildrop → { parts, text, tone }. `parts` [{ text, tone }], in
-    // this order, each only when it counts something: the send files running ("2 sending")
-    // and those queued behind them ("3 waiting"), the saves ("Saving 1 of 3", "Saving 1
-    // file"), the files waiting in Tailscale's inbox (`waitingCount`: "3 files waiting"), and
-    // the problems: files without progress ("No progress on 1 file") and files failed in a
-    // transfer the page still shows ("1 failed"). The count unknown (`waitingCount` below 0:
-    // the inbox not readable without the operator's access) while the event stream says files
-    // wait (`options.busWaiting`): "Files waiting". A part's `tone`: "warning" for a problem,
-    // else "normal" — only the problem stands out. `text` the parts joined by " · " ("" when
-    // nothing happens), `tone` "warning" with a problem, else "normal".
+    // The pills on the page (StatusPill, module API 1.35) → { pills: [{ key: "send" |
+    // "receive" | "off", icon, label, kind, parts }], none ("No transfers" with no pill, else
+    // "") }. Two pills, each only while it has files:
+    //   send     the files of the sends the page still shows (shownIn "page"): "Sending X/Y",
+    //            X sent of Y files, the lead ↑ in the accent
+    //   receive  the files coming in (`incoming`, the bus's entries: receiving), those of the
+    //            saves the page still shows, and the rest of Tailscale's inbox: "Receiving
+    //            X/Y", X saved of Y, the lead ↓
+    // `parts`: each status present (statusOrder), as an icon and its count in its kind, its
+    // tip and line ("3 queued"; statusLine). Finished (nothing sending, receiving, saving,
+    // queued, stalled or in the inbox): every file done → "✓ Sent 5/5" ("Saved 3/3") in
+    // success, no parts; else "Sent 4/5 ·" with the parts that are not done ("✕ 1"). While
+    // files go, `done` is one of the parts too.
+    // `waiting`: the client's waiting list ([{ name }]), null while it is unknown (not the
+    // operator). A file of a save the page shows counts in its save's status, never also as
+    // in the inbox. The list unknown while the event stream says files wait
+    // (`options.busWaiting`): an inbox part without a count ("Files in Tailscale's inbox").
+    // Taildrop off on this computer (`offState`, TaildropRules.offState: canSend false): one
+    // muted pill "⏻ Off · 2 in inbox" (offState.summary) in place of both.
     // `options` { now, stallMs, progressKnown, busWaiting }
-    function pageSummary(transfers, waitingCount, options) {
-        const list = _list(transfers);
-        const running = list.filter(transfer => _runningTransfer(transfer));
-        const sends = running.filter(transfer => transfer.kind === "send");
-        const countFiles = test => sends.reduce((sum, transfer) => sum + _files(transfer).filter(file => _isObject(file) && test(file)).length, 0);
-        const sendingCount = countFiles(file => isActive(file.state));
-        const queuedCount = countFiles(file => file.state === "queued");
-        const saves = running.filter(transfer => transfer.kind === "save");
-        const saveCount = saves.reduce((sum, transfer) => sum + totals(transfer).count, 0);
-        const saveEnded = saves.reduce((sum, transfer) => sum + totals(transfer).ended, 0);
-        let stalled = 0;
-        for (const transfer of running) {
-            if (transfer.checking === true)
-                continue;
+    function statusPills(transfers, incoming, waiting, offState, options) {
+        if (_isObject(offState) && offState.canSend === false)
+            return { pills: [{ key: "off", icon: offIcon, label: String(offState.summary ?? "") || "Off", kind: "muted", parts: [] }], none: "" };
+        const shown = _list(transfers).filter(transfer => shownIn(transfer, "page"));
+        const tally = () => ({ counts: {}, minutes: [], reasons: [] });
+        const add = (sum, status, minutes, reason) => {
+            if (status === "")
+                return;
+            sum.counts[status] = (sum.counts[status] ?? 0) + 1;
+            if (status === "stalled")
+                sum.minutes.push(minutes);
+            if (status === "failed")
+                sum.reasons.push(reason);
+        };
+        const sends = tally();
+        const receives = tally();
+        const saveNames = [];
+        for (const transfer of shown) {
+            const save = transfer.kind === "save";
             const known = progressReadable(transfer, options?.progressKnown);
-            stalled += _files(transfer).filter(file => stalledFor(file, options?.now, options?.stallMs, known) > 0).length;
-        }
-        const failed = list.filter(transfer => shownIn(transfer, "page"))
-            .reduce((sum, transfer) => sum + _files(transfer).filter(file => _isObject(file) && file.state === "failed").length, 0);
-        const waiting = Math.max(0, Math.floor(_number(waitingCount, 0)));
-        const parts = [];
-        const add = (text, tone) => parts.push({ text: text, tone: tone });
-        if (sendingCount > 0)
-            add(sendingCount + " sending", "normal");
-        if (queuedCount > 0)
-            add(queuedCount + " waiting", "normal");
-        if (saveCount > 0)
-            add(saveCount === 1 ? "Saving 1 file" : "Saving " + Math.min(saveCount, saveEnded + 1) + " of " + saveCount, "normal");
-        if (waiting > 0)
-            add(_filesWord(waiting) + " waiting", "normal");
-        else if (_number(waitingCount, 0) < 0 && options?.busWaiting === true)
-            add("Files waiting", "normal");
-        if (stalled > 0)
-            add("No progress on " + _filesWord(stalled), "warning");
-        if (failed > 0)
-            add(failed + " failed", "warning");
-        return { parts: parts, text: parts.map(part => part.text).join(" · "), tone: stalled + failed > 0 ? "warning" : "normal" };
-    }
-
-    // The key of the first queued file of `poolName` (pool()) among `transfers`, oldest
-    // transfer first, whose "Send now" / "Fetch now" is available; "" none
-    function _firstStartable(transfers, poolName) {
-        const list = _list(transfers);
-        for (const transfer of list.slice().reverse()) {
-            if (pool(transfer) !== poolName || transfer.checking === true)
-                continue;
-            const files = _files(transfer);
-            for (let i = 0; i < files.length; i++) {
-                if (!_isObject(files[i]) || files[i].state !== "queued")
+            for (const file of _files(transfer)) {
+                if (!_isObject(file))
                     continue;
-                const key = fileKey(transfer.id, i);
-                if (fileOffers(list, key).some(offer => offer.action === "now" && offer.available))
-                    return key;
+                if (save)
+                    saveNames.push(String(file.name ?? ""));
+                add(save ? receives : sends, transfer.checking === true && !isEnded(file.state) ? "queued" : fileStatus(file, transfer, options?.now, options?.stallMs, known),
+                    stalledFor(file, options?.now, options?.stallMs, known), TaildropRules.displayName(file.reason ?? ""));
             }
         }
-        return "";
+        for (const item of Array.isArray(incoming) ? incoming : [])
+            if (_isObject(item))
+                add(receives, "receiving");
+        const inboxUnknown = !Array.isArray(waiting) && options?.busWaiting === true;
+        if (Array.isArray(waiting))
+            for (const item of waiting)
+                if (_isObject(item) && !saveNames.includes(String(item.name ?? "")))
+                    add(receives, "inbox");
+        const pills = [];
+        const send = _pill("send", "", "Sending", "Sent", sends, false);
+        const receive = _pill("receive", "", "Receiving", "Saved", receives, inboxUnknown);
+        if (send !== null)
+            pills.push(send);
+        if (receive !== null)
+            pills.push(receive);
+        return { pills: pills, none: pills.length === 0 ? "No transfers" : "" };
+    }
+
+    // One pill of statusPills from its tally ({ counts, minutes, reasons }); null without files
+    function _pill(key, icon, going, ended, sum, inboxUnknown) {
+        const total = statusOrder.reduce((all, status) => all + (sum.counts[status] ?? 0), 0);
+        if (total === 0 && !inboxUnknown)
+            return null;
+        const done = sum.counts.done ?? 0;
+        const moving = inboxUnknown || ["sending", "receiving", "saving", "inbox", "queued", "stalled"].some(status => (sum.counts[status] ?? 0) > 0);
+        const part = status => {
+            const line = statusLine(status, sum.counts[status], { minutes: sum.minutes, reasons: sum.reasons });
+            return { icon: statuses[status].icon, text: String(sum.counts[status]), kind: statuses[status].kind, tip: line, line: line };
+        };
+        if (!moving && done === total)
+            return { key: key, icon: statuses.done.icon, label: ended + " " + done + "/" + total, kind: "success", parts: [] };
+        if (!moving)
+            return { key: key, icon: icon, label: ended + " " + done + "/" + total + " ·", kind: "normal",
+                     parts: statusOrder.filter(status => status !== "done" && (sum.counts[status] ?? 0) > 0).map(part) };
+        const parts = [];
+        for (const status of statusOrder) {
+            if ((sum.counts[status] ?? 0) > 0)
+                parts.push(part(status));
+            else if (status === "inbox" && inboxUnknown)
+                parts.push({ icon: statuses.inbox.icon, text: "", kind: statuses.inbox.kind, tip: inboxUnknownLine, line: inboxUnknownLine });
+        }
+        return { key: key, icon: icon, label: total > 0 ? going + " " + done + "/" + total : going, kind: "normal", parts: parts };
     }
 
     // ---- Progress notifications ----
@@ -950,16 +1059,16 @@ Singleton {
     //   summary    "Sending 3 files to laptop" / "Saving 2 files"; at the end "Sent to laptop",
     //              "Saved 2 files", "1 of 3 not sent · <reason>" ("not saved" for a save); a
     //              cancelled one keeps its running summary
-    //   body       the current file's name (plain); a stalled file "photo.jpg: No progress for
-    //              3 min"; cancelled: why ("Cancelled", "Stopped: disconnected"); else ""
+    //   body       the current file's name (plain) and its place among the transfer's files
+    //              ("holiday-photos.zip · 2 of 3"; one file: its name alone); a stalled file
+    //              "photo.jpg: No progress for 3 min"; cancelled: why ("Cancelled", "Stopped:
+    //              disconnected"); else ""
     //   progress   the share of bytes in percent (whole), -1 while unknown; 100 when done
     //   state      "running" | "done" | "failed" | "cancelled"
-    //   actions    while a file is stalled: "Skip" for the first stalled file, and "Send now" /
-    //              "Fetch now" for the first waiting file of its pool — that device's sends, or
-    //              the saves, across their transfers, oldest first — that can start (fileOffers'
-    //              "now" available): [{ action: "skip" | "now", label, key }] (the file each is for);
-    //              else []. A notification cannot ask first, so the stalled file's action is a
-    //              plain "Skip", not the asking "×"
+    //   actions    while a file is stalled: "Skip" for the first stalled file, [{ action:
+    //              "skip", label, key }] (the file it is for); else []. A notification cannot
+    //              ask first, so the stalled file's action is a plain "Skip", not the asking "×";
+    //              starting a waiting file at once is the views' "Send now", never offered here
     //   toast      "whileRunning" for the mode "stay", "brief" for "brief"
     //   announce   a change of status the user should see: a file of the transfer stalls for
     //              the first time, the transfer is done or failed, or something other than the
@@ -969,8 +1078,7 @@ Singleton {
     //   stallKey   the first stalled file's key (the one its actions are for), "" none
     //   stalled    the keys of every file that has stalled since the notification was made
     //              (what the next call compares with: one in it is not announced again)
-    // `options` { previous, transfers (all of them, for fileOffers), stallMs, maxParallel,
-    // progressKnown, notifyAfterMs }. A transfer: also `startedAt` (ms).
+    // `options` { previous, stallMs, progressKnown, notifyAfterMs }. A transfer: also `startedAt` (ms).
     function notification(transfer, now, mode, options) {
         const none = { wanted: false, summary: "", body: "", progress: -1, state: "running", actions: [], toast: "brief", announce: false, stallKey: "", stalled: [] };
         if (!_isObject(transfer))
@@ -997,7 +1105,6 @@ Singleton {
         const stalledNow = [];
         let progress = known && total.fraction >= 0 ? Math.floor(100 * total.fraction) : -1;
         if (state === "running") {
-            const ready = _list(options?.transfers).filter(item => item.checking !== true);
             for (let i = 0; i < files.length && transfer.checking !== true; i++) {
                 const minutes = stalledFor(files[i], now, options?.stallMs, known);
                 if (minutes <= 0)
@@ -1008,14 +1115,13 @@ Singleton {
                 stallKey = fileKey(transfer.id, i);
                 body = TaildropRules.displayName(files[i].name) + ": No progress for " + minutes + " min";
                 actions = [{ action: "skip", label: "Skip", key: stallKey }];
-                const list = ready.some(item => item.id === transfer.id) ? ready : ready.concat([transfer]);
-                const waitingKey = _firstStartable(list, pool(transfer));
-                if (waitingKey !== "")
-                    actions.push({ action: "now", label: nowLabel(transfer.kind), key: waitingKey });
             }
             if (stallKey === "") {
-                const current = files.find(file => isActive(file.state)) ?? files.find(file => file.state === "queued") ?? null;
-                body = current ? TaildropRules.displayName(current.name) : "";
+                // Its place among the files that go (those the check refused are not counted)
+                const counted = transfer.checking === true ? files : good;
+                const current = counted.find(file => isActive(file.state)) ?? counted.find(file => file.state === "queued") ?? null;
+                const place = counted.indexOf(current) + 1;
+                body = current === null ? "" : TaildropRules.displayName(current.name) + (counted.length > 1 ? " · " + place + " of " + counted.length : "");
             }
         } else if (state === "done") {
             summary = save ? "Saved " + _filesWord(total.saved) : "Sent to " + device;
