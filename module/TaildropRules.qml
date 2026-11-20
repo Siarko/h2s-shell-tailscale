@@ -593,6 +593,29 @@ Singleton {
         return "file://" + path.split("/").map(part => encodeURIComponent(part)).join("/");
     }
 
+    // Whether files can be added to the send list now (chosen, pasted or dropped): only while
+    // connected (`connected`) and as Tailscale's operator (`operator`). A drop that cannot be
+    // added is refused, never accepted and dropped
+    function canAddFiles(connected, operator) {
+        return connected === true && operator === true;
+    }
+
+    // The waiting files on one line ("" none): "2 files waiting · a.txt, b.txt", each name
+    // made safe to show (displayName), the whole capped at 200 characters with "…";
+    // "Files waiting" while the count is unknown (`count` -1) and the bus says files wait.
+    // `files` [{ shown | name }]
+    readonly property int waitingLineLimit: 200
+    function waitingLine(count, files, busWaiting) {
+        let text = "";
+        if (count > 0) {
+            const names = (Array.isArray(files) ? files : []).map(file => displayName(file?.shown ?? file?.name ?? "")).join(", ");
+            text = (count === 1 ? "1 file waiting · " : count + " files waiting · ") + names;
+        } else if (count < 0 && busWaiting === true) {
+            text = "Files waiting";
+        }
+        return text.length > waitingLineLimit ? text.slice(0, waitingLineLimit - 1) + "…" : text;
+    }
+
     // One line for the provider entry's status while files wait ("" none)
     // `count` the files listed (the operator's listing; -1 unknown), `waiting` the bus's
     // FilesWaiting

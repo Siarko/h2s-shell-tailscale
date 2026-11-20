@@ -196,6 +196,15 @@ TestCase {
         assertEqual(rules.folderUrl("/home/u/My Files/#1"), "file:///home/u/My%20Files/%231", "a folder as a file: URL, each part encoded");
         assertEqual(rules.folderUrl("relative"), "", "not absolute: no URL");
         assertEqual(rules.folderProblem("/a/../b"), "\".\" or \"..\" in the path", "\"..\" refused");
+        same([rules.canAddFiles(true, true), rules.canAddFiles(false, true), rules.canAddFiles(true, false), rules.canAddFiles(undefined, true)],
+             [true, false, false, false], "files can be added only connected and as the operator");
+        same(rules.waitingLine(2, [{ shown: "a.txt" }, { shown: "b.txt" }], false), "2 files waiting · a.txt, b.txt", "the waiting files on one line");
+        same(rules.waitingLine(1, [{ name: "x\ny\u202e.txt" }], false), "1 file waiting · x\ufffdy\ufffd.txt", "… a name's line breaks and marks made safe");
+        const many = Array.from({ length: 40 }, (unused, index) => ({ shown: "holiday-photo-" + index + ".jpg" }));
+        const line = rules.waitingLine(40, many, false);
+        same([line.length, line.endsWith("…"), line.startsWith("40 files waiting · holiday-photo-0.jpg")], [200, true, true], "… capped at 200 characters");
+        same([rules.waitingLine(-1, [], true), rules.waitingLine(-1, [], false), rules.waitingLine(0, [], true)], ["Files waiting", "", ""],
+             "the count unknown: \"Files waiting\" while the bus says so; nothing otherwise");
         same([rules.waitingText(2, true), rules.waitingText(1, false), rules.waitingText(-1, true), rules.waitingText(-1, false), rules.waitingText(0, true)],
              ["2 files received", "1 file received", "Files received", "", ""], "the entry's status line");
     }

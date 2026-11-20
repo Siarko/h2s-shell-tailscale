@@ -22,6 +22,8 @@ ColumnLayout {
     property bool ready: false
 
     readonly property var _list: TaildropTransferRules.fileList(taildrop?.transfers ?? [], view)
+    // How many items it shows (headers and files): 0 until it is ready
+    readonly property int count: ready ? _list.keys.length : 0
     // What fileOffers is asked with: the transfers past their check
     readonly property var _offerable: (taildrop?.transfers ?? []).filter(transfer => transfer.checking !== true)
     readonly property var _byId: {

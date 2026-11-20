@@ -24,12 +24,16 @@ ColumnLayout {
     readonly property bool _connected: client?.view?.phase === "running"
     readonly property bool _operator: taildrop?.isOperator ?? false
     readonly property bool _free: client !== null && !client.busy
-    // Files dropped on the summary row (their URLs): they join the send list, and the panel
-    // opens
+    readonly property bool _canAdd: TaildropRules.canAddFiles(_connected, _operator)
+    // Files dropped on the summary row (their URLs): they join the send list and the panel
+    // opens → true; files that cannot be added (not connected, not the operator) → false,
+    // nothing taken, and the drop is refused
     function addDropped(urls) {
-        if (_connected && _operator)
-            taildrop.addPaths(urls.map(url => String(url)));
+        if (!_canAdd)
+            return false;
+        taildrop.addPaths(urls.map(url => String(url)));
         _files.open = true;
+        return true;
     }
 
     readonly property var _summary: TaildropTransferRules.pageSummary(taildrop?.transfers ?? [], taildrop?.waitingCount ?? 0,
@@ -86,11 +90,12 @@ ColumnLayout {
         objectName: "taildropSummaryRow"
         Layout.fillWidth: true
         implicitHeight: _summaryRow.implicitHeight
+        onEntered: drag => drag.accepted = drag.hasUrls && root._canAdd
         onDropped: drop => {
-            if (!drop.hasUrls)
-                return;
-            drop.acceptProposedAction();
-            root.addDropped(drop.urls);
+            if (drop.hasUrls && root.addDropped(drop.urls))
+                drop.acceptProposedAction();
+            else
+                drop.accepted = false;
         }
 
         Rectangle {

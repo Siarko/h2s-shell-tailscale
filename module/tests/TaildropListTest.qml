@@ -960,7 +960,9 @@ TestCase {
         let before = null;
         then("\"Files…\" opens the panel with the list", listed, () => {
             same(keysIn(host()), ["send:p-laptop", "send-1/0", "send-1/1"], "the panel: the page's transfers in the file list");
-            same(findAll(built(), "taildropWaiting")[0].text, "1 file waiting · f.bin", "… the waiting files");
+            const waiting = findAll(built(), "taildropWaiting")[0];
+            same([waiting.text, waiting.textFormat, waiting.wrapMode, waiting.maximumLineCount], ["1 file waiting · f.bin", Text.PlainText, Text.NoWrap, 1],
+                 "… the waiting files: one line, plain text");
             before = { header: listItem(host(), "send:p-laptop"), card: cardOf(host(), "send-1/0") };
             const copied = Object.assign({}, stalledSend, { files: stalledSend.files.map(item => Object.assign({}, item)) });
             fake.taildrop = taildropOf(calls, [send("send-2", "phone", [file("c.txt", "queued")]), copied], extra);
@@ -979,9 +981,18 @@ TestCase {
         });
         then("closed by a click beside it", () => !section.filesOpen && built() === null, () => {
             assert(shown(summary()), "the page as before");
-            // Files dropped on the summary row
+            // Files dropped on the summary row: not the operator, refused and nothing taken
             calls.length = 0;
-            section.addDropped(["file:///home/user/dropped.txt"]);
+            fake.taildrop = taildropOf(calls, [stalledSend], Object.assign({}, extra, { isOperator: false }));
+            same([section.addDropped(["file:///home/user/dropped.txt"]), section.filesOpen, calls], [false, false, []],
+                 "a drop while not the operator: refused, nothing added, the panel stays closed");
+            fake.view = { phase: "stopped" };
+            fake.taildrop = taildropOf(calls, [stalledSend], extra);
+            same([section.addDropped(["file:///home/user/dropped.txt"]), section.filesOpen, calls], [false, false, []], "… while not connected: refused too");
+            fake.view = { phase: "running" };
+            same(section.addDropped(["file:///home/user/dropped.txt"]), true, "connected, the operator: taken");
+            // A panel closed in the tick it opened: its late build finds nothing to build
+            _panel.createObject(null, { client: fake }).destroy();
         });
         then("files dropped on the row: added, the panel open", () => section.filesOpen && built() !== null, () => {
             same(calls.filter(call => call[0] === "add").map(call => call[1].map(url => String(url))), [["file:///home/user/dropped.txt"]], "the dropped file joins the send list");

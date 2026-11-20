@@ -21,7 +21,7 @@ ColumnLayout {
     readonly property var taildrop: client?.taildrop ?? null
     readonly property bool _connected: client?.view?.phase === "running"
     readonly property bool _operator: taildrop?.isOperator ?? false
-    readonly property bool _sending: _connected && _operator
+    readonly property bool _sending: TaildropRules.canAddFiles(_connected, _operator)
     // The devices that can receive, by id, and their ids in order (the pills' model)
     readonly property var _targetsById: {
         const map = {};
@@ -47,12 +47,7 @@ ColumnLayout {
                 map[String(item.name)] = item;
         return map;
     }
-    readonly property string _waitingText: {
-        const count = taildrop?.waitingCount ?? -1;
-        if (count > 0)
-            return (count === 1 ? "1 file waiting · " : count + " files waiting · ") + taildrop.waiting.map(file => file.shown).join(", ");
-        return count < 0 && taildrop?.busWaiting ? "Files waiting" : "";
-    }
+    readonly property string _waitingText: TaildropRules.waitingLine(taildrop?.waitingCount ?? -1, taildrop?.waiting ?? [], taildrop?.busWaiting === true)
     readonly property bool _receiving: _operator || _waitingText !== "" || Object.keys(_incomingByName).length > 0
     readonly property bool _listed: _list.count > 0
 
@@ -123,11 +118,14 @@ ColumnLayout {
         visible: root._sending
         Layout.fillWidth: true
         implicitHeight: _files.implicitHeight
+        onEntered: drag => drag.accepted = drag.hasUrls && root._sending
         onDropped: drop => {
-            if (drop.hasUrls) {
-                root.taildrop.addPaths(drop.urls.map(url => String(url)));
-                drop.acceptProposedAction();
+            if (!drop.hasUrls || !root._sending) {
+                drop.accepted = false;
+                return;
             }
+            root.taildrop.addPaths(drop.urls.map(url => String(url)));
+            drop.acceptProposedAction();
         }
 
         Rectangle {
@@ -239,6 +237,9 @@ ColumnLayout {
     Line {
         objectName: "taildropWaiting"
         visible: text !== ""
+        wrapMode: Text.NoWrap
+        elide: Text.ElideRight
+        maximumLineCount: 1
         text: root._waitingText
         color: Api.theme.textPrimary
     }
@@ -284,16 +285,21 @@ ColumnLayout {
     // ── Sends and saves ──
     TaildropFileList {
         id: _list
-        // Its groups (headers) and files
-        readonly property int count: _list.ready ? _list._list.keys.length : 0
         Layout.fillWidth: true
         taildrop: root.taildrop
         view: "page"
     }
 
+    // False once the panel is being destroyed (closed in the tick it opened)
+    property bool _alive: true
+    Component.onDestruction: _alive = false
     // The list's Repeater a tick after the panel's content ("The Repeater crash")
-    Component.onCompleted: Qt.callLater(() => {
-        if (_list)
-            _list.ready = true;
-    })
+    Component.onCompleted: {
+        const panel = root;
+        const list = _list;
+        Qt.callLater(() => {
+            if (panel?._alive === true && list)
+                list.ready = true;
+        });
+    }
 }
