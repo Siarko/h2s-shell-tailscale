@@ -395,6 +395,8 @@ TestCase {
               inside(laptopSplit, "taildropPopupFileCancel").length, inside(laptopSplit, "taildropPopupCancel").length],
              ["a.txt", "40 %", 0, 0, 0], "the device rows show only their one-line state: no stall line, no button");
         same(findAll(laptopSplit, "taildropPopupProgress")[0].kind, "warning", "… a stalled file's device: its bar in warning");
+        same([inside(panelItem("send:p-phone"), "taildropPanelCancel")[0].subject, inside(panelItem("send:p-laptop"), "taildropPanelCancel")[0].subject], ["send-4", "send-3"],
+             "a header's \"×\" asks about the sends it stops (their ids): one started meanwhile drops the question");
         calls.length = 0;
         inside(panelItem("send:p-phone"), "taildropPanelCancel")[0].clicked();
         inside(panelItem("send-3/0"), "taildropFileCancel")[0].clicked();

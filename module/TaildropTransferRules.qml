@@ -246,8 +246,8 @@ Singleton {
     //               that device (sends only: the bus could not tell the two apart), with why
     //   ×           a queued, starting or running file: asks "Cancel?", then stops that file
     // A stalled file offers only its "×": going on beside it is "Send now" on a file behind
-    // it. `options` is not read (kept for the callers' one shape)
-    function fileOffers(transfers, key, options) {
+    // it
+    function fileOffers(transfers, key) {
         const place = parseKey(key);
         const list = _list(transfers);
         const transfer = place ? list.find(item => String(item.id) === place.transferId) : null;
@@ -563,7 +563,7 @@ Singleton {
                     continue;
                 const key = fileKey(transfer.id, i);
                 const row = fileRow(transfer, files[i], options?.now, options?.stallMs, known);
-                return { key: key, name: row.name, text: row.text, offers: fileOffers(ready, key, options) };
+                return { key: key, name: row.name, text: row.text, offers: fileOffers(ready, key) };
             }
         }
         return null;
@@ -587,9 +587,10 @@ Singleton {
     }
 
     // Whether a group of transfers has a problem: a file stalled (`stall`, _firstStall's),
-    // failed, or refused by the check — its line and bar take the warning tone
+    // failed, or refused by the check (`problem` set) — its line and bar take the warning tone
     function _problem(group, stall) {
-        return stall !== null || group.some(transfer => _files(transfer).some(file => _isObject(file) && file.state === "failed"));
+        return stall !== null || group.some(transfer => _files(transfer).some(file => _isObject(file)
+            && (file.state === "failed" || String(file.problem ?? "") !== "")));
     }
 
     // The ids of the devices with a send the popup shows (TaildropRules.popupKept keeps them
@@ -832,6 +833,25 @@ Singleton {
         return { text: parts.join(" · "), tone: stalled + failed > 0 ? "warning" : "normal" };
     }
 
+    // The key of the first queued file of `poolName` (pool()) among `transfers`, oldest
+    // transfer first, whose "Send now" / "Fetch now" is available; "" none
+    function _firstStartable(transfers, poolName) {
+        const list = _list(transfers);
+        for (const transfer of list.slice().reverse()) {
+            if (pool(transfer) !== poolName || transfer.checking === true)
+                continue;
+            const files = _files(transfer);
+            for (let i = 0; i < files.length; i++) {
+                if (!_isObject(files[i]) || files[i].state !== "queued")
+                    continue;
+                const key = fileKey(transfer.id, i);
+                if (fileOffers(list, key).some(offer => offer.action === "now" && offer.available))
+                    return key;
+            }
+        }
+        return "";
+    }
+
     // ---- Progress notifications ----
 
     // A transfer still running this long after it started gets a progress notification (the
@@ -868,8 +888,9 @@ Singleton {
     //   progress   the share of bytes in percent (whole), -1 while unknown; 100 when done
     //   state      "running" | "done" | "failed" | "cancelled"
     //   actions    while a file is stalled: "Skip" for the first stalled file, and "Send now" /
-    //              "Fetch now" for the transfer's first waiting file that can start (fileOffers'
-    //              "now"): [{ action: "skip" | "now", label, key }] (the file each is for);
+    //              "Fetch now" for the first waiting file of its pool — that device's sends, or
+    //              the saves, across their transfers, oldest first — that can start (fileOffers'
+    //              "now" available): [{ action: "skip" | "now", label, key }] (the file each is for);
     //              else []. A notification cannot ask first, so the stalled file's action is a
     //              plain "Skip", not the asking "×"
     //   toast      "whileRunning" for the mode "stay", "brief" for "brief"
@@ -921,14 +942,9 @@ Singleton {
                 body = TaildropRules.displayName(files[i].name) + ": No progress for " + minutes + " min";
                 actions = [{ action: "skip", label: "Skip", key: stallKey }];
                 const list = ready.some(item => item.id === transfer.id) ? ready : ready.concat([transfer]);
-                for (let j = 0; j < files.length; j++) {
-                    const waitingKey = fileKey(transfer.id, j);
-                    const start = files[j].state === "queued" ? fileOffers(list, waitingKey).find(offer => offer.action === "now" && offer.available) : null;
-                    if (start) {
-                        actions.push({ action: "now", label: start.label, key: waitingKey });
-                        break;
-                    }
-                }
+                const waitingKey = _firstStartable(list, pool(transfer));
+                if (waitingKey !== "")
+                    actions.push({ action: "now", label: nowLabel(transfer.kind), key: waitingKey });
             }
             if (stallKey === "") {
                 const current = files.find(file => isActive(file.state)) ?? files.find(file => file.state === "queued") ?? null;

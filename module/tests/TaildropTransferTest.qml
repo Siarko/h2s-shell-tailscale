@@ -164,8 +164,7 @@ TestCase {
     }
 
     function offers() {
-        const options = { now: suite.now + 3 * minute, stallMs: rules.stallMs, maxParallel: rules.maxParallel };
-        const offered = (transfers, key) => rules.fileOffers(transfers, key, options);
+        const offered = (transfers, key) => rules.fileOffers(transfers, key);
         const cancel = { action: "cancel", label: "×", available: true, tooltip: "Cancel this file", confirm: true, confirmLabel: "Cancel?" };
         const now = label => ({ action: "now", label: label, available: true, tooltip: "", confirm: false, confirmLabel: "" });
         const greyed = { action: "now", label: "Send now", available: false, tooltip: "A file of this name is going there", confirm: false, confirmLabel: "" };
@@ -357,6 +356,8 @@ TestCase {
              ["done", true], "a file the check refused does not make it failed, but it is a problem");
         same([device([file("a", "failed", { reason: "Gone" })]).problem, device([file("a", "sent")]).problem, device([file("a", "cancelled")]).problem], [true, false, false],
              "failed: a problem; sent or cancelled: none");
+        same(rules.popupDevice([mine("t1", "p1", [file("a", "running", { progressAt: suite.now }), file("b", "queued", { problem: "Link" })])], "p1", options).problem, true,
+             "a file refused by the check (`problem` set) in a running send: a problem");
         same([device([file("a", "failed", { reason: "Device can't receive files" })]).state, device([file("a", "failed", { reason: "Device can't receive files" })]).message],
              ["failed", "Device can't receive files"], "failed, with the file's reason");
         same(device([file("a", "failed", { problem: "Not found", reason: "Not found" })], { message: "Nothing to send" }).message, "Nothing to send", "… nothing passed the check");
@@ -672,6 +673,16 @@ TestCase {
         const behindSame = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started }), file("a.jpg", "queued"), file("c.jpg", "queued")], { startedAt: started });
         same(ask(behindSame, rules.stallMs + 1000, "stay", ask(behindSame, 3000, "stay")).actions.map(action => action.key), ["t1/0", "t1/2"],
              "… a waiting file of the stalled one's name cannot start: the next one gets \"Send now\"");
+        const lone = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started })], { startedAt: started });
+        const behind = send("t2", "laptop", [file("b.jpg", "queued")], { startedAt: started });
+        const across = rules.notification(lone, at(rules.stallMs + 1000), "stay", { previous: rules.notification(lone, at(3000), "stay", { transfers: [behind, lone] }),
+                                                                                     transfers: [behind, lone] });
+        same(across.actions, [{ action: "skip", label: "Skip", key: "t1/0" }, { action: "now", label: "Send now", key: "t2/0" }],
+             "… a separate send to the same device waiting: its file gets \"Send now\"");
+        const elsewhere = send("t2", "phone", [file("b.jpg", "queued")], { startedAt: started });
+        same(rules.notification(lone, at(rules.stallMs + 1000), "stay", { previous: rules.notification(lone, at(3000), "stay", { transfers: [elsewhere, lone] }),
+                                                                          transfers: [elsewhere, lone] }).actions.map(action => action.action), ["skip"],
+             "… one to another device: not this stall's \"Send now\"");
         same(ask(sending(), stallAt + 60000, "stay", stalled).announce, false, "still stalled a minute on: not announced again");
         same(ask(sending(), stallAt + 60000, "stay", stalled).body, "a.jpg: No progress for 4 min", "… the minutes move");
         const moving = send("t1", "laptop", [file("a.jpg", "running", { size: 1000, bytes: 600, progressAt: at(stallAt) }), file("b.jpg", "queued", { size: 1000 }),

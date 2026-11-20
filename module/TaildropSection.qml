@@ -62,10 +62,8 @@ ColumnLayout {
     // Send's label and the devices it sends to, or the "×" that stops the page's sends: one
     // decision (TaildropTransferRules.sendButton)
     readonly property var _sendButton: taildrop?.sendButton ?? TaildropTransferRules.sendButton([], [], 0, [])
-    // What fileOffers is asked with: the transfers past their check, the clock, the limits
+    // What fileOffers is asked with: the transfers past their check
     readonly property var _ready: (taildrop?.transfers ?? []).filter(transfer => transfer.checking !== true)
-    readonly property var _offerOptions: ({ now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel,
-                                            progressKnown: taildrop?.progressKnown })
 
     visible: taildrop !== null && client.cli === "present"
     Layout.fillWidth: true
@@ -147,7 +145,7 @@ ColumnLayout {
             textMaxWidth: root.width * 0.5
             fileKey: _item.modelData
             row: _item.file !== null ? TaildropTransferRules.fileRow(_item.transfer, _item.file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
-            offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._ready, _item.modelData, root._offerOptions) : []
+            offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._ready, _item.modelData) : []
         }
     }
 
@@ -308,7 +306,7 @@ ColumnLayout {
         ConfirmButton {
             objectName: "taildropSend"
             kind: root._sendButton.action === "cancel" ? "danger" : "secondary"
-            subject: root._sendButton.action
+            subject: root._sendButton.action + " " + root._sendButton.cancelIds.join(" ")
             confirm: root._sendButton.confirm === true
             confirmLabel: root._sendButton.confirmLabel ?? ""
             label: root._sendButton.label

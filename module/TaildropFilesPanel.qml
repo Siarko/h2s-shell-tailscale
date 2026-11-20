@@ -21,10 +21,8 @@ Item {
     property bool ready: false
 
     readonly property var _panel: TaildropTransferRules.fileList(taildrop?.transfers ?? [], "popup")
-    // What fileOffers is asked with: the transfers past their check, the clock, the limits
+    // What fileOffers is asked with: the transfers past their check
     readonly property var _offerable: (taildrop?.transfers ?? []).filter(transfer => transfer.checking !== true)
-    readonly property var _offerOptions: ({ now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel,
-                                            progressKnown: taildrop?.progressKnown })
     readonly property var _byId: {
         const map = {};
         for (const transfer of taildrop?.transfers ?? [])
@@ -90,7 +88,9 @@ Item {
                                 objectName: modelData === "cancel" ? "taildropPanelCancel" : "taildropPanelClear"
                                 size: "xs"
                                 kind: modelData === "cancel" ? "danger" : "secondary"
-                                subject: _item.modelData
+                                // What a confirming click acts on: a send started between the
+                                // two clicks drops the question
+                                subject: (offer?.ids ?? []).join(" ")
                                 confirm: offer?.confirm === true
                                 confirmLabel: offer?.confirmLabel ?? ""
                                 label: offer?.label ?? ""
@@ -112,7 +112,7 @@ Item {
                         textMaxWidth: root.width * 0.5
                         fileKey: _item.file !== null ? _item.modelData : ""
                         row: _item.file !== null ? TaildropTransferRules.fileRow(_item.transfer, _item.file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
-                        offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._offerable, _item.modelData, root._offerOptions) : []
+                        offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._offerable, _item.modelData) : []
                     }
                 }
             }
