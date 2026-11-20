@@ -641,7 +641,27 @@ TestCase {
         const stopped = ask(cancelled, 9000, "stay", stalled);
         same([stopped.summary, stopped.body, stopped.state, stopped.actions, stopped.announce], ["Sending 3 files to laptop", "Cancelled", "cancelled", [], false],
              "Cancel: cancelled, said in the body, nothing announced");
-        same(ask(Object.assign(cancelled, { message: "Stopped: disconnected" }), 9000, "stay", first).body, "Stopped: disconnected", "… a stop says why");
+        const stoppedBy = ask(Object.assign({}, cancelled, { message: "Stopped: disconnected" }), 9000, "stay", first);
+        same([stoppedBy.body, stoppedBy.state, stoppedBy.announce], ["Stopped: disconnected", "cancelled", true], "a stop not by Cancel: says why, announced");
+        same(ask(Object.assign({}, cancelled, { message: "Stopped" }), 9000, "stay", stoppedBy).announce, false, "… once");
+
+        // Announced once per file that stalls: not again when it stalls again, when its
+        // progress could not be read for a while, or when Skip leaves another stalled file
+        const restalled = ask(sending(), stallAt + 5 * minute, "stay", again);
+        same([restalled.stallKey, restalled.announce, restalled.stalled], ["t1/0", false, ["t1/0"]], "the same file stalls again after moving: not announced again");
+        const unknown = ask(sending(), stallAt + 60000, "stay", stalled, { progressKnown: false });
+        same([unknown.stallKey, unknown.announce, unknown.stalled], ["", false, ["t1/0"]], "progress unknown for a while: no stall, nothing forgotten");
+        same(ask(sending(), stallAt + 2 * minute, "stay", unknown).announce, false, "… readable again: not announced again");
+        const both = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started }), file("b.jpg", "running", { progressAt: started, extraSlot: false }),
+                                           file("c.jpg", "queued")], { startedAt: started });
+        const bothStalled = ask(both, rules.stallMs + minute, "stay", first);
+        same([bothStalled.stallKey, bothStalled.stalled, bothStalled.announce], ["t1/0", ["t1/0", "t1/1"], true], "two files stall: the first's actions, both remembered, announced once");
+        const skipA = send("t1", "laptop", [file("a.jpg", "skipped"), file("b.jpg", "running", { progressAt: started }), file("c.jpg", "queued")], { startedAt: started });
+        const afterSkipA = ask(skipA, rules.stallMs + minute + 1000, "stay", bothStalled);
+        same([afterSkipA.stallKey, afterSkipA.body.startsWith("b.jpg: No progress"), afterSkipA.announce], ["t1/1", true, false],
+             "Skip on the first: the other stalled one shown, nothing announced");
+        const laterB = send("t1", "laptop", [file("a.jpg", "skipped"), file("b.jpg", "running", { progressAt: at(stallAt) }), file("c.jpg", "queued")], { startedAt: started });
+        same(ask(laterB, stallAt + rules.stallMs + 1000, "stay", afterSkip).announce, true, "a file that had not stalled before stalls: announced");
         same(ask(null, 9000, "stay").wanted, false, "no transfer: none");
         same(ask(send("t1", "<b>lap</b>\u202e", [file("a\u202e.jpg", "running")], { startedAt: started }), 4000, "stay").body, "a\ufffd.jpg",
              "names as plain, safe text");

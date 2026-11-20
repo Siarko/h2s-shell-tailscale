@@ -734,7 +734,7 @@ Singleton {
     }
 
     // A transfer's progress notification → { wanted, summary, body, progress, state, actions,
-    // toast, announce, stallKey }:
+    // toast, announce, stallKey, stalled }:
     //   wanted     the transfer runs and started at least notifyAfterMs ago, or it has a
     //              notification already (`previous`, this rule's last answer for it: its end is
     //              shown there too); a transfer that ends sooner makes none
@@ -748,15 +748,18 @@ Singleton {
     //   actions    on the first stalled file, fileOffers' Skip and "Send now" / "Fetch now":
     //              [{ action, label, key }] (the file's key); else []
     //   toast      "whileRunning" for the mode "stay", "brief" for "brief"
-    //   announce   a change of status the user should see: a file stalls (another file than
-    //              the one stalled before), the transfer is done or failed. Never on the first
-    //              answer (the first toast is the start itself), a file moving again, a Skip or
-    //              a Cancel
-    //   stallKey   the stalled file's key, "" none (what the next call compares with)
+    //   announce   a change of status the user should see: a file of the transfer stalls for
+    //              the first time, the transfer is done or failed, or something other than the
+    //              user's Cancel stopped it (a message such as "Stopped: disconnected"). Never on
+    //              the first answer (the first toast is the start itself), a file moving again
+    //              or stalling again, a Skip or a Cancel
+    //   stallKey   the first stalled file's key (the one its actions are for), "" none
+    //   stalled    the keys of every file that has stalled since the notification was made
+    //              (what the next call compares with: one in it is not announced again)
     // `options` { previous, transfers (all of them, for fileOffers), stallMs, maxParallel,
     // progressKnown, notifyAfterMs }. A transfer: also `startedAt` (ms).
     function notification(transfer, now, mode, options) {
-        const none = { wanted: false, summary: "", body: "", progress: -1, state: "running", actions: [], toast: "brief", announce: false, stallKey: "" };
+        const none = { wanted: false, summary: "", body: "", progress: -1, state: "running", actions: [], toast: "brief", announce: false, stallKey: "", stalled: [] };
         if (!_isObject(transfer))
             return none;
         const previous = _isObject(options?.previous) ? options.previous : null;
@@ -778,6 +781,7 @@ Singleton {
         let body = "";
         let actions = [];
         let stallKey = "";
+        const stalledNow = [];
         let progress = known && total.fraction >= 0 ? Math.floor(100 * total.fraction) : -1;
         if (state === "running") {
             const ready = _list(options?.transfers).filter(item => item.checking !== true);
@@ -785,11 +789,13 @@ Singleton {
                 const minutes = stalledFor(files[i], now, options?.stallMs, known);
                 if (minutes <= 0)
                     continue;
+                stalledNow.push(fileKey(transfer.id, i));
+                if (stallKey !== "")
+                    continue;
                 stallKey = fileKey(transfer.id, i);
                 body = TaildropRules.displayName(files[i].name) + ": No progress for " + minutes + " min";
                 const list = ready.some(item => item.id === transfer.id) ? ready : ready.concat([transfer]);
                 actions = fileOffers(list, stallKey, Object.assign({}, options, { now: now })).map(offer => ({ action: offer.action, label: offer.label, key: stallKey }));
-                break;
             }
             if (stallKey === "") {
                 const current = files.find(file => isActive(file.state)) ?? files.find(file => file.state === "queued") ?? null;
@@ -805,11 +811,14 @@ Singleton {
         } else {
             body = transferText(transfer);
         }
+        const before = Array.isArray(previous?.stalled) ? previous.stalled.map(key => String(key)) : [];
+        const stalled = before.concat(stalledNow.filter(key => !before.includes(key)));
+        const stopped = state === "cancelled" && String(transfer.message ?? "") !== "";
         const announce = previous !== null && previous.wanted === true
-            && ((stallKey !== "" && stallKey !== String(previous.stallKey ?? ""))
-                || ((state === "done" || state === "failed") && previous.state === "running"));
+            && (stalled.length > before.length
+                || ((state === "done" || state === "failed" || stopped) && previous.state === "running"));
         return { wanted: true, summary: summary, body: body, progress: progress, state: state, actions: actions,
-                 toast: notificationToast(mode), announce: announce, stallKey: stallKey };
+                 toast: notificationToast(mode), announce: announce, stallKey: stallKey, stalled: stalled };
     }
 
     // ---- Saving one file ----

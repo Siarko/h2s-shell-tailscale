@@ -41,8 +41,10 @@ import qs.api
 //
 // PROGRESS NOTIFICATIONS (module API 1.33) — a transfer still running notifyAfterMs after it
 // started gets one, its handle kept here (`_notes`), updated when what
-// TaildropTransferRules.notification says changes, ended with the transfer, closed when the
-// transfer leaves the list and all at once when the client stops. How it shows is the setting
+// TaildropTransferRules.notification says changes and ended with the transfer (a stop of the
+// client ends it "Stopped"). An ended one stays in the notification list after the transfer
+// is cleared; all are closed when the client is destroyed (the module turned off, where the
+// shell closes them too). How it shows is the setting
 // mod.tailscale.taildropNotifications, read when the handle is made. Its Skip and "Send now" /
 // "Fetch now" call what the page's buttons call; dismissing it leaves the transfer going.
 QtObject {
@@ -189,6 +191,9 @@ QtObject {
     property var _notes: ({})
     // The client is being destroyed: no notification is made or updated any more
     property bool _ending: false
+    // Handles of ended transfers gone from the list: left in the notification list, closed
+    // with the client (the newest maxEndedKept * 2 kept; the shell closes the rest at module stop)
+    property var _endedHandles: []
     property int _transferSerial: 0
     property int _fileToken: 0
     // The runner's handle per running file ({ <file key>: { token, handle } }; not shown)
@@ -692,10 +697,11 @@ QtObject {
     onNowChanged: _notifyTransfers()
 
     // Each transfer's notification brought up to what the rule says now: made when it first
-    // says so, updated only when its content changes (or a status change is announced),
-    // closed once the transfer is gone from the list
+    // says so (only while the client runs), updated only when its content changes (or a status
+    // change is announced). A transfer gone from the list: its handle let go, left open when
+    // the transfer had ended (its result stays in the notification list), closed otherwise
     function _notifyTransfers() {
-        if (!running || _ending)
+        if (_ending)
             return;
         const at = Date.now();
         const notes = Object.assign({}, _notes);
@@ -703,7 +709,11 @@ QtObject {
         let nextDue = 0;
         for (const id of Object.keys(notes)) {
             if (_transfer(id) === null) {
-                notes[id].handle?.close();
+                const handle = notes[id].handle;
+                if (handle !== null && notes[id].last?.state === "running")
+                    handle.close();
+                else if (handle !== null)
+                    _endedHandles = _endedHandles.concat([handle]).slice(-2 * TaildropTransferRules.maxEndedKept);
                 delete notes[id];
                 changed = true;
             }
@@ -716,13 +726,15 @@ QtObject {
                 previous: note?.last ?? null, transfers: transfers, stallMs: stallMs, maxParallel: maxParallel,
                 progressKnown: progressKnown, notifyAfterMs: notifyAfterMs });
             if (!answer.wanted) {
-                if (_running(transfer)) {
+                if (running && _running(transfer)) {
                     const due = Number(transfer.startedAt ?? at) + notifyAfterMs;
                     nextDue = nextDue === 0 ? due : Math.min(nextDue, due);
                 }
                 continue;
             }
             if (note === null) {
+                if (!running)
+                    continue;
                 notes[transfer.id] = _showNote(transfer.id, answer);
                 changed = true;
             } else if (note.handle !== null && (answer.announce || _noteContent(answer) !== _noteContent(note.last))) {
@@ -793,7 +805,10 @@ QtObject {
     function _closeNotes() {
         for (const id of Object.keys(_notes))
             _notes[id].handle?.close();
+        for (const handle of _endedHandles)
+            handle.close();
         _notes = {};
+        _endedHandles = [];
         _noteTimer.stop();
     }
 
@@ -1124,7 +1139,7 @@ QtObject {
             _listAgain = false;
             _autoPending = false;
             _autoStartChecked = false;
-            _closeNotes();
+            // The transfers end "Stopped": their notifications say so (_notifyTransfers)
             _stopSends("Stopped");
             _stopTransfers("save", "Stopped");
             _outgoing = [];

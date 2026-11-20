@@ -1189,11 +1189,12 @@ TestCase {
                    "an update only when what it shows changes: " + records.map(noteContent).join(" | "));
             assert(records.length <= 4, "… a few records for the whole send: " + records.length);
             const id = sends(noteStay)[0].id;
+            const before = records.length;
             drop(noteStay).dismissTransfer(id, "page");
             drop(noteStay).dismissTransfer(id, "popup");
-        });
-        then(noteStay, "closed with the transfer", () => noteRecords(noteStay).some(record => record.kind === "close"), () => {
-            same(Object.keys(drop(noteStay)._notes), [], "the transfer gone: its handle closed and let go");
+            same(drop(noteStay).transfers, [], "the transfer cleared");
+            assertEqual(noteRecords(noteStay).length, before, "… its ended notification left in the notification list, not closed");
+            same([Object.keys(drop(noteStay)._notes), drop(noteStay)._endedHandles.length], [[], 1], "… let go by the transfer, kept to close with the client");
         });
 
         // "Briefly": a brief toast; the stall announced with Skip and "Send now"; Skip pressed in
@@ -1244,20 +1245,30 @@ TestCase {
             assertEqual(drop(noteGone)._notes[sends(noteGone)[0].id]?.dismissed, true, "… none made again");
         });
 
-        // The client stopping (the module turned off) closes its notifications
+        // The client stopping (the daemon gone) ends its notifications "Stopped", announced;
+        // the client destroyed (the module turned off) closes them
         const noteStop = scenario("note-stop", { env: Object.assign({ TS_FAKE_SEND_DELAY: "3" }, operator), setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/note-stop.bin\""] });
         noteStop.noteName = "note-stop.bin";
         then(noteStop, "devices read", () => busReady(noteStop) && noteStop.client.canChange && drop(noteStop).targets.length > 0, () => {
             drop(noteStop).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [noteStop.dir + "/files/note-stop.bin"], origin: "page" });
         });
         then(noteStop, "shown", () => noteRecords(noteStop).length > 0, () => {
+            const before = noteRecords(noteStop)[noteRecords(noteStop).length - 1].announce;
             noteStop.client.running = false;
             const records = noteRecords(noteStop);
-            assertEqual(records[records.length - 1].kind, "close", "stopped: its notification closed");
-            same(Object.keys(drop(noteStop)._notes), [], "… none kept");
+            const last = records[records.length - 1];
+            same([last.kind, last.state, last.body, last.announce], ["update", "cancelled", "Stopped", before + 1], "stopped: its notification ends \"Stopped\", announced");
+            assert(!records.some(record => record.kind === "close"), "… not closed");
             assertEqual(stateOf(sends(noteStop)[0]), "cancelled", "… and the send stopped");
         });
         noSendsLeft(noteStop);
+        then(noteStop, "destroyed", () => true, () => {
+            noteStop.client.destroy();
+        });
+        then(noteStop, "closed with the client", () => noteRecords(noteStop).some(record => record.kind === "close"), () => {
+            assertEqual(noteRecords(noteStop)[noteRecords(noteStop).length - 1].kind, "close", "the client destroyed: its notification closed");
+            noteStop.client = null;
+        });
         _clock.start();
     }
 }
