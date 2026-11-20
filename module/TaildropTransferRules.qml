@@ -949,8 +949,8 @@ Singleton {
     // success, no parts; else "Sent 4/5 ·" with the parts that are not done ("✕ 1"). While
     // files go, `done` is one of the parts too.
     // `waiting`: the client's waiting list ([{ name }]), null while it is unknown (not the
-    // operator). A file of a save the page shows counts in its save's status, never also as
-    // in the inbox. The list unknown while the event stream says files wait
+    // operator). A file of a save the page shows that is still in the inbox counts once:
+    // queued, saving, stalled or failed in that status; cancelled or left as in the inbox. The list unknown while the event stream says files wait
     // (`options.busWaiting`): an inbox part without a count ("Files in Tailscale's inbox").
     // Taildrop off on this computer (`offState`, TaildropRules.offState: canSend false): one
     // muted pill "⏻ Off · 2 in inbox" (offState.summary) in place of both.
@@ -971,6 +971,11 @@ Singleton {
         };
         const sends = tally();
         const receives = tally();
+        // The inbox holds one file per name. A save's file still in it under its name: queued,
+        // being saved or failed — counted in that status, its inbox entry not counted again;
+        // cancelled or left there — waiting again, counted as in the inbox (its entry). A saved
+        // file left the inbox: an entry of its name is a new arrival
+        const waitingNames = Array.isArray(waiting) ? waiting.filter(item => _isObject(item)).map(item => String(item.name ?? "")) : [];
         const saveNames = [];
         for (const transfer of shown) {
             const save = transfer.kind === "save";
@@ -978,10 +983,13 @@ Singleton {
             for (const file of _files(transfer)) {
                 if (!_isObject(file))
                     continue;
-                if (save)
-                    saveNames.push(String(file.name ?? ""));
-                add(save ? receives : sends, transfer.checking === true && !isEnded(file.state) ? "queued" : fileStatus(file, transfer, options?.now, options?.stallMs, known),
-                    stalledFor(file, options?.now, options?.stallMs, known), TaildropRules.displayName(file.reason ?? ""));
+                const status = transfer.checking === true && !isEnded(file.state) ? "queued" : fileStatus(file, transfer, options?.now, options?.stallMs, known);
+                const name = String(file.name ?? "");
+                if (save && ["queued", "saving", "stalled", "failed"].includes(status))
+                    saveNames.push(name);
+                else if (save && (status === "cancelled" || status === "inbox") && waitingNames.includes(name))
+                    continue;
+                add(save ? receives : sends, status, stalledFor(file, options?.now, options?.stallMs, known), TaildropRules.displayName(file.reason ?? ""));
             }
         }
         for (const item of Array.isArray(incoming) ? incoming : [])
@@ -1119,7 +1127,10 @@ Singleton {
             if (stallKey === "") {
                 // Its place among the files that go (those the check refused are not counted)
                 const counted = transfer.checking === true ? files : good;
-                const current = counted.find(file => isActive(file.state)) ?? counted.find(file => file.state === "queued") ?? null;
+                // The file running; with several (one started at once), the latest started
+                const active = counted.filter(file => isActive(file.state));
+                const latest = active.reduce((best, file) => best === null || _number(file.runStartedAt, 0) > _number(best.runStartedAt, 0) ? file : best, null);
+                const current = latest ?? counted.find(file => file.state === "queued") ?? null;
                 const place = counted.indexOf(current) + 1;
                 body = current === null ? "" : TaildropRules.displayName(current.name) + (counted.length > 1 ? " · " + place + " of " + counted.length : "");
             }

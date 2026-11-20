@@ -290,6 +290,16 @@ TestCase {
              "only files in the inbox: the receiving pill");
         same(pillsOf([save("s1", [file("w1", "skipped")], { pageCleared: true })], [], [{ name: "w1" }]).pills[0].parts.map(part => part.tip), ["1 in Tailscale's inbox"],
              "a cancelled save cleared from the page: its file back in the inbox count");
+        same(brief(pillsOf([save("s1", [file("photo.jpg", "saved")])], [], [{ name: "photo.jpg" }])),
+             [["receive", "Receiving 1/2", "normal", ["1 muted 1 in Tailscale's inbox", "1 success 1 done"]]],
+             "a new file of a saved file's name: waiting, counted (the saved one left the inbox)");
+        same(brief(pillsOf([save("s1", [file("w1", "saved"), file("w2", "skipped"), file("w3", "left")])], [], [{ name: "w2" }, { name: "w3" }])),
+             [["receive", "Receiving 1/3", "normal", ["2 muted 2 in Tailscale's inbox", "1 success 1 done"]]],
+             "a cancelled or left file still in the inbox: in the inbox, once");
+        same(brief(pillsOf([save("s1", [file("w1", "skipped")])], [], [])), [["receive", "Saved 0/1 ·", "normal", ["1 muted 1 cancelled"]]],
+             "… no longer in the inbox: cancelled");
+        same(brief(pillsOf([save("s1", [file("w1", "failed", { reason: "Disk full" }), file("w2", "queued")])], [], [{ name: "w1" }, { name: "w2" }])),
+             [["receive", "Receiving 0/2", "normal", ["1 muted 1 queued", "1 danger 1 failed · Disk full"]]], "queued and failed files: in their status, not again in the inbox");
         same(pillsOf([], [], []), { pills: [], none: "No transfers" }, "nothing: no pill, \"No transfers\"");
         same(pillsOf(null, null, null), { pills: [], none: "No transfers" }, "nothing read: the same");
         same(brief(pillsOf([], [], null, null, { busWaiting: true })), [["receive", "Receiving", "normal", [" muted Files in Tailscale's inbox"]]],
@@ -753,6 +763,11 @@ TestCase {
              "at 3 s: the device and the count, the current file and its place, the share of bytes, no announce (the toast itself is the start)");
         const second = send("t1", "laptop", [file("a.jpg", "sent"), file("b.jpg", "running", { progressAt: at(2500) }), file("c.jpg", "queued")], { startedAt: started });
         same(ask(second, 4000, "stay").body, "b.jpg · 2 of 3", "the second file under way: \"2 of 3\"");
+        const forcedLater = send("t1", "laptop", [file("a.jpg", "running", { runStartedAt: at(100), progressAt: at(2500) }), file("b.jpg", "queued"),
+                                                  file("c.jpg", "running", { runStartedAt: at(2000), progressAt: at(2500), forced: true })], { startedAt: started });
+        same(ask(forcedLater, 4000, "stay").body, "c.jpg · 3 of 3", "two running (one started at once): the latest started");
+        same(ask(Object.assign({}, forcedLater, { files: [file("a.jpg", "sent"), file("b.jpg", "queued"), forcedLater.files[2]] }), 4000, "stay").body, "c.jpg · 3 of 3",
+             "… the running one, not a queued one before it");
         const refusedFirst = send("t1", "laptop", [file("a.jpg", "failed", { problem: "Link", reason: "Link" }), file("b.jpg", "running", { progressAt: at(2500) }),
                                                    file("c.jpg", "queued")], { startedAt: started });
         same(ask(refusedFirst, 4000, "stay").body, "b.jpg · 1 of 2", "… a file the check refused is not counted");
