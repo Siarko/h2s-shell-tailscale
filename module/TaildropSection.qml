@@ -238,7 +238,7 @@ ColumnLayout {
                 SmallButton {
                     objectName: "taildropChooseFiles"
                     label: "Choose files…"
-                    onClicked: root.taildrop.chooseFor("")
+                    onClicked: root.taildrop.chooseFiles()
                 }
                 InputField {
                     id: _pathField

@@ -326,11 +326,8 @@ QtObject {
         targetIds = TaildropTransferRules.toggleTarget(targets, targetIds, deviceId);
     }
 
-    // The page's "Choose files…", and a device row's "Send file…" there (that device the only
-    // one chosen): the files chosen join the list
-    function chooseFor(deviceId) {
-        if (deviceId !== undefined && deviceId !== null && String(deviceId) !== "")
-            targetIds = [String(deviceId)];
+    // The page's "Choose files…": the files chosen join the list
+    function chooseFiles() {
         return _choose({ mode: "openMany", title: "Files to send" }, result => {
             const paths = TaildropRules.chosenPaths(result);
             if (paths.length > 0)

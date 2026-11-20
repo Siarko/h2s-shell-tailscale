@@ -22,7 +22,8 @@ import "liveSuites.js" as LiveSuites
 // after the rename still "Saved"; the unlimited runs ending with the shell — and the
 // bar popup's send: the shell's chooser (answered through the test kit:
 // closed, locked, one file, two), the row under the device, Send, the progress bar from the
-// bus, sent, cancelled, failed, never the settings window; the received-files folder through
+// bus, sent, cancelled, failed, never the settings window, and the page's device row without
+// "Send file…"; the received-files folder through
 // the chooser — and the transfers' progress notifications (the test kit's records): none for a
 // short send, one for a long one, updated only on a change, "stay" and "brief", the stall
 // announced, Skip pressed in it, dismissed, closed with the transfer and at the client's stop.
@@ -76,6 +77,11 @@ TestCase {
     }
     property Component _sectionComponent: Component {
         TaildropSection {
+            width: 480
+        }
+    }
+    property Component _deviceRowComponent: Component {
+        DeviceRow {
             width: 480
         }
     }
@@ -276,6 +282,14 @@ TestCase {
     }
     function sendRowOf(s, deviceId) {
         return findAll(popupOf(s), "tailscalePopupSendRow").find(row => row.deviceId === deviceId) ?? null;
+    }
+    // Whether a shown control under `item` carries `label`
+    function labelled(item, label) {
+        if (!item)
+            return false;
+        if (item.label === label && shown(item))
+            return true;
+        return (item.children ?? []).some(child => labelled(child, label));
     }
     function inRow(row, name) {
         return findAll(row, name)[0] ?? null;
@@ -1026,6 +1040,11 @@ TestCase {
             pop.calls = chooserCalls().length;
             const button = inRow(deviceRowOf(pop, peer), "tailscalePopupSend");
             assert(shown(button), "the device's \"Send file…\" offered");
+            // The page's row of the same device: no "Send file…" (the page sends from its section)
+            const pageRow = _deviceRowComponent.createObject(null, { client: pop.client, device: pop.client.devices.find(device => device.id === peer) ?? null });
+            assert(pageRow.device !== null && shown(inRow(pageRow, "tailscalePing")), "the page's row of the device, built");
+            assert(!labelled(pageRow, "Send file…"), "… without \"Send file…\"");
+            pageRow.destroy();
             button.clicked();
             const calls = chooserCalls();
             assertEqual(calls.length, pop.calls + 1, "\"Send file…\": the shell's chooser asked once");

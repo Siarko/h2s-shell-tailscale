@@ -21,7 +21,7 @@ Needs h2s-shell with module API 1.33.
 - Accounts: show, switch, add, remove, nickname.
 - This device: rename, addresses, MagicDNS name, home relay, key expiry.
 - Key expiry warning from 14 days, on the entry's status line within 7 days.
-- Devices list with ping, traffic, "Send file…" and "Copy ssh command".
+- Devices list with ping, traffic and "Copy ssh command".
 - Sharing: exit node and subnet route offers with their approval state.
 - IP forwarding check with the NixOS lines to fix it.
 - Web interface, app connector, source NAT, stateful filtering, peer relay, posture reports.
@@ -89,6 +89,7 @@ Needs h2s-shell with module API 1.33.
 
 ### Removed
 
+- The page's device rows have no "Send file…": the page sends from its Taildrop section (files, devices, Send). The bar popup keeps its "Send file…" under each device.
 - The test seams `H2S_TAILSCALE_TOOLS`, `H2S_TAILSCALE_FORWARDING_DIR`, `H2S_TAILSCALE_DOWNLOAD_DIR`, `H2S_TAILSCALE_CERT_DIR`. Tests use the shell's module test mode; the stand-ins are in `module/tests/stand-in`.
 
 ### Fixed

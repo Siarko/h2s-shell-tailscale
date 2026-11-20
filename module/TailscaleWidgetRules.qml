@@ -133,7 +133,7 @@ Singleton {
     }
 
     // Whether "Send file…" is offered for a device: Taildrop sends only as the operator, while
-    // connected, to a device that can receive (the page's device rows and the popup's)
+    // connected, to a device that can receive (the popup's device rows)
     function canSendTo(device, phase, isOperator) {
         return device?.canReceiveFiles === true && phase === "running" && isOperator === true;
     }
