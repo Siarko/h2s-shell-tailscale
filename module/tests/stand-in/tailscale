@@ -1664,7 +1664,9 @@ case $command in
                         echo "500 Internal Server Error: stand-in: the peer went away" >&2
                         exit 1
                     fi
-                    cp -- "$file" "$STATE_DIR/sent/$name"
+                    # Copied aside, then renamed: two sends of one name (to two devices) run
+                    # side by side, and a plain cp of both into sent/ can fail with "File exists"
+                    cp -- "$file" "$STATE_DIR/sent/.$name.$$" && mv -f -- "$STATE_DIR/sent/.$name.$$" "$STATE_DIR/sent/$name" || exit 1
                     outgoing "$size" true true
                 done ;;
             get)

@@ -239,6 +239,22 @@ status=$?
 check "… released: goes on and finishes" test "$status" = 0 -a -f "$TS_FAKE_STATE_DIR/sent/a"
 check "… its last line finished and succeeded" grep -q '"Name":"a",.*"Finished":true,"Succeeded":true' "$work/bus-stall"
 rm -f "$TS_FAKE_STATE_DIR/send-release" "$TS_FAKE_STATE_DIR/sent/a"
+# One file to many devices at once, again and again (the module sends a file to several
+# devices side by side): every copy arrives, none fails on another's ("File exists")
+head -c 2000000 /dev/zero > "$work/big"
+side_by_side_failed=0
+for round in $(seq 200); do
+    rm -rf "$TS_FAKE_STATE_DIR/sent"
+    pids=()
+    for peer in $(seq 16); do
+        env TS_FAKE_OPERATOR=1 "$TS" file cp -- "$work/big" "100.64.0.$peer:" > /dev/null 2>> "$work/err-side" &
+        pids+=($!)
+    done
+    for pid in "${pids[@]}"; do wait "$pid" || side_by_side_failed=$((side_by_side_failed + 1)); done
+done
+check "one file to 16 devices at once, 200 times: every send ok ($side_by_side_failed failed)" test "$side_by_side_failed" = 0
+check "… the file arrived whole, nothing left aside in sent/" test "$(ls -A "$TS_FAKE_STATE_DIR/sent")" = big -a "$(wc -c < "$TS_FAKE_STATE_DIR/sent/big")" = 2000000
+rm -rf "$TS_FAKE_STATE_DIR/sent" "$work/big"
 : > "$work/bus-stall"
 env TS_FAKE_OPERATOR=1 TS_FAKE_SEND_STALL=a TS_FAKE_BUS_FILE="$work/bus-stall" "$TS" file cp -- "$work/a" 100.64.0.4: > /dev/null 2>&1 &
 stalled=$!
