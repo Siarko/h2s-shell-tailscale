@@ -86,13 +86,13 @@ stand-ins and nothing reaches a real pkexec. This lets tests drive the stand-in 
 
 | Function | Effect |
 |---|---|
-| `taildrop` | JSON: targets, the newest send's state (`sendState`: `checking`, `sending`, `done`, `failed`, `cancelled`; `failed` too when the last request was refused) and its files' states, `transfers` (each with `id`, `kind` `send` or `save`, `state` `checking`, `running`, `done`, `failed` or `cancelled`, its files' states, `stalled`: how many have had no progress for 2 minutes), waiting count (`-1` if unknown), saves (`saved`: each file's outcome, `saved`, `left` or `failed`), operator, folder, conflict policy, auto-save, `enabled` (Taildrop on this computer) |
+| `taildrop` | JSON: counts of targets, available targets and chosen files, `targetSet` (a device picked), the newest send's state (`sendState`: `checking`, `sending`, `done`, `failed`, `cancelled`; `failed` too when the last request was refused) and its files' states, `transfers` (each with `id`, `kind` `send` or `save`, `state` `checking`, `running`, `done`, `failed` or `cancelled`, its files' states, `stalled`: how many have had no progress for 2 minutes), waiting count (`-1` if unknown), `busWaiting` (the event stream says files wait), `incoming` (files still coming in), saves (`saved`: each file's outcome, `saved`, `left` or `failed`), `saveError`, operator, `canSave`, `folderSet`, conflict policy, auto-save, `notices` (arrival notifications made), `enabled` (Taildrop on this computer) |
 | `sendFile <device id> <absolute path>` | send one file to a device by its stable id (operator); queued behind a send to the same device; refused while Taildrop is off ("Taildrop is off") |
 | `cancelSend` | stop every running send |
 | `cancelTransfer <transfer id>` | stop one transfer, a send or a save (its id from `taildrop`); a save's files not saved stay waiting |
-| `skipFile <transfer id> <index>` | A file's "×", without asking (its index in that transfer's files): stop that file, the next goes on; a stopped save stays waiting |
+| `skipFile <transfer id> <index>` | a file's "×", without asking (its index in that transfer's files): stop that file, the next goes on; a stopped save stays waiting |
 | `nowFile <transfer id> <index>` | "Send now" or "Fetch now" on a queued file: it starts at once beside what runs, past the one-at-a-time and the limit of 4; nothing happens while a file of the same name goes to that device, or when the file is not queued |
-| `saveReceived` | save waiting files (operator); files a running save does not hold yet join it |
+| `saveReceived` | "Save": save waiting files into the folder from the settings (operator); files a running save does not hold yet join it. "Save in…" is not offered here: it needs the folder chooser |
 
 A file's state is one of `queued`, `starting`, `running`, `sent`, `saved`, `left`, `failed`,
 `skipped` or `cancelled`.

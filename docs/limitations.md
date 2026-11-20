@@ -24,6 +24,7 @@ Also not offered: Funnel over TCP, `--relay-server-static-endpoints`, `--remote-
 - A user who is not the operator sees that files wait, not how many.
 - Taildrop addresses the target device by its IPv4 address.
 - Saving received files needs `curl`.
+- Taildrop off on this computer is the module's own: Tailscale still accepts files sent here and keeps them in its inbox. Tailscale offers no pref or flag to refuse them; who may send files is the tailnet's admin's choice.
 - "Another VPN is also on" and the card's note count a VPN whose traffic the shell does not know (a plugin VPN still activating) as one that may take all traffic.
 - The shell's blocking of traffic outside a VPN does not let Tailscale through. The VPN card says so.
 - The widget has no tooltip and no middle-click action.

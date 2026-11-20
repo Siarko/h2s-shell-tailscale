@@ -14,7 +14,7 @@ It works through the `tailscale` CLI and the daemon's local API.
 - Turn on accepted routes, Tailscale DNS and shields up.
 - Offer this computer as an exit node or subnet router.
 - Run Tailscale's SSH server; share this computer's settings in the tailnet.
-- Send and receive files with Taildrop.
+- Send and receive files with Taildrop, or turn it off on this computer.
 - Share local ports with serve and Funnel.
 - Get an HTTPS certificate for this device.
 - See tailnet lock status.
@@ -81,7 +81,7 @@ Details are in [docs/privileges.md](docs/privileges.md).
 |---|---|
 | [features.md](docs/features.md) | what each part does |
 | [privileges.md](docs/privileges.md) | what runs as you, what runs as root, the operator |
-| [settings.md](docs/settings.md) | the setting, widget options, stored data, facts |
+| [settings.md](docs/settings.md) | the settings, widget options, stored data, facts |
 | [ipc.md](docs/ipc.md) | the `tailscale` IPC target |
 | [architecture.md](docs/architecture.md) | file map, how state is read, programs, module test mode |
 | [limitations.md](docs/limitations.md) | what is not offered and why, known gaps |

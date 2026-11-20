@@ -15,19 +15,23 @@ The rules hold every decision, so the suites test them with plain objects.
 ## Views
 
 The views are built from the shell's public elements (`qs.api`: `SmallButton`, `InputField`,
-`Dropdown`, `Pill`, `Checkbox`, `ToggleSwitch`, `PrivilegedMark`, `Notice`, the settings blocks, the bar's base types).
+`Dropdown`, `Pill`, `Checkbox`, `ToggleSwitch`, `PrivilegedMark`, `Notice`, `HoverTip`, the settings blocks, the bar's base types).
+Taildrop's part of the page uses three of module API 1.34: a `SectionTitle` with its switch at
+the right end of the title's line, `SettingsRow`s with their controls at the right end, and
+the `SidePanel` that "Files…" opens over the page (`TaildropPanel.qml` inside it).
 On them the module picks a meaning (`kind`, `size`), never a colour or a size in pixels. A
 button that asks first is a `ConfirmButton` (`ConfirmButton.qml`: the public button with
 `confirm`), which takes its question back when it hides and when what it acts on, its
-`subject`, changes. "Remove", "Log out" and "Stop all" are `danger`; "Funnel on" is
+`subject`, changes. "Remove", "Log out", "Stop all" and Taildrop's "×" (which asks "Cancel?") are `danger`; "Funnel on" is
 `warning` (it goes on, but makes the share public). A warning line is a `Notice`, except
 three that stand in one line: the "Public" mark on a share, the problem on a network's card
 and the note in the popup's send row, each cut to one line. `PrivilegedMark` decides by itself whether it shows: a view that wants no
 lock somewhere gives it an empty `need`, never its own `visible`.
 
 What no public element fits is the module's own, from QtQuick items on `Api.theme`'s tokens:
-the copy chips (`CopyChips.qml`), the device rows, the exit node list's rows, the bar
-widget's glyph, mark and badge.
+the copy chips (`CopyChips.qml`), the device rows, the popup's device capsules, Taildrop's
+file capsules (`TaildropFileCard.qml`) and the rules between its groups, the exit node list's
+rows, the bar widget's glyph, mark and badge.
 
 No view imports the shell's own elements (`qs.components`), so the module's status lists no
 deprecations. The preset pane's pills (`TailscaleWidgetSettings.qml`) are public pills with
@@ -37,7 +41,7 @@ deprecations. The preset pane's pills (`TailscaleWidgetSettings.qml`) are public
 
 ```
 module/
-  module.json                  manifest: main, widget, two VPN anchors, four network card anchors, two network popup row anchors, page, setting, facts, programs, tests
+  module.json                  manifest: main, widget, two VPN anchors, four network card anchors, two network popup row anchors, page, settings, facts, programs, tests
   qmldir                       types and singletons
   Main.qml                     created by the shell's module host: client, VPN provider, IPC, facts
   TailscaleRules.qml           state, entry, devices, exit nodes, event bus, errors, commands
@@ -52,7 +56,7 @@ module/
   SharingSection.qml           exit node and route offers, forwarding, shared settings, More
   SshSection.qml               SSH server
   Taildrop{Rules,Client,Section}.qml     Taildrop
-  TaildropPanel.qml            the page's side panel: devices, files to send, Send, received files, the file list
+  TaildropPanel.qml            in the page's side panel: devices, files to send, Send, received files, the file list
   TaildropSendRow.qml          the popup's row under a device: files chosen, Send, its sends' line
   TaildropPopupState.qml       the popup's one line for a device's sends or the saves
   TaildropFilesPanel.qml       the popup's second panel: the file list, scrolling
@@ -198,6 +202,12 @@ module has no clock of its own.
   with that folder (each queued file carries its own `folder`, which `saveFileArgv` checks as
   the setting's); `TaildropRules.saveInChoice` tells a choice, a close and a lock apart, and an
   answer after the account changed (`_accountEpoch`) or the client stopped is dropped.
+- Taildrop off on this computer (the setting `mod.tailscale.taildrop`, `TaildropClient.enabled`)
+  is the module's own: `TaildropRules.offState` says what each view does (the page's line,
+  the panel's note, no sending, no arrival notification, no auto-save). Turning it off cancels
+  the send files not started (`TaildropTransferRules.offStop`; running ones finish) and drops
+  the files chosen; turning it on again announces once what came meanwhile and keeps those
+  files from auto-save. Tailscale itself still accepts files: no pref or flag refuses them.
 - Every command is an argv array built by `commandFor()` or a feature's rules. No shell line.
 - `tailscale up` and `tailscale login` never get flags. Settings go through `tailscale set`.
 - The exit node flag and the route flag are never sent together. Each keeps the other's half of the shared preference.
