@@ -198,6 +198,10 @@ TestCase {
         assertEqual((module.manifest.settingsPages ?? []).map(page => page.id + ":" + page.parent).join(","), "tailscale:network",
                     "its page: the settings page \"tailscale\" under Network");
         assertEqual(module.value("openLoginInBrowser"), true, "its setting: open the login in the browser (default on)");
+        assertEqual(module.value("taildropNotifications"), "stay", "its setting: transfer notifications on screen until done (the default)");
+        const notifications = (module.manifest.settings ?? []).find(entry => entry.key === "mod.tailscale.taildropNotifications");
+        assertEqual(JSON.stringify(notifications?.options ?? []), JSON.stringify(TaildropTransferRules.notificationModes),
+                    "… declared with the choices the page offers");
 
         _then("the main's client is there", () => _client() !== null && _client().cli !== "unknown", () => {
             const client = module.main.client;

@@ -1,14 +1,15 @@
 # Settings and stored data
 
-## Setting
+## Settings
 
-One global setting, declared in `module/module.json`:
+Two settings, declared in `module/module.json`; the first is global, the second per profile:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mod.tailscale.openLoginInBrowser` | bool | `true` | open Tailscale's login page in the browser; off: the link is only shown, to copy |
+| `mod.tailscale.taildropNotifications` | enum | `"stay"` | how a Taildrop transfer's progress notification shows: `"stay"` on screen until done, `"brief"` briefly, then in the notification list |
 
-It is on the module's page, next to the login link.
+The first is on the module's page, next to the login link; the second under Taildrop.
 
 ## Bar widget
 

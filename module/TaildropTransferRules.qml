@@ -8,9 +8,9 @@ import Quickshell
 // states, when a file counts as stalled, which queued files start (per-device pools, extra
 // slots, a limit across pools), what a file and a transfer offer and say, a transfer's
 // totals, what the bar popup shows of them (a device's line, the received part, whether it
-// splits into two panels, its files panel), the per-file save script, its argv and
-// its output lines. No I/O: TaildropClient.qml runs what these decide; suite
-// tests/TaildropTransferTest.qml.
+// splits into two panels, its files panel), a transfer's progress notification, the per-file
+// save script, its argv and its output lines. No I/O: TaildropClient.qml runs what these
+// decide; suite tests/TaildropTransferTest.qml.
 //
 // Nothing here stops a file because of time: a file that does not move is shown as stalled
 // and the user decides (Skip, or start the next file beside it).
@@ -708,6 +708,108 @@ Singleton {
                 });
         }
         return { keys: keys, byKey: byKey };
+    }
+
+    // ---- Progress notifications ----
+
+    // A transfer still running this long after it started gets a progress notification (the
+    // client keeps its own copy, which the live suites may shorten)
+    readonly property int notifyAfterMs: 3000
+    // The setting mod.tailscale.taildropNotifications: how the notification shows (the
+    // manifest's options, in its order; the first is the default)
+    readonly property var notificationModes: [
+        { value: "stay", label: "On screen until done" },
+        { value: "brief", label: "Briefly, then in the notification list" }
+    ]
+    readonly property string defaultNotificationMode: "stay"
+
+    // A setting's value as a mode: one of notificationModes, else the default
+    function notificationMode(value) {
+        return notificationModes.some(mode => mode.value === value) ? value : defaultNotificationMode;
+    }
+
+    // The notification's toast for a mode: "stay" keeps it on screen while the transfer runs
+    function notificationToast(mode) {
+        return notificationMode(mode) === "brief" ? "brief" : "whileRunning";
+    }
+
+    // A transfer's progress notification → { wanted, summary, body, progress, state, actions,
+    // toast, announce, stallKey }:
+    //   wanted     the transfer runs and started at least notifyAfterMs ago, or it has a
+    //              notification already (`previous`, this rule's last answer for it: its end is
+    //              shown there too); a transfer that ends sooner makes none
+    //   summary    "Sending 3 files to laptop" / "Saving 2 files"; at the end "Sent to laptop",
+    //              "Saved 2 files", "1 of 3 not sent · <reason>" ("not saved" for a save); a
+    //              cancelled one keeps its running summary
+    //   body       the current file's name (plain); a stalled file "photo.jpg: No progress for
+    //              3 min"; cancelled: why ("Cancelled", "Stopped: disconnected"); else ""
+    //   progress   the share of bytes in percent (whole), -1 while unknown; 100 when done
+    //   state      "running" | "done" | "failed" | "cancelled"
+    //   actions    on the first stalled file, fileOffers' Skip and "Send now" / "Fetch now":
+    //              [{ action, label, key }] (the file's key); else []
+    //   toast      "whileRunning" for the mode "stay", "brief" for "brief"
+    //   announce   a change of status the user should see: a file stalls (another file than
+    //              the one stalled before), the transfer is done or failed. Never on the first
+    //              answer (the first toast is the start itself), a file moving again, a Skip or
+    //              a Cancel
+    //   stallKey   the stalled file's key, "" none (what the next call compares with)
+    // `options` { previous, transfers (all of them, for fileOffers), stallMs, maxParallel,
+    // progressKnown, notifyAfterMs }. A transfer: also `startedAt` (ms).
+    function notification(transfer, now, mode, options) {
+        const none = { wanted: false, summary: "", body: "", progress: -1, state: "running", actions: [], toast: "brief", announce: false, stallKey: "" };
+        if (!_isObject(transfer))
+            return none;
+        const previous = _isObject(options?.previous) ? options.previous : null;
+        const running = transfer.checking === true || transferState(transfer) === "running";
+        const state = running ? "running" : transferState(transfer);
+        const startedAt = _number(transfer.startedAt, _number(now, 0));
+        const wanted = previous?.wanted === true || (running && _number(now, 0) - startedAt >= _number(options?.notifyAfterMs, notifyAfterMs));
+        if (!wanted)
+            return none;
+        const save = transfer.kind === "save";
+        const files = _files(transfer).filter(file => _isObject(file));
+        const good = files.filter(file => String(file.problem ?? "") === "");
+        const count = transfer.checking === true ? files.length : good.length;
+        const device = TaildropRules.displayName(transfer.targetName ?? "");
+        const runningSummary = save ? "Saving " + _filesWord(count) : "Sending " + _filesWord(count) + " to " + device;
+        const total = totals(transfer);
+        const known = progressReadable(transfer, options?.progressKnown);
+        let summary = runningSummary;
+        let body = "";
+        let actions = [];
+        let stallKey = "";
+        let progress = known && total.fraction >= 0 ? Math.floor(100 * total.fraction) : -1;
+        if (state === "running") {
+            const ready = _list(options?.transfers).filter(item => item.checking !== true);
+            for (let i = 0; i < files.length && transfer.checking !== true; i++) {
+                const minutes = stalledFor(files[i], now, options?.stallMs, known);
+                if (minutes <= 0)
+                    continue;
+                stallKey = fileKey(transfer.id, i);
+                body = TaildropRules.displayName(files[i].name) + ": No progress for " + minutes + " min";
+                const list = ready.some(item => item.id === transfer.id) ? ready : ready.concat([transfer]);
+                actions = fileOffers(list, stallKey, Object.assign({}, options, { now: now })).map(offer => ({ action: offer.action, label: offer.label, key: stallKey }));
+                break;
+            }
+            if (stallKey === "") {
+                const current = files.find(file => isActive(file.state)) ?? files.find(file => file.state === "queued") ?? null;
+                body = current ? TaildropRules.displayName(current.name) : "";
+            }
+        } else if (state === "done") {
+            summary = save ? "Saved " + _filesWord(total.saved) : "Sent to " + device;
+            progress = 100;
+        } else if (state === "failed") {
+            const failed = files.find(file => file.state === "failed") ?? null;
+            const reason = TaildropRules.displayName(failed?.reason ?? "") || TaildropRules.displayName(transfer.message ?? "");
+            summary = total.failed + " of " + total.count + (save ? " not saved" : " not sent") + (reason !== "" ? " · " + reason : "");
+        } else {
+            body = transferText(transfer);
+        }
+        const announce = previous !== null && previous.wanted === true
+            && ((stallKey !== "" && stallKey !== String(previous.stallKey ?? ""))
+                || ((state === "done" || state === "failed") && previous.state === "running"));
+        return { wanted: true, summary: summary, body: body, progress: progress, state: state, actions: actions,
+                 toast: notificationToast(mode), announce: announce, stallKey: stallKey };
     }
 
     // ---- Saving one file ----

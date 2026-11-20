@@ -7,7 +7,9 @@ import ".."
 // pools and same-name rule, late answers, a transfer's totals and lines, the popup's split,
 // which bus entry is whose (its own run and peer only, never across files), why a send failed, a transfer's state line, a file still coming in,
 // which view shows it, the popup row's view of it, the per-file save argv and its output lines, a
-// save's progress readable without the event stream, why a save run failed.
+// save's progress readable without the event stream, why a save run failed, a transfer's
+// progress notification (when, its words, its actions on a stall, its toast per mode, what
+// is announced).
 TestCase {
     id: suite
     suiteName: "tailscale: Taildrop transfer rules"
@@ -48,6 +50,7 @@ TestCase {
         saveArgv();
         saveLines();
         saveProgress();
+        notifications();
     }
 
     function states() {
@@ -560,5 +563,87 @@ TestCase {
         same(rules.saveReason({ ok: false, failedToStart: false, code: -1, error: "argv" }), rules.notStarted, "… one the runner would not run");
         same(rules.saveReason({ ok: false, failedToStart: false, code: 143, error: "" }), "Not saved", "ended without saying how: not saved");
         same(rules.saveReason(null), rules.notStarted, "no result: the sentence");
+    }
+
+    // A transfer's progress notification: none before notifyAfterMs, its words, Skip and
+    // "Send now" / "Fetch now" on a stall, the toast per mode, announced on a stall, done and
+    // failed only
+    function notifications() {
+        const started = suite.now;
+        const at = (ms) => started + ms;
+        const sending = () => send("t1", "laptop", [file("a.jpg", "running", { size: 1000, bytes: 250, progressAt: at(2500) }), file("b.jpg", "queued", { size: 1000 }),
+                                                   file("c.jpg", "queued", { size: 1000 })], { startedAt: started });
+        const ask = (transfer, ms, mode, previous, extra) => rules.notification(transfer, at(ms), mode,
+            Object.assign({ previous: previous ?? null, transfers: [transfer] }, extra ?? {}));
+
+        same(rules.notifyAfterMs, 3000, "after 3 s");
+        assert(!ask(sending(), 2999, "stay").wanted, "none before 3 s");
+        const first = ask(sending(), 3000, "stay");
+        same([first.wanted, first.summary, first.body, first.progress, first.state, first.actions, first.toast, first.announce],
+             [true, "Sending 3 files to laptop", "a.jpg", 8, "running", [], "whileRunning", false],
+             "at 3 s: the device and the count, the current file, the share of bytes, no announce (the toast itself is the start)");
+        same(ask(sending(), 3000, "brief").toast, "brief", "\"brief\": a brief toast");
+        same([ask(sending(), 3000, "").toast, ask(sending(), 3000, "loud").toast], ["whileRunning", "whileRunning"], "no mode or an unknown one: the default, on screen");
+        same([rules.notificationMode("brief"), rules.notificationMode("stay"), rules.notificationMode(undefined), rules.notificationMode(3)],
+             ["brief", "stay", "stay", "stay"], "the setting read as a mode, \"stay\" by default");
+        same(rules.notificationModes.map(mode => mode.value), ["stay", "brief"], "two modes");
+
+        const one = send("t1", "laptop", [file("a.jpg", "running", { size: -1 })], { startedAt: started });
+        same([ask(one, 4000, "stay").summary, ask(one, 4000, "stay").progress], ["Sending 1 file to laptop", -1], "one file, its size unknown: -1");
+        same(ask(sending(), 4000, "stay", null, { progressKnown: false }).progress, -1, "the event stream down: -1, never an old share");
+        const checking = Object.assign(sending(), { checking: true });
+        same([ask(checking, 3000, "stay").wanted, ask(checking, 3000, "stay").summary], [true, "Sending 3 files to laptop"], "a send still checked counts as running");
+        const saving = save("s1", [file("x.pdf", "saved", { size: 500 }), file("y.pdf", "running", { size: 500, bytes: 0, progressAt: at(2000) })], { startedAt: started });
+        same([ask(saving, 3000, "stay").summary, ask(saving, 3000, "stay").body, ask(saving, 3000, "stay").progress], ["Saving 2 files", "y.pdf", 50],
+             "a save: \"Saving 2 files\", the file being saved");
+        assert(!ask(Object.assign(sending(), { files: sending().files.map(item => Object.assign({}, item, { state: "sent" })) }), 5000, "stay").wanted,
+               "a short send that ended without one: none at its end");
+
+        // A stall: its line, Skip and "Send now" on the first stalled file, announced once
+        const stallAt = 2500 + rules.stallMs + 60000;
+        const stalled = ask(sending(), stallAt, "stay", first);
+        same([stalled.body, stalled.stallKey, stalled.announce], ["a.jpg: No progress for 3 min", "t1/0", true], "a file stalls: its line, announced");
+        same(stalled.actions, [{ action: "skip", label: "Skip", key: "t1/0" }, { action: "now", label: "Send now", key: "t1/0" }], "… Skip and \"Send now\" for that file");
+        same(ask(sending(), stallAt + 60000, "stay", stalled).announce, false, "still stalled a minute on: not announced again");
+        same(ask(sending(), stallAt + 60000, "stay", stalled).body, "a.jpg: No progress for 4 min", "… the minutes move");
+        const moving = send("t1", "laptop", [file("a.jpg", "running", { size: 1000, bytes: 600, progressAt: at(stallAt) }), file("b.jpg", "queued", { size: 1000 }),
+                                            file("c.jpg", "queued", { size: 1000 })], { startedAt: started });
+        const again = ask(moving, stallAt + 1000, "stay", stalled);
+        same([again.body, again.actions, again.announce, again.stallKey], ["a.jpg", [], false, ""], "moving again: the name back, no actions, nothing announced");
+        const saveStall = save("s1", [file("y.pdf", "running", { progressAt: started }), file("z.pdf", "queued")], { startedAt: started });
+        same(ask(saveStall, rules.stallMs + 1000, "stay", ask(saveStall, 3000, "stay")).actions.map(action => action.label), ["Skip", "Fetch now"],
+             "a save's stall: Skip and \"Fetch now\"");
+        const alone = send("t1", "laptop", [file("a.jpg", "running", { progressAt: started })], { startedAt: started });
+        same(ask(alone, rules.stallMs + 1000, "stay", ask(alone, 3000, "stay")).actions.map(action => action.label), ["Skip"],
+             "nothing waits behind it: Skip only");
+        same(ask(alone, rules.stallMs + 1000, "stay", ask(alone, 3000, "stay"), { progressKnown: false }).stallKey, "",
+             "a send's progress unknown: never stalled");
+
+        // Skip: the next file goes on, nothing announced
+        const skipped = send("t1", "laptop", [file("a.jpg", "skipped"), file("b.jpg", "running", { progressAt: at(stallAt) }), file("c.jpg", "queued")], { startedAt: started });
+        const afterSkip = ask(skipped, stallAt + 1000, "stay", stalled);
+        same([afterSkip.body, afterSkip.actions, afterSkip.announce, afterSkip.state], ["b.jpg", [], false, "running"], "Skip: the next file named, nothing announced");
+
+        // The end
+        const done = send("t1", "laptop", [file("a.jpg", "sent"), file("b.jpg", "sent")], { startedAt: started });
+        const ended = ask(done, 9000, "stay", first);
+        same([ended.wanted, ended.summary, ended.body, ended.progress, ended.state, ended.actions, ended.announce],
+             [true, "Sent to laptop", "", 100, "done", [], true], "done: \"Sent to laptop\", full, announced");
+        same(ask(done, 9000, "stay", ended).announce, false, "… once");
+        const savedAll = save("s1", [file("x.pdf", "saved"), file("y.pdf", "saved")], { startedAt: started });
+        same([ask(savedAll, 9000, "brief", first).summary, ask(savedAll, 9000, "brief", first).toast], ["Saved 2 files", "brief"], "a save done: \"Saved 2 files\"");
+        const failed = send("t1", "laptop", [file("a.jpg", "sent"), file("b.jpg", "failed", { reason: "the peer went away" }), file("c.jpg", "sent")], { startedAt: started });
+        same([ask(failed, 9000, "stay", first).summary, ask(failed, 9000, "stay", first).state, ask(failed, 9000, "stay", first).announce],
+             ["1 of 3 not sent · the peer went away", "failed", true], "failed: how many and why, announced");
+        const saveFailed = save("s1", [file("x.pdf", "failed", { reason: "Not saved" })], { startedAt: started });
+        same(ask(saveFailed, 9000, "stay", first).summary, "1 of 1 not saved · Not saved", "a save failed: \"not saved\"");
+        const cancelled = send("t1", "laptop", [file("a.jpg", "cancelled"), file("b.jpg", "cancelled"), file("c.jpg", "cancelled")], { startedAt: started });
+        const stopped = ask(cancelled, 9000, "stay", stalled);
+        same([stopped.summary, stopped.body, stopped.state, stopped.actions, stopped.announce], ["Sending 3 files to laptop", "Cancelled", "cancelled", [], false],
+             "Cancel: cancelled, said in the body, nothing announced");
+        same(ask(Object.assign(cancelled, { message: "Stopped: disconnected" }), 9000, "stay", first).body, "Stopped: disconnected", "… a stop says why");
+        same(ask(null, 9000, "stay").wanted, false, "no transfer: none");
+        same(ask(send("t1", "<b>lap</b>\u202e", [file("a\u202e.jpg", "running")], { startedAt: started }), 4000, "stay").body, "a\ufffd.jpg",
+             "names as plain, safe text");
     }
 }

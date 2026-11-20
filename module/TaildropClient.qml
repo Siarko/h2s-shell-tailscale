@@ -38,6 +38,13 @@ import qs.api
 // wait while a save runs join its queue. Auto-save runs only for an arrival (and once at
 // start-up or when switched on, when files wait); names it tried and left, and names the user
 // skipped, are not tried again until the next arrival or a manual Save.
+//
+// PROGRESS NOTIFICATIONS (module API 1.33) — a transfer still running notifyAfterMs after it
+// started gets one, its handle kept here (`_notes`), updated when what
+// TaildropTransferRules.notification says changes, ended with the transfer, closed when the
+// transfer leaves the list and all at once when the client stops. How it shows is the setting
+// mod.tailscale.taildropNotifications, read when the handle is made. Its Skip and "Send now" /
+// "Fetch now" call what the page's buttons call; dismissing it leaves the transfer going.
 QtObject {
     id: root
 
@@ -175,6 +182,13 @@ QtObject {
     // While it is not, no send file reads as stalled (TaildropTransferRules.progressReadable;
     // a save's progress is its own script's)
     readonly property bool progressKnown: client?.streamUp === true
+    // A running transfer gets its progress notification this long after it started
+    property int notifyAfterMs: TaildropTransferRules.notifyAfterMs
+    // The progress notifications, by transfer id: { handle (module.notify's, null when none
+    // was made), last (the rule's last answer), dismissed (the user closed it) }
+    property var _notes: ({})
+    // The client is being destroyed: no notification is made or updated any more
+    property bool _ending: false
     property int _transferSerial: 0
     property int _fileToken: 0
     // The runner's handle per running file ({ <file key>: { token, handle } }; not shown)
@@ -400,7 +414,7 @@ QtObject {
         const paths = wanted.slice();
         const made = devices.map(device => ({
             id: "send-" + (++_transferSerial), kind: "send", targetId: device.id, targetName: device.name, targetArgument: device.argument,
-            origin: origin, checking: true, message: "", pageCleared: false, popupCleared: false,
+            origin: origin, checking: true, message: "", pageCleared: false, popupCleared: false, startedAt: Date.now(),
             files: paths.map(path => ({ name: TaildropRules.baseName(path), path: path, size: -1, bytes: 0, state: "queued", progressAt: 0, token: 0,
                                         extraSlot: false, reason: "", problem: "", busId: "", runStartedAt: 0, endedAt: 0 }))
         }));
@@ -672,6 +686,123 @@ QtObject {
         }
     }
 
+    // ---- Progress notifications ----
+
+    onTransfersChanged: _notifyTransfers()
+    onNowChanged: _notifyTransfers()
+
+    // Each transfer's notification brought up to what the rule says now: made when it first
+    // says so, updated only when its content changes (or a status change is announced),
+    // closed once the transfer is gone from the list
+    function _notifyTransfers() {
+        if (!running || _ending)
+            return;
+        const at = Date.now();
+        const notes = Object.assign({}, _notes);
+        let changed = false;
+        let nextDue = 0;
+        for (const id of Object.keys(notes)) {
+            if (_transfer(id) === null) {
+                notes[id].handle?.close();
+                delete notes[id];
+                changed = true;
+            }
+        }
+        for (const transfer of transfers) {
+            const note = notes[transfer.id] ?? null;
+            if (note?.dismissed === true)
+                continue;
+            const answer = TaildropTransferRules.notification(transfer, at, note?.mode ?? "", {
+                previous: note?.last ?? null, transfers: transfers, stallMs: stallMs, maxParallel: maxParallel,
+                progressKnown: progressKnown, notifyAfterMs: notifyAfterMs });
+            if (!answer.wanted) {
+                if (_running(transfer)) {
+                    const due = Number(transfer.startedAt ?? at) + notifyAfterMs;
+                    nextDue = nextDue === 0 ? due : Math.min(nextDue, due);
+                }
+                continue;
+            }
+            if (note === null) {
+                notes[transfer.id] = _showNote(transfer.id, answer);
+                changed = true;
+            } else if (note.handle !== null && (answer.announce || _noteContent(answer) !== _noteContent(note.last))) {
+                note.handle.update({ summary: answer.summary, body: answer.body, progress: answer.progress, state: answer.state,
+                                     actions: _noteActions(transfer.id, answer), announce: answer.announce });
+                notes[transfer.id] = Object.assign({}, note, { last: answer });
+                changed = true;
+            }
+        }
+        if (changed)
+            _notes = notes;
+        if (nextDue > 0) {
+            _noteTimer.interval = Math.max(10, nextDue - at);
+            _noteTimer.restart();
+        } else {
+            _noteTimer.stop();
+        }
+    }
+
+    // The setting, read where a handle is made: a change applies to transfers that start after it
+    function _notificationMode() {
+        return TaildropTransferRules.notificationMode(module?.value("taildropNotifications"));
+    }
+
+    function _showNote(transferId, answer) {
+        const mode = _notificationMode();
+        const handle = module?.notify(answer.summary, {
+            body: answer.body, format: "plain", progress: answer.progress, toast: TaildropTransferRules.notificationToast(mode),
+            actions: _noteActions(transferId, answer),
+            onDismissed: () => root._noteDismissed(transferId)
+        }) ?? null;
+        return { handle: handle, last: answer, mode: mode, dismissed: false };
+    }
+
+    // What the notification shows, as one text to compare (announce aside)
+    function _noteContent(answer) {
+        return JSON.stringify([answer?.summary, answer?.body, answer?.progress, answer?.state,
+                               (answer?.actions ?? []).map(action => [action.action, action.label, action.key])]);
+    }
+
+    // The rule's actions as Notifier's: each calls what the page's button of that action calls
+    function _noteActions(transferId, answer) {
+        return answer.actions.map(action => ({ id: action.action, label: action.label,
+                                               onTriggered: () => root._noteAction(action.action, action.key) }));
+    }
+
+    function _noteAction(action, key) {
+        const place = TaildropTransferRules.parseKey(key);
+        if (place === null || !running)
+            return false;
+        if (action === "skip")
+            return skipFile(place.transferId, place.index);
+        if (action === "now")
+            return nowFile(place.transferId, place.index);
+        return false;
+    }
+
+    // The user closed it: the transfer goes on, nothing more is sent to it
+    function _noteDismissed(transferId) {
+        const note = _notes[transferId];
+        if (!note)
+            return;
+        const notes = Object.assign({}, _notes);
+        notes[transferId] = Object.assign({}, note, { dismissed: true, handle: null });
+        _notes = notes;
+    }
+
+    function _closeNotes() {
+        for (const id of Object.keys(_notes))
+            _notes[id].handle?.close();
+        _notes = {};
+        _noteTimer.stop();
+    }
+
+    // Wakes the rule when the oldest transfer without a notification reaches notifyAfterMs
+    property Timer _noteTimer: Timer {
+        repeat: false
+        onTriggered: root._notifyTransfers()
+    }
+
     // ---- The bus ----
 
     function _onBus(object) {
@@ -848,7 +979,7 @@ QtObject {
             _change(open.id, transfer => ({ files: transfer.files.concat(queued) }));
         } else {
             const made = { id: "save-" + (++_transferSerial), kind: "save", targetId: "", targetName: "", origin: origin, message: "",
-                           pageCleared: false, popupCleared: false, files: queued };
+                           pageCleared: false, popupCleared: false, startedAt: Date.now(), files: queued };
             transfers = TaildropTransferRules.kept([made].concat(transfers));
         }
         _pump();
@@ -993,6 +1124,7 @@ QtObject {
             _listAgain = false;
             _autoPending = false;
             _autoStartChecked = false;
+            _closeNotes();
             _stopSends("Stopped");
             _stopTransfers("save", "Stopped");
             _outgoing = [];
@@ -1004,6 +1136,8 @@ QtObject {
     }
     onCanSaveChanged: refreshWaiting()
     Component.onDestruction: {
+        _ending = true;
+        _closeNotes();
         _stopSends("Stopped");
         _stopTransfers("save", "Stopped");
         _chooserEpoch++;

@@ -23,7 +23,10 @@ import "liveSuites.js" as LiveSuites
 // bar popup's send: the shell's chooser (answered through the test kit:
 // closed, locked, one file, two), the row under the device, Send, the progress bar from the
 // bus, sent, cancelled, failed, never the settings window; the received-files folder through
-// the chooser. Each scenario has its own directory, stand-in state and client.
+// the chooser — and the transfers' progress notifications (the test kit's records): none for a
+// short send, one for a long one, updated only on a change, "stay" and "brief", the stall
+// announced, Skip pressed in it, dismissed, closed with the transfer and at the client's stop.
+// Each scenario has its own directory, stand-in state and client.
 TestCase {
     id: suite
     suiteName: "tailscale: Taildrop against the stand-ins"
@@ -291,6 +294,32 @@ TestCase {
 
     function busReady(s) {
         return s.client.streamUp && s.client.status !== null && !s.client._reading;
+    }
+
+    // The progress notification of a scenario's transfer (ModuleTestKit.notified's records):
+    // the handle whose "show" names `s.noteName` (its first file), and its records so far,
+    // gathered each time this is called (the shared record list keeps the newest only)
+    function noteRecords(s) {
+        s.noteSeen = s.noteSeen ?? new Set();
+        s.noteList = s.noteList ?? [];
+        for (const record of ModuleTestKit.notified ?? []) {
+            if (record.kind === undefined || s.noteSeen.has(record))
+                continue;
+            if (s.noteHandle === undefined && record.kind === "show" && record.body === s.noteName)
+                s.noteHandle = record.handle;
+            if (s.noteHandle === undefined || record.handle !== s.noteHandle)
+                continue;
+            s.noteSeen.add(record);
+            s.noteList.push(record);
+        }
+        return s.noteList;
+    }
+    function noteContent(record) {
+        return JSON.stringify([record.summary, record.body, record.progress, record.state, record.actions]);
+    }
+    // Any progress notification ever shown naming `name` (for one that must not exist)
+    function noteShownFor(name) {
+        return (ModuleTestKit.notified ?? []).some(record => record.kind === "show" && record.body === name);
     }
 
     property Timer _clock: Timer {
@@ -1124,6 +1153,111 @@ TestCase {
             same([shown(inRow(row, "taildropPopupProgress")), inRow(row, "taildropPopupProgress").kind], [true, "danger"], "… the bar in the danger colour");
             assert(inRow(row, "taildropPopupState").text !== "" && inRow(row, "taildropPopupState").text !== "Sent", "… with its reason: " + inRow(row, "taildropPopupState").text);
         });
+        // ---- Progress notifications: none for a short send, one for a long one ----
+        const noteShort = scenario("note-short", { env: operator, setup: [operatorPrefs, "printf 'x' > \"$1/files/note-short.txt\""] });
+        then(noteShort, "devices read", () => busReady(noteShort) && noteShort.client.canChange && drop(noteShort).targets.length > 0, () => {
+            assert(drop(noteShort).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [noteShort.dir + "/files/note-short.txt"], origin: "page" }), "a short send");
+        });
+        then(noteShort, "sent", () => stateOf(sends(noteShort)[0]) === "done", () => {
+            assert(Date.now() - sends(noteShort)[0].startedAt < drop(noteShort).notifyAfterMs, "it ended within 3 s");
+            assert(!noteShownFor("note-short.txt"), "no progress notification for it");
+            same(Object.keys(drop(noteShort)._notes), [], "… no handle kept");
+        });
+
+        // "On screen until done" (the default): whileRunning; updates only when what it shows
+        // changes; done announced; closed when the transfer leaves the list
+        const noteStay = scenario("note-stay", { env: Object.assign({ TS_FAKE_SEND_DELAY: "2" }, operator), setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/note-stay.bin\""] });
+        noteStay.noteName = "note-stay.bin";
+        then(noteStay, "devices read", () => busReady(noteStay) && noteStay.client.canChange && drop(noteStay).targets.length > 0, () => {
+            assert(drop(noteStay).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [noteStay.dir + "/files/note-stay.bin"], origin: "page" }), "a long send");
+        });
+        then(noteStay, "shown", () => noteRecords(noteStay).length > 0, () => {
+            const show = noteRecords(noteStay)[0];
+            assert(Date.now() - sends(noteStay)[0].startedAt >= drop(noteStay).notifyAfterMs, "shown once it ran 3 s");
+            same([show.kind, show.toast, show.expireTime, show.format, show.announce, show.actions], ["show", "whileRunning", 0, "plain", 0, []],
+                 "\"stay\": its toast stays while it runs, plain text, nothing announced");
+            assert(/^Sending 1 file to \S/.test(show.summary), "… \"Sending 1 file to <device>\": " + show.summary);
+            assertEqual(stateOf(sends(noteStay)[0]), "running", "… while the transfer runs");
+        });
+        then(noteStay, "done", () => noteRecords(noteStay).some(record => record.state === "done"), () => {
+            const records = noteRecords(noteStay);
+            const done = records.find(record => record.state === "done");
+            same([done.progress, done.announce, done.expireTime], [100, 1, -1], "done: full, announced, its toast then for the user's time");
+            assert(/^Sent to \S/.test(done.summary), "… \"Sent to <device>\": " + done.summary);
+            assertEqual(records.filter(record => record.kind === "show").length, 1, "one notification for the transfer");
+            assert(records.every((record, index) => index === 0 || noteContent(record) !== noteContent(records[index - 1]) || record.announce !== records[index - 1].announce),
+                   "an update only when what it shows changes: " + records.map(noteContent).join(" | "));
+            assert(records.length <= 4, "… a few records for the whole send: " + records.length);
+            const id = sends(noteStay)[0].id;
+            drop(noteStay).dismissTransfer(id, "page");
+            drop(noteStay).dismissTransfer(id, "popup");
+        });
+        then(noteStay, "closed with the transfer", () => noteRecords(noteStay).some(record => record.kind === "close"), () => {
+            same(Object.keys(drop(noteStay)._notes), [], "the transfer gone: its handle closed and let go");
+        });
+
+        // "Briefly": a brief toast; the stall announced with Skip and "Send now"; Skip pressed in
+        // the notification skips that file (nothing announced), the end announced
+        const noteBrief = scenario("note-brief", { stallMs: 4000, env: Object.assign({ TS_FAKE_SEND_STALL: "note-brief-a.bin" }, operator),
+                                                   setup: [operatorPrefs, "printf 'aaaa' > \"$1/files/note-brief-a.bin\"", "printf 'bbbb' > \"$1/files/note-brief-b.bin\""] });
+        noteBrief.noteName = "note-brief-a.bin";
+        then(noteBrief, "devices read", () => busReady(noteBrief) && noteBrief.client.canChange && drop(noteBrief).targets.length > 0, () => {
+            noteBrief.module.settings = { taildropNotifications: "brief" };
+            assert(drop(noteBrief).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [noteBrief.dir + "/files/note-brief-a.bin", noteBrief.dir + "/files/note-brief-b.bin"], origin: "page" }),
+                   "send two files");
+        });
+        then(noteBrief, "shown", () => noteRecords(noteBrief).length > 0, () => {
+            const show = noteRecords(noteBrief)[0];
+            same([show.toast, show.expireTime, show.announce], ["brief", -1, 0], "\"brief\": a toast for the user's time");
+            assert(/^Sending 2 files to \S/.test(show.summary), "… \"Sending 2 files to <device>\"");
+        });
+        then(noteBrief, "the stall announced", () => noteRecords(noteBrief).some(record => record.actions.length > 0), () => {
+            const stalled = noteRecords(noteBrief).find(record => record.actions.length > 0);
+            same([stalled.kind, stalled.announce, stalled.actions, stalled.body], ["update", 1, ["Skip", "Send now"], "note-brief-a.bin: No progress for 1 min"],
+                 "the stall: announced, Skip and \"Send now\", its line");
+            noteBrief.noteBeforeSkip = noteRecords(noteBrief).length;
+            assertEqual(ModuleTestKit.pressNotificationAction(noteBrief.noteHandle, "skip"), "", "Skip pressed in the notification");
+            same(sends(noteBrief)[0].files.map(file => file.state)[0], "skipped", "… that file skipped, as the page's Skip");
+        });
+        then(noteBrief, "the next one sent", () => noteRecords(noteBrief).some(record => record.state === "done"), () => {
+            const records = noteRecords(noteBrief);
+            same(sends(noteBrief)[0].files.map(file => file.state), ["skipped", "sent"], "the first skipped, the second sent");
+            const afterSkip = records[noteBrief.noteBeforeSkip];
+            same([afterSkip.actions, afterSkip.announce], [[], 1], "after Skip: no actions, nothing announced");
+            same([records[records.length - 1].state, records[records.length - 1].announce], ["done", 2], "the end announced");
+        });
+        noSendsLeft(noteBrief);
+
+        // Dismissed: the transfer goes on, nothing more is sent to it
+        const noteGone = scenario("note-dismiss", { env: Object.assign({ TS_FAKE_SEND_DELAY: "2" }, operator), setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/note-dismiss.bin\""] });
+        noteGone.noteName = "note-dismiss.bin";
+        then(noteGone, "devices read", () => busReady(noteGone) && noteGone.client.canChange && drop(noteGone).targets.length > 0, () => {
+            drop(noteGone).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [noteGone.dir + "/files/note-dismiss.bin"], origin: "page" });
+        });
+        then(noteGone, "shown", () => noteRecords(noteGone).length > 0, () => {
+            assertEqual(ModuleTestKit.dismissNotification(noteGone.noteHandle), "", "the user closes it");
+            assertEqual(stateOf(sends(noteGone)[0]), "running", "… the transfer goes on");
+            noteGone.noteAtDismiss = noteRecords(noteGone).length;
+        });
+        then(noteGone, "sent all the same", () => stateOf(sends(noteGone)[0]) === "done", () => {
+            assertEqual(noteRecords(noteGone).length, noteGone.noteAtDismiss, "nothing sent to the closed notification");
+            assertEqual(drop(noteGone)._notes[sends(noteGone)[0].id]?.dismissed, true, "… none made again");
+        });
+
+        // The client stopping (the module turned off) closes its notifications
+        const noteStop = scenario("note-stop", { env: Object.assign({ TS_FAKE_SEND_DELAY: "3" }, operator), setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/note-stop.bin\""] });
+        noteStop.noteName = "note-stop.bin";
+        then(noteStop, "devices read", () => busReady(noteStop) && noteStop.client.canChange && drop(noteStop).targets.length > 0, () => {
+            drop(noteStop).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [noteStop.dir + "/files/note-stop.bin"], origin: "page" });
+        });
+        then(noteStop, "shown", () => noteRecords(noteStop).length > 0, () => {
+            noteStop.client.running = false;
+            const records = noteRecords(noteStop);
+            assertEqual(records[records.length - 1].kind, "close", "stopped: its notification closed");
+            same(Object.keys(drop(noteStop)._notes), [], "… none kept");
+            assertEqual(stateOf(sends(noteStop)[0]), "cancelled", "… and the send stopped");
+        });
+        noSendsLeft(noteStop);
         _clock.start();
     }
 }

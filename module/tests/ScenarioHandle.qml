@@ -14,7 +14,8 @@ import qs.api
 //   - `privilegedAvailable` false: as if the shell had no way to run as administrator;
 //   - `dataDirectory`: the scenario's own folder ("" none); `log` keeps module.log's one line per
 //     key for the scenario alone, writes through the shell's handle, records each line (`logged`);
-//   - `openSettings` only counts (`settingsOpened`); `chooseFiles` is the shell's handle's.
+//   - `openSettings` only counts (`settingsOpened`); `chooseFiles` is the shell's handle's;
+//   - `value` reads the scenario's `settings`.
 QtObject {
     id: root
 
@@ -56,9 +57,9 @@ QtObject {
     signal resumed()
     readonly property var store: null
     // A notification goes through the shell's handle (in module test mode it is recorded:
-    // ModuleTestKit.notified)
+    // ModuleTestKit.notified); a progress notification's handle is handed back
     function notify(summary, options) {
-        root.shellHandle?.notify(summary, options);
+        return root.shellHandle?.notify(summary, options) ?? null;
     }
     // The module's data directory as a scenario gives it ("": none)
     property string dataDirectory: ""
@@ -83,8 +84,11 @@ QtObject {
         logged = logged.concat([{ level: String(level), text: String(text), key: named ? String(key) : "" }]);
         return true;
     }
+    // The module's settings as the scenario sets them, by short key ({ taildropNotifications:
+    // "brief" }); one not set: undefined
+    property var settings: ({})
     function value(key) {
-        return undefined;
+        return settings[String(key)];
     }
     // The bar widget's presets (module API 1.3): none set, the manifest's defaults apply
     function presetValue(type, preset, key) {

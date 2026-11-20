@@ -9,7 +9,7 @@ import ".."
 // client with its transfer and file; files still coming in as rows without buttons; a row
 // keeps its identity when transfers come and go around it (the model is keys); names from
 // other people's devices as plain text; the device pills as toggles, Send's label and the
-// devices it sends to from one rule. Then the bar popup on transfers (popup()): one panel or
+// devices it sends to from one rule; the transfers' notification setting. Then the bar popup on transfers (popup()): one panel or
 // two, the files panel's headers and rows, the rows under the devices.
 TestCase {
     id: suite
@@ -73,7 +73,7 @@ TestCase {
     // A client with what the section reads; its taildrop a plain object whose calls are recorded
     function fakeClient() {
         return Qt.createQmlObject("import QtQuick\nQtObject { property string cli: \"present\"; property bool busy: false; property string operation: \"\"; "
-            + "property string userName: \"tester\"; property var view: ({ phase: \"running\" }); property var taildrop: null }", suite, "fakeClient");
+            + "property string userName: \"tester\"; property var view: ({ phase: \"running\" }); property var taildrop: null; property var module: null }", suite, "fakeClient");
     }
     function taildropOf(calls, transfers, extra) {
         const record = name => (...args) => {
@@ -264,7 +264,32 @@ TestCase {
 
         section.destroy();
         fake.destroy();
+        notificationSetting();
         popup();
+    }
+
+    // The setting row for the transfers' notifications: its two choices, the module's value
+    // shown (the default when none), a choice written through the module's handle
+    function notificationSetting() {
+        const written = [];
+        const fake = fakeClient();
+        fake.taildrop = taildropOf([], []);
+        const moduleWith = stored => ({ value: key => key === "taildropNotifications" ? stored : undefined,
+                                        setValue: (key, value) => { written.push([key, value]); return ""; } });
+        fake.module = moduleWith(undefined);
+        let section = _section.createObject(null, { client: fake });
+        let dropdown = findAll(section, "taildropNotifications")[0];
+        assert(shown(dropdown), "the setting's row on the page");
+        same(dropdown.options.map(option => option.label), ["On screen until done", "Briefly, then in the notification list"], "… its two choices");
+        assertEqual(dropdown.value, "stay", "none set: on screen until done");
+        dropdown.picked("brief");
+        same(written, [["taildropNotifications", "brief"]], "a choice written as the module's setting");
+        section.destroy();
+        fake.module = moduleWith("brief");
+        section = _section.createObject(null, { client: fake });
+        assertEqual(findAll(section, "taildropNotifications")[0].value, "brief", "the setting's value shown");
+        section.destroy();
+        fake.destroy();
     }
 
     // A client with what the bar popup reads; its taildrop as taildropOf's

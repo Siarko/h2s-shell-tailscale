@@ -10,8 +10,8 @@ import qs.api
 // picked among those that can receive (one transfer each), and saves received files into a
 // folder. Anyone sees that files arrived. Sends and saves are one list of transfers: a
 // transfer's title with Cancel or Clear, then a row per file with its bar, its text, Skip and
-// "Send now" / "Fetch now". Everything it does is TaildropClient's; every decision
-// TaildropTransferRules'.
+// "Send now" / "Fetch now"; how a transfer's notification shows is a setting here. Everything
+// it does is TaildropClient's; every decision TaildropTransferRules'.
 ColumnLayout {
     id: root
 
@@ -429,5 +429,23 @@ ColumnLayout {
         visible: root._operator && root.taildrop?.autoSave === true && root.taildrop?.conflict === "overwrite"
         text: "Auto-save keeps both"
         color: Api.theme.textMuted
+    }
+    // How a transfer's progress notification shows (mod.tailscale.taildropNotifications)
+    RowLayout {
+        visible: root._operator
+        Layout.fillWidth: true
+        spacing: 6
+        Line {
+            Layout.fillWidth: false
+            wrapMode: Text.NoWrap
+            text: "Transfer notifications"
+        }
+        Dropdown {
+            objectName: "taildropNotifications"
+            Layout.preferredWidth: 260
+            options: TaildropTransferRules.notificationModes
+            value: TaildropTransferRules.notificationMode(root.client?.module?.value("taildropNotifications"))
+            onPicked: value => root.client?.module?.setValue("taildropNotifications", value)
+        }
     }
 }
