@@ -620,6 +620,17 @@ TestCase {
         for (const operation of ["account", "login", "logout", "addAccount"])
             same(rules.saveOffer(2, operation), { available: false, reason: "Account is changing" }, "not while " + operation + " runs");
         same(rules.saveOffer(2, "disconnect").available, true, "… a Disconnect leaves it on");
+        // The save buttons, one rule for the notification, the popup and the panel
+        const actions = offers => offers.map(offer => [offer.action, offer.label, offer.available]);
+        same(actions(rules.saveOffers(false, 2, "", true)), [["save", "Save", true], ["saveIn", "Save in…", true]], "auto-save off: Save and Save in…");
+        same(actions(rules.saveOffers(true, 2, "", true)), [["save", "Save", true]], "auto-save on: only Save (for what it left)");
+        same(actions(rules.saveOffers(true, 2, "", false)), [["save", "Save", true], ["saveIn", "Save in…", true]], "Taildrop off (nothing saves by itself): both");
+        same(actions(rules.saveOffers(false, 2, "", false)), [["save", "Save", true], ["saveIn", "Save in…", true]], "… off with auto-save off: both");
+        same(actions(rules.saveOffers(false, 2, "", undefined)), [["save", "Save", true], ["saveIn", "Save in…", true]], "… `enabled` not given: on");
+        same(actions(rules.saveOffers(false, 0, "", true)), [["save", "Save", false], ["saveIn", "Save in…", false]], "nothing waiting: both shown, neither available");
+        same(actions(rules.saveOffers(false, -1, "", true)), [["save", "Save", false], ["saveIn", "Save in…", false]], "… nor with the list unknown");
+        same(rules.saveOffers(false, 2, "account", true).map(offer => [offer.available, offer.reason]), [[false, "Account is changing"], [false, "Account is changing"]],
+             "the account changing: neither, with the reason");
         same([rules.progressReadable(save("s1", []), false), rules.progressReadable(send("t1", "laptop", []), false),
               rules.progressReadable(send("t1", "laptop", []), true), rules.progressReadable(send("t1", "laptop", []), undefined)],
              [true, false, true, true], "readable: a save always, a send only while the stream is up");

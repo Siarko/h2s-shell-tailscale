@@ -192,7 +192,12 @@ module has no clock of its own.
   (`TaildropTransferRules.answerCounts`). Logout and an account switch stop the saves,
   Disconnect does not. While an account, login or logout operation runs no save starts
   (`TaildropTransferRules.saveOffer`) and the waiting list is forgotten; it is read again when
-  the operation ends, and a listing started before is dropped.
+  the operation ends, and a listing started before is dropped. The save buttons come from
+  `TaildropTransferRules.saveOffers` (notification, popup, panel alike); "Save in…"
+  (`TaildropClient.saveIn`) asks the module API's chooser for a folder and queues the files
+  with that folder (each queued file carries its own `folder`, which `saveFileArgv` checks as
+  the setting's); `TaildropRules.saveInChoice` tells a choice, a close and a lock apart, and an
+  answer after the account changed (`_accountEpoch`) or the client stopped is dropped.
 - Every command is an argv array built by `commandFor()` or a feature's rules. No shell line.
 - `tailscale up` and `tailscale login` never get flags. Settings go through `tailscale set`.
 - The exit node flag and the route flag are never sent together. Each keeps the other's half of the shared preference.

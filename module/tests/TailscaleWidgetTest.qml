@@ -356,7 +356,9 @@ TestCase {
         // deep would no longer be arrays
         const liveDrop = Qt.createQmlObject("import QtQuick\nQtObject { property int waitingCount: 2; property bool busWaiting: true; property bool enabled: true; "
             + "property string statusText: \"2 files received\"; property bool isOperator: true; property bool canSave: true; property string saveError: \"\"; "
-            + "property var transfers: []; function chooseForPopup() {} function save() {} }", suite, "liveDrop");
+            + "property bool autoSave: false; property var saved: []; "
+            + "property var transfers: []; function chooseForPopup() {} function save() {} function saveBy(action, origin) { saved = saved.concat([action + ':' + origin]); } }",
+            suite, "liveDrop");
         liveDrop.transfers = [{ id: "save-1", kind: "save", targetId: "", targetName: "", origin: "page", message: "", pageCleared: false, popupCleared: false,
                                 files: [{ name: crafted, size: 10, bytes: 10, state: "saved", savedAs: crafted, progressAt: 0, token: 1 }] }];
         const peer = { id: "p1", name: crafted, online: true, ipv4: "100.64.0.9", canReceiveFiles: true };
@@ -377,6 +379,14 @@ TestCase {
         assert(shown(find(popup, "tailscaleExitNodeChooser")), "… the exit-node chooser (the row's own)");
         assert(shown(find(popup, "tailscalePopupSelf")), "… this device's addresses");
         assert(shown(find(popup, "tailscalePopupSave")), "… Save for the operator");
+        same([find(popup, "tailscalePopupSave")?.label, shown(find(popup, "tailscalePopupSaveIn")), find(popup, "tailscalePopupSaveIn")?.label],
+             ["Save", true, "Save in…"], "… auto-save off: \"Save in…\" beside it");
+        find(popup, "tailscalePopupSave").clicked();
+        find(popup, "tailscalePopupSaveIn").clicked();
+        same(liveDrop.saved, ["save:user", "saveIn:user"], "… each button its own save");
+        liveDrop.autoSave = true;
+        assert(shown(find(popup, "tailscalePopupSave")) && !shown(find(popup, "tailscalePopupSaveIn")), "… auto-save on: only Save");
+        liveDrop.autoSave = false;
         assertEqual(find(popup, "tailscalePopupWaiting")?.text, "2 files received", "… the waiting files (the client's own line)");
         assert(shown(find(popup, "tailscalePopupAdmin")), "… the web console");
         same([find(popup, "tailscalePopupAdmin")?.label, find(popup, "tailscalePopupAdmin")?.tooltip], ["Web console", "login.tailscale.com"], "… named so, its site in the tooltip");

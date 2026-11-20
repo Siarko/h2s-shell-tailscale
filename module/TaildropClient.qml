@@ -917,7 +917,8 @@ QtObject {
 
     // The notification (`names` none: the count is not known); `offerSave` its Save
     function _notifyArrival(names, offerSave) {
-        const actions = offerSave ? [{ id: "save", label: "Save", onTriggered: () => root.save("user") }] : [];
+        const offers = offerSave ? TaildropTransferRules.saveOffers(autoSave, 1, client?.operation ?? "", enabled) : [];
+        const actions = offers.map(offer => ({ id: offer.action, label: offer.label, onTriggered: () => root.saveBy(offer.action, "user") }));
         notices = notices.concat([{ names: names, actions: actions.map(action => action.id) }]).slice(-20);
         module?.notify(names.length === 0 ? "Files received" : names.length === 1 ? "File received" : names.length + " files received", {
             body: names.map(name => String(name)).join("\n"),
@@ -1024,6 +1025,60 @@ QtObject {
         return _save(waiting, conflict, false, origin === "ipc" ? "ipc" : "page");
     }
 
+    // "Save in…": the folder chooser, then the files waiting when it was asked (all waiting
+    // then, when the list was not read yet) saved into the folder chosen, for this save alone
+    // (the setting stays). Offered as saveOffers says. A cancelled chooser saves nothing; a
+    // lock, another chooser open or an error saves nothing and says so (saveError); an answer
+    // after the account changed (or the client stopped: _choose) is dropped
+    function saveIn(origin) {
+        saveError = "";
+        if (!running)
+            return false;
+        if (!canSave) {
+            saveError = isOperator ? "Needs curl" : "Needs the operator";
+            return false;
+        }
+        const offer = TaildropTransferRules.saveOffers(autoSave, 1, client.operation, enabled).find(item => item.action === "saveIn") ?? null;
+        if (offer === null)
+            return false;
+        if (!offer.available) {
+            saveError = offer.reason;
+            return false;
+        }
+        if (waitingKnown && waiting.length === 0) {
+            saveError = "Nothing waiting";
+            return false;
+        }
+        const epoch = _accountEpoch;
+        const batch = waitingKnown ? waiting.map(file => file.name) : null;
+        return _choose({ mode: "folder", title: "Save received files in", startDirectory: folder }, result => {
+            if (epoch !== _accountEpoch || _accountChanging)
+                return;
+            const choice = TaildropRules.saveInChoice(result);
+            saveError = choice.note;
+            if (choice.folder === "")
+                return;
+            if (!waitingKnown) {
+                saveError = "Not read yet";
+                refreshWaiting();
+                return;
+            }
+            const files = waiting.filter(file => batch === null || batch.includes(file.name));
+            if (files.length === 0) {
+                saveError = "Nothing waiting";
+                return;
+            }
+            _autoTried = [];
+            _heldNames = [];
+            _save(files, conflict, false, origin === "ipc" ? "ipc" : "page", choice.folder);
+        });
+    }
+
+    // A save button's action (saveOffers) → save or saveIn
+    function saveBy(action, origin) {
+        return action === "saveIn" ? saveIn(origin) : save(origin);
+    }
+
     // The names a save holds now (queued or running)
     function _savingNames() {
         const names = [];
@@ -1036,8 +1091,10 @@ QtObject {
     }
 
     // Queues `files` (waiting-list entries) under `policy` into the running save, else a new
-    // one. What the folder or curl make impossible is refused here, once for all of them
-    function _save(files, policy, automatic, origin) {
+    // one, each to be saved into `target` (the settings' folder unless given). What the folder
+    // or curl make impossible is refused here, once for all of them
+    function _save(files, policy, automatic, origin, target) {
+        const into = target === undefined ? folder : target;
         // Not while the account changes: `files` may be the last account's (auto-save waits
         // for the listing that follows the change)
         const offer = TaildropTransferRules.saveOffer(1, client.operation);
@@ -1047,7 +1104,7 @@ QtObject {
                 _autoPending = true;
             return false;
         }
-        const check = TaildropTransferRules.saveFileArgv({ curl: client.curlPath, socket: client.socketPath, policy: policy, folder: folder,
+        const check = TaildropTransferRules.saveFileArgv({ curl: client.curlPath, socket: client.socketPath, policy: policy, folder: into,
                                                           file: { escaped: "x", saveAs: "x" } });
         if (!check.ok) {
             saveError = check.error;
@@ -1061,10 +1118,9 @@ QtObject {
             return true;
         if (automatic)
             autoRuns++;
-        const target = folder;
         const queued = fresh.map(file => ({ name: file.name, escaped: file.escaped, saveAs: file.saveAs, size: Math.max(-1, Number(file.size ?? -1)), bytes: 0,
                                             state: "queued", progressAt: 0, token: 0, forced: false, reason: "", savedAs: "",
-                                            policy: policy, folder: target, automatic: automatic, endedAt: 0 }));
+                                            policy: policy, folder: into, automatic: automatic, endedAt: 0 }));
         const open = transfers.find(transfer => transfer.kind === "save" && _running(transfer)) ?? null;
         if (open !== null) {
             _change(open.id, transfer => ({ files: transfer.files.concat(queued) }));

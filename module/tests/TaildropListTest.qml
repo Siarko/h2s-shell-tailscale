@@ -1039,7 +1039,7 @@ TestCase {
         const running = send("send-1", "laptop", [file("a.txt", "running", { bytes: 400 })]);
         fake.taildrop = taildropOf(calls, [running], {
             enabled: false, off: TaildropRules.offState(false, 2), waitingCount: 2, waiting: [{ shown: "f.bin" }, { shown: "g.bin" }],
-            targets: [{ id: "p1", name: "phone", note: "", available: true }], save: (...args) => { calls.push(["save"].concat(args)); return true; }
+            targets: [{ id: "p1", name: "phone", note: "", available: true }], saveBy: (...args) => { calls.push(["saveBy"].concat(args)); return true; }
         });
         const panel = _panel.createObject(null, { client: fake });
         findAll(panel, "taildropFileList")[0].ready = true;
@@ -1050,9 +1050,17 @@ TestCase {
              [false, false, false, false], "… no send part");
         same(findAll(panel, "taildropWaiting")[0].text, "2 files waiting · f.bin, g.bin", "… the waiting files listed");
         const saveButton = findAll(panel, "taildropSave")[0];
-        same([shown(saveButton), saveButton.available, shown(findAll(panel, "taildropOpenFolder")[0])], [true, true, true], "… with Save and Open folder");
+        const saveInButton = findAll(panel, "taildropSaveIn")[0];
+        same([shown(saveButton), saveButton.available, shown(saveInButton), saveInButton.label, saveInButton.available, shown(findAll(panel, "taildropOpenFolder")[0])],
+             [true, true, true, "Save in…", true, true], "… with Save, Save in… (nothing saves by itself while off) and Open folder");
         saveButton.clicked();
-        same(calls, [["save", "user"]], "… Save saves by hand");
+        saveInButton.clicked();
+        same(calls, [["saveBy", "save", "user"], ["saveBy", "saveIn", "user"]], "… Save saves by hand, Save in… asks for a folder");
+        calls.length = 0;
+        fake.taildrop = taildropOf(calls, [running], { enabled: true, off: TaildropRules.offState(true, 2), waitingCount: 2, autoSave: true, saveBy: () => true });
+        same([shown(findAll(panel, "taildropSave")[0]), shown(findAll(panel, "taildropSaveIn")[0])], [true, false], "on, auto-save on: only Save (for what it left)");
+        fake.taildrop = taildropOf(calls, [running], { enabled: true, off: TaildropRules.offState(true, 2), waitingCount: 2, autoSave: false, saveBy: () => true });
+        same([shown(findAll(panel, "taildropSave")[0]), shown(findAll(panel, "taildropSaveIn")[0])], [true, true], "on, auto-save off: Save and Save in…");
         same(keysIn(panel), ["send:p-laptop", "send-1/0"], "… a send still running listed, with its \"×\"");
         fake.taildrop = taildropOf(calls, [], { off: TaildropRules.offState(true, 0) });
         same([shown(findAll(panel, "taildropOffNote")[0]), shown(findAll(panel, "taildropChooseFiles")[0])], [false, true], "on: no note, the send part back");

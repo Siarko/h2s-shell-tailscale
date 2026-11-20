@@ -349,6 +349,24 @@ Singleton {
         return folderProblem(folder) === "" ? folder : "";
     }
 
+    // A "Save in…" chooser's answer → { folder (the one chosen, "" none), outcome, note (what
+    // the place that asked shows, "" nothing) }: "chosen"; "cancelled" (the user closed it:
+    // nothing to say); "locked" (the screen was locked: nothing opened, or the lock closed it —
+    // said, as nothing was saved without the user closing it); "busy" and "error" as
+    // chooserNote says; "unusable" (a folder that is not an absolute path of its own)
+    function saveInChoice(result) {
+        if (_isObject(result) && String(result.blocked ?? "") === "locked")
+            return { folder: "", outcome: "locked", note: "Screen locked, nothing saved" };
+        if (_isObject(result) && String(result.blocked ?? "") === "busy")
+            return { folder: "", outcome: "busy", note: chooserNote(result) };
+        if (_isObject(result) && String(result.error ?? "") !== "")
+            return { folder: "", outcome: "error", note: chooserNote(result) };
+        if (!_chose(result))
+            return { folder: "", outcome: "cancelled", note: "" };
+        const folder = chosenFolder(result);
+        return folder !== "" ? { folder: folder, outcome: "chosen", note: "" } : { folder: "", outcome: "unusable", note: "Folder not usable" };
+    }
+
     // What the place that asked says about a chooser's answer: "" for a choice, a close, or a
     // lock (the screen is locked: nothing to say); another chooser open (any module's, one for
     // the whole shell) → a short note; an error → its text, plain, on one line

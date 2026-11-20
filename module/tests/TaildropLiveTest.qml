@@ -25,7 +25,9 @@ import "liveSuites.js" as LiveSuites
 // closed, locked, one file, two), the row under the device, Send, the progress bar from the
 // bus, sent, cancelled, failed, never the settings window, and the page's device row without
 // "Send file…"; the received-files folder through
-// the chooser — and the transfers' progress notifications (the test kit's records): none for a
+// the chooser; "Save in…" (from the arrival notification, the panel and the popup) into a
+// chosen folder, the setting unchanged, a closed chooser and a locked one saving nothing, an
+// answer after an account change dropped — and the transfers' progress notifications (the test kit's records): none for a
 // short send, one for a long one, updated only on a change, "stay" and "brief", the stall
 // announced, Skip pressed in it, dismissed, closed with the transfer and at the client's stop —
 // and Taildrop off on this computer: the file running goes on, the files not started cancelled,
@@ -736,7 +738,7 @@ TestCase {
             _shell.run(["sh", "-c", "printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", op.dir, arriveLine("report.pdf", 10)], () => {});
         });
         then(op, "the arrival offers Save", () => drop(op).notices.length === 1, () => {
-            same(drop(op).notices[0].actions, ["save"], "the notification's action: Save");
+            same(drop(op).notices[0].actions, ["save", "saveIn"], "the notification's actions: Save, Save in… (auto-save off)");
             assert(drop(op).save("user"), "save");
         });
         then(op, "saved", () => savesIdle(op) && drop(op).saved.length >= 5, () => {
@@ -1232,6 +1234,85 @@ TestCase {
             assertEqual(count(pop.logLines, new RegExp("^file cp -- " + rx(pop.dir + "/files/two.bin") + " 100\\.64\\.0\\.4:$")), 1, "… for the second too");
             assertEqual(pop.pkexecLines.length, 0, "never through pkexec");
         });
+
+        // ---- "Save in…" (auto-save off), on the same scenario: the shell has one chooser ----
+        then(pop, "files arrive", () => savesIdle(pop) && drop(pop).waitingKnown, () => {
+            pop.notified = pop.module.notifyCalls.length;
+            const line = JSON.stringify({ IncomingFiles: [
+                { Name: "in-one.txt", Started: "2026-11-16T10:02:00Z", DeclaredSize: 6, Received: 6, Done: true },
+                { Name: "in-two.txt", Started: "2026-11-16T10:02:00Z", DeclaredSize: 6, Received: 6, Done: true }], FilesWaiting: {} });
+            _shell.run(["sh", "-c", "mkdir \"$1/chosen\" && printf 'in one' > \"$1/state/inbox/in-one.txt\" && printf 'in two' > \"$1/state/inbox/in-two.txt\" "
+                        + "&& printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", pop.dir, line], () => {});
+        });
+        then(pop, "the arrival offers Save and Save in…", () => pop.module.notifyCalls.length > pop.notified && drop(pop).waitingCount === 2, () => {
+            const recorded = (ModuleTestKit.notified ?? []).filter(notice => notice.body === "in-one.txt\nin-two.txt");
+            same(recorded.map(notice => [notice.summary, notice.actions]), [["2 files received", ["Save", "Save in…"]]],
+                 "the notification's actions (the kit's record): Save and Save in…");
+            same(drop(pop).notices[drop(pop).notices.length - 1].actions, ["save", "saveIn"], "… one each");
+            const call = pop.module.notifyCalls[pop.module.notifyCalls.length - 1];
+            pop.calls = chooserCalls().length;
+            call.options.actions.find(action => action.id === "saveIn").onTriggered();
+            const asked = chooserCalls()[pop.calls];
+            same([chooserCalls().length, asked?.mode, asked?.title, asked?.startDirectory], [pop.calls + 1, "folder", "Save received files in", pop.dir + "/elsewhere"],
+                 "its \"Save in…\": the shell's chooser, for a folder, starting in the settings' folder");
+            pop.saveCount = saves(pop).length;
+            assertEqual(ModuleTestKit.answerChooser("tailscale", [pop.dir + "/chosen"]), "", "another folder chosen");
+        });
+        then(pop, "saved there", () => savesIdle(pop) && drop(pop).waitingCount === 0, () => {
+            const files = saves(pop)[0].files;
+            same(files.map(file => [file.name, file.state, file.folder]).sort(), [["in-one.txt", "saved", pop.dir + "/chosen"], ["in-two.txt", "saved", pop.dir + "/chosen"]],
+                 "both saved, into the chosen folder");
+            same([drop(pop).folder, drop(pop).folderIsDefault], [pop.dir + "/elsewhere", false], "… the settings' folder unchanged");
+            assertEqual(drop(pop).saveError, "", "… no error");
+        });
+        noSavesLeft(pop);
+        thenShell(pop, "the chosen folder", "ls -A \"$1/chosen\"; echo '--'; ls -A \"$1/elsewhere\"; echo '--'; ls -A \"$1/state/inbox\"; echo '--'; cat \"$1/chosen/in-one.txt\"",
+                  "chosenLines", lines => {
+            same(lines, ["in-one.txt", "in-two.txt", "--", "--", "--", "in one"],
+                 "the files in the chosen folder (no staging folder left), none in the settings' folder, Tailscale's inbox emptied");
+        });
+        then(pop, "another file", () => true, () => {
+            _shell.run(["sh", "-c", "printf 'three' > \"$1/state/inbox/in-three.txt\"", "sh", pop.dir], () => {
+                drop(pop).refreshWaiting();
+                pop.thirdWritten = true;
+            });
+        });
+        then(pop, "listed", () => pop.thirdWritten === true && drop(pop).waitingCount === 1, () => {
+            const section = sectionOf(pop);
+            const buttons = ["taildropSave", "taildropSaveIn"].map(name => findAll(section, name)[0]);
+            same(buttons.map(button => [shown(button), button.label, button.available]), [[true, "Save", true], [true, "Save in…", true]],
+                 "the panel: Save and Save in… for the waiting file");
+            pop.calls = chooserCalls().length;
+            buttons[1].clicked();
+            assertEqual(chooserCalls().length, pop.calls + 1, "its \"Save in…\": the chooser asked");
+            assertEqual(ModuleTestKit.cancelChooser("tailscale"), "", "the user closes it");
+        });
+        then(pop, "closed: nothing saved", () => !ModuleTestKit.chooserOpen, () => {
+            same([saves(pop).length, saves(pop)[0].files.length, drop(pop).waitingCount, drop(pop).saveError], [pop.saveCount + 1, 2, 1, ""],
+                 "closed: no save, the file still waiting, nothing to say");
+            // Locked: nothing opens, and that is said (told apart from a close)
+            ModuleTestKit.setChooserLocked(true);
+            assert(drop(pop).saveIn("user"), "Save in… while locked");
+        });
+        then(pop, "locked: said", () => drop(pop).saveError !== "", () => {
+            same([drop(pop).saveError, saves(pop)[0].files.length, drop(pop).waitingCount], ["Screen locked, nothing saved", 2, 1], "locked: nothing saved, and said");
+            ModuleTestKit.setChooserLocked(false);
+            const button = inRow(popupOf(pop), "tailscalePopupSaveIn");
+            same([shown(button), button.label, shown(inRow(popupOf(pop), "tailscalePopupSave"))], [true, "Save in…", true], "the popup: Save and Save in…");
+            pop.calls = chooserCalls().length;
+            button.clicked();
+            assert(ModuleTestKit.chooserOpen && chooserCalls().length === pop.calls + 1, "its \"Save in…\": the chooser open");
+            assertEqual(drop(pop).saveError, "", "… the earlier note gone");
+            // The account changes before the answer: the answer is late, and loses
+            assert(pop.client.logout(), "log out while the chooser is open");
+            assertEqual(pop.client.operation, "logout", "… the account changing");
+            assertEqual(ModuleTestKit.answerChooser("tailscale", [pop.dir + "/chosen"]), "", "the folder chosen after the account changed");
+        });
+        then(pop, "the logout over", () => pop.client.operation === "" && !pop.client.busy, () => {
+            same([saves(pop)[0].files.length, drop(pop).saving, drop(pop).saveError], [2, false, ""], "the late answer saved nothing, said nothing");
+        });
+        thenShell(pop, "nothing moved", "ls -A \"$1/chosen\"; echo '--'; ls -A \"$1/state/inbox\"", "lateLines",
+                  lines => same(lines, ["in-one.txt", "in-two.txt", "--", "in-three.txt"], "the chosen folder as before, the file still in Tailscale's inbox"));
 
         // ---- The popup's send cancelled, and one that fails (the choice given directly: the chooser is the scenario above's) ----
         const popCancel = scenario("popup-cancel", { env: Object.assign({ TS_FAKE_SEND_DELAY: "3" }, operator), setup: [operatorPrefs, "printf 'abc' > \"$1/files/a.txt\""] });

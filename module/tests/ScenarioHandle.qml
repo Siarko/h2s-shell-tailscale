@@ -57,8 +57,12 @@ QtObject {
     signal resumed()
     readonly property var store: null
     // A notification goes through the shell's handle (in module test mode it is recorded:
-    // ModuleTestKit.notified); a progress notification's handle is handed back
+    // ModuleTestKit.notified); a progress notification's handle is handed back. Each call is
+    // kept too ({ summary, options }): the kit presses a progress notification's actions only,
+    // so a scenario presses an arrival notification's through its options' onTriggered
+    property var notifyCalls: []
     function notify(summary, options) {
+        notifyCalls = notifyCalls.concat([{ summary: String(summary), options: options ?? {} }]);
         return root.shellHandle?.notify(summary, options) ?? null;
     }
     // The module's data directory as a scenario gives it ("": none)

@@ -52,6 +52,9 @@ Item {
     readonly property int _mainWidth: Api.theme.popupWidth("tailscale", 320)
     readonly property int _filesWidth: Api.theme.popupWidth("tailscaleTransfers", 300)
     // The received part's line: the saves running, or the last ones (TaildropTransferRules.popupSave)
+    // The save buttons (TaildropTransferRules.saveOffers): "Save", and "Save in…" while nothing saves by itself
+    readonly property var _saveOffers: TaildropTransferRules.saveOffers(taildrop?.autoSave === true, taildrop?.waitingCount ?? 0, client?.operation ?? "",
+                                                                        taildrop?.enabled !== false)
     readonly property var _saves: TaildropTransferRules.popupSave(taildrop?.transfers ?? [], {
         now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel, progressKnown: taildrop?.progressKnown, split: split
     })
@@ -321,12 +324,22 @@ Item {
                         color: Api.theme.textPrimary
                     }
                     SmallButton {
+                        readonly property var offer: root._saveOffers.find(item => item.action === "save") ?? null
                         objectName: "tailscalePopupSave"
-                        visible: root.taildrop?.canSave === true
-                        label: "Save"
+                        visible: root.taildrop?.canSave === true && offer !== null
+                        label: offer?.label ?? ""
                         size: "s"
-                        available: TaildropTransferRules.saveOffer(root.taildrop?.waitingCount ?? 0, root.client?.operation ?? "").available
-                        onClicked: root.taildrop.save("user")
+                        available: offer?.available === true
+                        onClicked: root.taildrop.saveBy("save", "user")
+                    }
+                    SmallButton {
+                        readonly property var offer: root._saveOffers.find(item => item.action === "saveIn") ?? null
+                        objectName: "tailscalePopupSaveIn"
+                        visible: root.taildrop?.canSave === true && offer !== null
+                        label: offer?.label ?? ""
+                        size: "s"
+                        available: offer?.available === true
+                        onClicked: root.taildrop.saveBy("saveIn", "user")
                     }
                 }
                 // The saves: "Saving 2 of 5", the bar, the asking "×"; then how they went, Clear

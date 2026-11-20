@@ -51,6 +51,9 @@ ColumnLayout {
         return map;
     }
     readonly property string _waitingText: TaildropRules.waitingLine(taildrop?.waitingCount ?? -1, taildrop?.waiting ?? [], taildrop?.busWaiting === true)
+    // The save buttons (TaildropTransferRules.saveOffers): "Save", and "Save in…" while nothing saves by itself
+    readonly property var _saveOffers: TaildropTransferRules.saveOffers(taildrop?.autoSave === true, taildrop?.waitingCount ?? 0, client?.operation ?? "",
+                                                                        taildrop?.enabled !== false)
     readonly property bool _receiving: _operator || _waitingText !== "" || Object.keys(_incomingByName).length > 0
     readonly property bool _listed: _list.count > 0
 
@@ -260,10 +263,20 @@ ColumnLayout {
             Layout.fillWidth: true
         }
         SmallButton {
+            readonly property var offer: root._saveOffers.find(item => item.action === "save") ?? null
             objectName: "taildropSave"
-            label: "Save"
-            available: TaildropTransferRules.saveOffer(root.taildrop?.waitingCount ?? 0, root.client?.operation ?? "").available
-            onClicked: root.taildrop.save("user")
+            visible: offer !== null
+            label: offer?.label ?? ""
+            available: offer?.available === true
+            onClicked: root.taildrop.saveBy("save", "user")
+        }
+        SmallButton {
+            readonly property var offer: root._saveOffers.find(item => item.action === "saveIn") ?? null
+            objectName: "taildropSaveIn"
+            visible: offer !== null
+            label: offer?.label ?? ""
+            available: offer?.available === true
+            onClicked: root.taildrop.saveBy("saveIn", "user")
         }
         SmallButton {
             objectName: "taildropOpenFolder"

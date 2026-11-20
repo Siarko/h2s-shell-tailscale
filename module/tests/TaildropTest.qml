@@ -173,6 +173,12 @@ TestCase {
         assertEqual(prepared.argv[2], transfer.saveFileScript, "the script is the constant one");
         same(files.map(file => transfer.saveFileArgv(Object.assign({}, options, { file: file })).ok), files.map(() => true), "every listed file has its argv");
         same(transfer.saveFileArgv(Object.assign({}, options, { file: files[3] })).argv.slice(-3, -1), ["report%20(1).pdf", "report (1).pdf"], "a name escaped for the URL");
+        // "Save in…": the folder its transfer holds, the same script and argv otherwise
+        const elsewhere = transfer.saveFileArgv(Object.assign({}, options, { folder: "/home/u/Received/" }));
+        same([elsewhere.ok, elsewhere.argv[2] === transfer.saveFileScript, elsewhere.argv.slice(4)], [true, true, ["/bin/curl", "/run/ts.sock", "rename", "/home/u/Received", ".bashrc", "bashrc", "30"]],
+             "another folder (\"Save in…\"): the same script, the folder an argument");
+        for (const folder of ["Received", "/home/u/../Received", ""])
+            assertEqual(transfer.saveFileArgv(Object.assign({}, options, { folder: folder })).error, "Folder not usable", "… a folder not usable refused as the setting's: " + JSON.stringify(folder));
         const script = transfer.saveFileScript;
         assert(script.indexOf("-L \"$dir\"") >= 0 && script.indexOf("-O \"$dir\"") >= 0, "the script refuses a link and a folder this user does not own");
         assert(script.indexOf("mv -n -T") >= 0 && script.indexOf("mv -f -T") >= 0, "… moves by rename, never into a directory");
@@ -312,6 +318,17 @@ TestCase {
         same(rules.chooserNote(answer({ error: "could not\n open\u202e it" })), "could not open it", "… an error: plain, one line");
         assertEqual(rules.chooserNote(answer({ error: "x".repeat(500) })).length, 120, "… capped");
         same(rules.chooserNote(null), "", "… no answer: nothing");
+        // "Save in…": a lock told apart from a close
+        same(rules.saveInChoice(answer({ paths: ["/home/u/Received/"] })), { folder: "/home/u/Received", outcome: "chosen", note: "" }, "save in: a folder chosen");
+        same(rules.saveInChoice(answer({ cancelled: true })), { folder: "", outcome: "cancelled", note: "" }, "… closed: nothing saved, nothing to say");
+        same(rules.saveInChoice(answer({ cancelled: true, blocked: "locked" })), { folder: "", outcome: "locked", note: "Screen locked, nothing saved" },
+             "… the lock closed it: nothing saved, said");
+        same(rules.saveInChoice(answer({ blocked: "locked" })), { folder: "", outcome: "locked", note: "Screen locked, nothing saved" }, "… locked, nothing opened: the same");
+        same(rules.saveInChoice(answer({ blocked: "busy" })), { folder: "", outcome: "busy", note: "Another file chooser is open" }, "… another open: said");
+        same(rules.saveInChoice(answer({ error: "no\ndialog" })), { folder: "", outcome: "error", note: "no dialog" }, "… an error: plain, one line");
+        same(rules.saveInChoice(answer({ paths: ["/a", "/b"] })), { folder: "", outcome: "unusable", note: "Folder not usable" }, "… two folders: none usable");
+        same(rules.saveInChoice(answer({ paths: ["/a/../b"] })), { folder: "", outcome: "unusable", note: "Folder not usable" }, "… a path with \"..\": not usable");
+        same(rules.saveInChoice(null), { folder: "", outcome: "cancelled", note: "" }, "… no answer: as closed");
     }
 
     // Taildrop on or off on this computer

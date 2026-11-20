@@ -58,6 +58,19 @@ Singleton {
         return { available: _number(waitingCount, 0) > 0, reason: "" };
     }
 
+    // The buttons that save received files, for the arrival notification, the popup and the
+    // panel alike → [{ action: "save" | "saveIn", label, available, reason }]: "Save" (into the
+    // settings' folder), and "Save in…" (a folder chosen for this one save) while nothing saves
+    // by itself — auto-save off (`autoSave`), or Taildrop off on this computer
+    // (`enabled` false). Both available as saveOffer says
+    function saveOffers(autoSave, waitingCount, operation, enabled) {
+        const offer = saveOffer(waitingCount, operation);
+        const offers = [{ action: "save", label: "Save", available: offer.available, reason: offer.reason }];
+        if (autoSave !== true || enabled === false)
+            offers.push({ action: "saveIn", label: "Save in…", available: offer.available, reason: offer.reason });
+        return offers;
+    }
+
     // ---- Small helpers ----
 
     function _isObject(value) {
@@ -1097,7 +1110,8 @@ Singleton {
         return "Not saved";
     }
 
-    // One file's save argv. `options` { curl, socket, policy, folder, file: { escaped, saveAs }
+    // One file's save argv. `options` { curl, socket, policy, folder (the file's transfer's:
+    // the settings' folder, or the one chosen by "Save in…"), file: { escaped, saveAs }
     // (an entry of TaildropRules.parseWaiting), deleteSeconds (deleteLimitSeconds unless
     // given; whole seconds, 1 to 3600) } → { ok, error, argv }
     function saveFileArgv(options) {
