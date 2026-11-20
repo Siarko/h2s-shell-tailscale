@@ -1012,6 +1012,12 @@ Singleton {
         return { pills: pills, none: pills.length === 0 ? "No transfers" : "" };
     }
 
+    // Whether a pill stays expanded with these parts: an expanded pill whose parts drop to
+    // none folds for good, so it does not open again by itself when parts come back
+    function pillExpanded(expanded, parts) {
+        return expanded === true && Array.isArray(parts) && parts.length > 0;
+    }
+
     // One pill of statusPills from its tally ({ counts, minutes, reasons }); null without files
     function _pill(key, icon, going, ended, sum, inboxUnknown) {
         const total = statusOrder.reduce((all, status) => all + (sum.counts[status] ?? 0), 0);

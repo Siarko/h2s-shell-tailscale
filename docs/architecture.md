@@ -15,10 +15,13 @@ The rules hold every decision, so the suites test them with plain objects.
 ## Views
 
 The views are built from the shell's public elements (`qs.api`: `SmallButton`, `InputField`,
-`Dropdown`, `Pill`, `Checkbox`, `ToggleSwitch`, `PrivilegedMark`, `Notice`, `HoverTip`, the settings blocks, the bar's base types).
-Taildrop's part of the page uses three of module API 1.34: a `SectionTitle` with its switch at
-the right end of the title's line, `SettingsRow`s with their controls at the right end, and
-the `SidePanel` that "Files…" opens over the page (`TaildropPanel.qml` inside it).
+`Dropdown`, `Pill`, `Checkbox`, `ToggleSwitch`, `PrivilegedMark`, `Notice`, `HoverTip`, `ProgressBar`, the settings blocks, the bar's base types).
+The module needs module API 1.35. Taildrop's part of the page uses a `SectionTitle` with its
+switch at the right end of the title's line, `SettingsRow`s with their controls at the right
+end, the `SidePanel` that "Files…" opens over the page (`TaildropPanel.qml` inside it), and
+two `StatusPill`s for its summary (`TaildropTransferRules.statusPills`; a pill whose parts
+go away is folded, `pillExpanded`). Its progress bars are `ProgressBar`s with `wave` on while
+the file moves (the rows' `wave`: sending, receiving, saving; never stalled).
 On them the module picks a meaning (`kind`, `size`), never a colour or a size in pixels. A
 button that asks first is a `ConfirmButton` (`ConfirmButton.qml`: the public button with
 `confirm`), which takes its question back when it hides and when what it acts on, its
@@ -64,8 +67,9 @@ module/
   TaildropPopupState.qml       the popup's one line for a device's sends or the saves
   TaildropFilesPanel.qml       the popup's second panel: the file list, scrolling
   TaildropFileList.qml         the one file list: a header per device, its files' capsules
-  TaildropFileCard.qml         a file's capsule: its name, state, buttons and bar
-  TaildropTransferRules.qml    transfers: file states, stalls, scheduling, offers, a file's save
+  TaildropFileCard.qml         a file's capsule: its name, status icon, state, buttons and bar
+  TaildropStatusIcon.qml       a file's status icon in its status's colour (capsules, popup lines)
+  TaildropTransferRules.qml    transfers: file states, the nine statuses, the summary pills, stalls, scheduling, offers, notifications, a file's save
   Serve{Rules,Client,Section}.qml        serve and Funnel
   Cert{Rules,Client,Section}.qml         certificates
   Lock{Rules,Client,Section}.qml         tailnet lock status

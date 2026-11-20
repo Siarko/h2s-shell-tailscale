@@ -233,6 +233,9 @@ TestCase {
               rules.statusLine("failed", 2, { reasons: ["Gone", "Not readable"] }), rules.statusLine("failed", 1, { reasons: [""] })],
              ["1 failed · Not readable", "2 failed · Gone", "2 failed", "1 failed"], "failed: the shared reason, else none");
         same([rules.statusLine("queued", 0), rules.statusLine("nope", 2)], ["", ""], "no count or no status: nothing");
+        same([rules.pillExpanded(true, [{ text: "1" }]), rules.pillExpanded(true, []), rules.pillExpanded(true, null),
+              rules.pillExpanded(false, [{ text: "1" }]), rules.pillExpanded(undefined, [{ text: "1" }])],
+             [true, false, false, false, false], "a pill stays expanded only while it has parts; its parts gone, it folds");
         // Waves only where the bar moves
         const row = (transfer, state, at) => rules.fileRow(transfer, file("a", state), at ?? suite.now + 1000);
         same([row(sendTo, "running").wave, row(saving, "running").wave, row(sendTo, "running", late).wave, row(sendTo, "queued").wave,

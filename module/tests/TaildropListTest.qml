@@ -1004,6 +1004,14 @@ TestCase {
             same([pills()[0] === sendPill, sendPill.expanded, sendPill.label], [true, true, "Sending 1/2"], "its counts changed: the same pill, still expanded");
             click(sendPill);
             same([sendPill.expanded, linesOf(sendPill)], [false, []], "… a second click collapses it");
+            // Expanded, its parts gone ("Sent 2/2"): it folds, and stays folded when parts come back
+            click(sendPill);
+            same(sendPill.expanded, true, "expanded again");
+            fake.taildrop = taildropOf(calls, [send("send-1", "laptop", [sent("a.txt"), sent("b.txt")])], extra);
+            same([pills()[0] === sendPill, sendPill.label, sendPill.expanded], [true, "Sent 2/2", false], "its parts gone: the same pill, folded");
+            fake.taildrop = taildropOf(calls, [send("send-1", "laptop", [file("a.txt", "queued"), sent("b.txt")])], extra);
+            same([pills()[0] === sendPill, sendPill.label, sendPill.expanded, linesOf(sendPill)], [true, "Sending 1/2", false, []],
+                 "… parts back: it stays folded");
 
             // --- the variants ---
             fake.taildrop = taildropOf(calls, [send("send-1", "laptop", [sent("a.txt"), sent("b.txt")])], Object.assign({}, extra, { waitingCount: 0, waiting: [] }));

@@ -168,6 +168,8 @@ ColumnLayout {
                         label: pill?.label ?? ""
                         kind: pill?.kind ?? "normal"
                         parts: pill?.parts ?? []
+                        // Its parts gone, it folds: it stays folded when they come back
+                        onPartsChanged: expanded = TaildropTransferRules.pillExpanded(expanded, parts)
                     }
                 }
             }
