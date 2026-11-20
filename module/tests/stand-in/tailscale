@@ -66,6 +66,8 @@
 #   sent/; the inbox (receiving) is the stand-in curl's files/
 #   SSH_CLIENT           from a 100.x address: `set --ssh=<change>` asks for the lose-ssh risk
 #                        and, with no terminal, aborts (as the real CLI)
+#   TS_FAKE_LOCK_FAIL    a count: that many `lock status` calls fail first (exit 1, as a daemon
+#                        that does not answer), counted in the state dir's "lock-failed" file
 #   TS_FAKE_CERT_DELAY   seconds `cert` takes to "issue" (after its checks, before writing)
 #   TS_FAKE_CERT_NOT_AFTER  the expiry written into the stand-in cert (default
 #                        "Feb 14 12:00:00 2027 GMT"); the stand-in openssl reads it back
@@ -1690,6 +1692,14 @@ case $command in
                 esac
                 shift
             done
+            if [ "${TS_FAKE_LOCK_FAIL:-0}" -gt 0 ] 2> /dev/null; then
+                failed=$(wc -l < "$STATE_DIR/lock-failed" 2> /dev/null || echo 0)
+                if [ "$failed" -lt "$TS_FAKE_LOCK_FAIL" ]; then
+                    echo x >> "$STATE_DIR/lock-failed"
+                    echo "failed to connect to local Tailscale service; is Tailscale running?" >&2
+                    exit 1
+                fi
+            fi
             if [ $json = true ]; then lock_json; else lock_text; fi
             exit 0
         fi

@@ -94,4 +94,5 @@ Needs h2s-shell with module API 1.35.
 
 ### Fixed
 
+- The tailnet lock status is read again when a read fails (after 2 s, doubling up to a minute) instead of staying unknown until the next connect.
 - A button that asks first ("Log out", "Remove", "Funnel on", "Stop all") no longer keeps its question while hidden or after what it acts on changed: shown again, it asks again instead of acting on one click.

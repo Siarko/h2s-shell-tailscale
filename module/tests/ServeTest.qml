@@ -359,6 +359,11 @@ TestCase {
         assertEqual(LockRules.attention(out).kind, "locked-out", "locked out: attention");
         same(LockRules.parse("Tailnet lock is NOT enabled.").ok, false, "the text form: not ok");
         same(LockRules.parse({ Enabled: true, NodeKeySigned: false, PublicKey: "tlpub:-x", NodeKey: "nodekey:00" }).lockedOut, false, "a malformed key: not called locked out");
+        same([0, 1, 2, 3, 10].map(failures => LockRules.retryMs(failures, 2000, 60000)), [2000, 4000, 8000, 16000, 60000],
+             "a failed read retried after 2 s, doubling, at most a minute");
+        same([LockRules.retryMs(-1, 2000, 60000), LockRules.retryMs(NaN, 2000, 60000), LockRules.retryMs(1e9, 2000, 60000)], [2000, 2000, 60000],
+             "… a count that is not one: the first wait; a huge one: the longest");
+        same([LockRules.retryMs(0, 0, 0), LockRules.retryMs(3, 500, 100)], [2000, 500], "… limits that are not ones: 2 s, never past the first");
     }
 
     function networkExit() {

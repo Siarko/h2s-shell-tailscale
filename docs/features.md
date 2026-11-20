@@ -303,6 +303,7 @@ Needs the operator.
 
 Status only: off, on and signed, or locked out.
 The page shows the keys to copy and the number of trusted keys.
+A status that could not be read is read again after 2 s, then 4 s, doubling up to a minute, while Tailscale runs.
 
 ## Diagnostics
 

@@ -453,6 +453,14 @@ check "openssl: logged" grep -q "^openssl x509 -noout -enddate -in " "$work/log"
 echo "=== stand-in tailscale: lock status (step 5) ==="
 fresh
 check "lock status --json, lock off: lock-disabled.json" cmp -s <("$TS" lock status --json) "$FIXTURES/lock-disabled.json"
+run "$work/out" "$work/err" env TS_FAKE_LOCK_FAIL=2 "$TS" lock status --json
+check "TS_FAKE_LOCK_FAIL=2: the first call fails (exit 1, nothing on stdout)" test "$status" = 1 -a ! -s "$work/out"
+run "$work/out" "$work/err" env TS_FAKE_LOCK_FAIL=2 "$TS" lock status --json
+check "… so does the second" test "$status" = 1
+run "$work/out" "$work/err" env TS_FAKE_LOCK_FAIL=2 "$TS" lock status --json
+check "… the third answers" test "$status" = 0
+check "… with the lock's JSON" cmp -s "$work/out" "$FIXTURES/lock-disabled.json"
+rm -f "$work/state/lock-failed"
 check "lock status: the real first line" test "$("$TS" lock status | head -n 1)" = "Tailnet Lock is NOT enabled."
 cp "$FIXTURES/lock-signed.json" "$work/state/lock.json"
 check "lock.json: printed by lock status --json" cmp -s <("$TS" lock status --json) "$FIXTURES/lock-signed.json"

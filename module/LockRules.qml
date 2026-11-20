@@ -61,6 +61,16 @@ Singleton {
         return lock?.lockedOut === true ? { kind: "locked-out", reason: "Locked out by tailnet lock", action: "Open web console" } : null;
     }
 
+    // After `failures` failed reads in a row (0: the first failure), the wait before the next
+    // read: minMs, doubling, at most maxMs. A read that fails is retried while Tailscale runs,
+    // never on a faster loop
+    function retryMs(failures, minMs, maxMs) {
+        const count = Number.isFinite(failures) && failures > 0 ? Math.floor(failures) : 0;
+        const low = Number.isFinite(minMs) && minMs > 0 ? minMs : 2000;
+        const high = Number.isFinite(maxMs) && maxMs >= low ? maxMs : low;
+        return Math.min(high, low * Math.pow(2, Math.min(count, 16)));
+    }
+
     // One line for the page
     function summary(lock) {
         if (!lock || lock.ok !== true)

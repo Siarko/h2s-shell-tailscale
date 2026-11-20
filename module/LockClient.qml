@@ -4,7 +4,10 @@ import qs.api
 
 // Tailnet lock's live side (delivery step 5): status only. `tailscale lock status --json` (any
 // user may) is read once Tailscale runs and when this computer's key changes while it runs, when the
-// page shows it, and after the computer slept — never on a clock. Nothing here changes the lock.
+// page shows it, and after the computer slept — never on a clock. A read that fails (no answer
+// in time, an answer that cannot be read) is retried with a backoff (lockRetryMinMs, doubling to
+// lockRetryMaxMs) while Tailscale runs; the value read last is kept meanwhile, none until one
+// is read. Nothing here changes the lock.
 QtObject {
     id: root
 
@@ -30,14 +33,28 @@ QtObject {
     // seconds' delay costs nothing.
     property int lockSettleMs: 8000
     on_TriggerChanged: {
-        if (_trigger !== "")
+        if (_trigger !== "") {
             _settle.restart();
-        else
+        } else {
             _settle.stop();
+            _stopRetry();
+        }
     }
     readonly property Timer _settle: Timer {
         interval: root.lockSettleMs
         onTriggered: root.read()
+    }
+
+    property int lockRetryMinMs: 2000
+    property int lockRetryMaxMs: 60000
+    // Failed reads in a row
+    property int _failures: 0
+    readonly property Timer _retry: Timer {
+        onTriggered: root.read()
+    }
+    function _stopRetry() {
+        _retry.stop();
+        _failures = 0;
     }
 
     function read() {
@@ -51,12 +68,23 @@ QtObject {
         // Not answered when the client stopped meanwhile (its _life below resets `reading`)
         client._run(client._tailscaleArgv({ argv: ["tailscale", "lock", "status", "--json"] }), client._limitMs("read"), result => {
             reading = false;
-            reads++;
-            if (result.ok) {
-                const parsed = LockRules.parse(result.stdout);
-                if (parsed.ok)
-                    lock = parsed;
+            const parsed = result.ok ? LockRules.parse(result.stdout) : null;
+            if (parsed?.ok === true) {
+                lock = parsed;
+                _retry.stop();
+                _failures = 0;
+                client._logOutcome("lock status --json", true, "");
+            } else {
+                client._logOutcome("lock status --json", false, result.ok ? "an answer that could not be read" : TailscaleRules.runError(result).message);
+                // Only while it still matters (a read asked for while stopped is not retried)
+                if (_trigger !== "") {
+                    _retry.interval = LockRules.retryMs(_failures, lockRetryMinMs, lockRetryMaxMs);
+                    _failures++;
+                    _retry.restart();
+                }
             }
+            // Counted once the answer is in: what it left shows with the count
+            reads++;
             if (_again) {
                 _again = false;
                 Qt.callLater(read);
@@ -72,6 +100,7 @@ QtObject {
                 root.lock = null;
                 root.reading = false;
                 root._again = false;
+                root._stopRetry();
             }
         }
     }

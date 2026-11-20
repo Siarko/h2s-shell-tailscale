@@ -118,6 +118,7 @@ A scenario comes from `TS_FAKE_STATE`, else from the file `scenario` in the stat
 | file `serve-fail-after-write` in the state dir | that `funnel` run fails after it wrote the config |
 | `TS_FAKE_SEND_DELAY=<seconds>` | each file of a `file cp` takes this long between its bus updates (started, half, finished) |
 | `TS_FAKE_SEND_STALL=<name>` | that file of a `file cp` stops after its first bus line and holds until killed, or until a file `send-release` shows up in the state dir |
+| `TS_FAKE_LOCK_FAIL=<count>` | that many `lock status` calls fail first (counted in the state dir's file `lock-failed`), then it answers |
 
 Some cases of the stand-in `curl`.
 

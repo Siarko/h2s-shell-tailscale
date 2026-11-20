@@ -398,7 +398,27 @@ TestCase {
             same(lock.module.privileged.calls.map(call => call.what).slice(-2), ["Turn off Funnel", "Turn off Funnel"], "… each said what for");
         });
 
-        then(lock, "next", () => true, () => plainScenario());
+        then(lock, "next", () => true, () => lockRetryScenario());
+    }
+
+    // ---- The tailnet-lock read fails twice: retried on its backoff, one log line each way ----
+    function lockRetryScenario() {
+        const retry = scenario("lock-retry", { env: { TS_FAKE_LOCK_FAIL: "2" }, setup: ["cp \"" + fixtures + "/lock-locked-out.json\" \"$1/state/lock.json\""] });
+        then(retry, "set up", () => retry.client !== null, () => {
+            retry.client.tailnetLock.lockRetryMinMs = 200;
+            retry.client.tailnetLock.lockRetryMaxMs = 400;
+            // What each answer left, as it came
+            retry.afterReads = [];
+            retry.client.tailnetLock.readsChanged.connect(() => retry.afterReads.push(retry.client.tailnetLock.lock === null ? "unknown" : "read"));
+        });
+        then(retry, "read on the retry", () => retry.client.tailnetLock.lock !== null, () => {
+            same(retry.afterReads, ["unknown", "unknown", "read"], "a failed read leaves the lock unknown, never \"off\"");
+            assertEqual(retry.client.tailnetLock.reads, 3, "two failed reads, retried by themselves, the third answers");
+            assert(retry.client.tailnetLock.lock.lockedOut, "… what it read: locked out");
+            assertEqual(retry.client.logCounts["lock status --json"], 2, "one log line for the failures, one for the recovery");
+            assert(!retry.client.tailnetLock._retry.running, "… no retry left running");
+        });
+        then(retry, "next", () => true, () => plainScenario());
     }
 
     function plainScenario() {
