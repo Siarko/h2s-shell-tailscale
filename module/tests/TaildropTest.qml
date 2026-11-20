@@ -38,6 +38,7 @@ TestCase {
         saving();
         folders();
         choosing();
+        off();
         popupRows();
     }
 
@@ -311,5 +312,21 @@ TestCase {
         same(rules.chooserNote(answer({ error: "could not\n open\u202e it" })), "could not open it", "… an error: plain, one line");
         assertEqual(rules.chooserNote(answer({ error: "x".repeat(500) })).length, 120, "… capped");
         same(rules.chooserNote(null), "", "… no answer: nothing");
+    }
+
+    // Taildrop on or off on this computer
+    function off() {
+        const on = rules.offState(true, 3);
+        same(on, { summary: "", tone: "normal", panelNote: "", canSend: true, notifyArrivals: true, autoSave: true }, "on: nothing said, everything allowed");
+        same(rules.offState(undefined, 0).canSend, true, "… the setting unset: on (the default)");
+        const quiet = rules.offState(false, 0);
+        same([quiet.summary, quiet.tone, quiet.canSend, quiet.notifyArrivals, quiet.autoSave], ["Off · Tailscale still accepts files", "muted", false, false, false],
+             "off, nothing waiting: no sending, no arrival notifications, no auto-save; muted, files still accepted");
+        assertEqual(quiet.panelNote, "Taildrop is off here. Tailscale still accepts files sent to this computer and keeps them in its inbox until saved.",
+                    "… the panel says what still happens");
+        same(rules.offState(false, 2).summary, "Off · 2 files in Tailscale's inbox", "off with files waiting: their count");
+        same(rules.offState(false, 1).summary, "Off · 1 file in Tailscale's inbox", "… one file");
+        same(rules.offState(false, -1).summary, "Off · Tailscale still accepts files", "… the count unknown (not the operator): files still accepted");
+        same(rules.offState(false, "x").summary, "Off · Tailscale still accepts files", "… not a number: the same");
     }
 }

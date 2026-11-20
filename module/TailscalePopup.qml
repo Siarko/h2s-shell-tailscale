@@ -9,7 +9,7 @@ import qs.api
 // first, capped (the widget's preset), with "Send file…" for the operator (the shell's file
 // chooser, then a row under the device: Send, its sends' progress, their result); received
 // files waiting with Save, the saves' progress ("Saving 2 of 5") and result; Settings… and the
-// web console. With more than 2 files in the transfers it shows, the popup is two panels
+// web console. Taildrop off on this computer: no "Send file…", the waiting count without Save. With more than 2 files in the transfers it shows, the popup is two panels
 // side by side, as the calendar's: this one, a rule, and the files panel (TaildropFilesPanel,
 // the one file list: a header per device, its files' capsules, a rule between devices;
 // "Received files"), the device rows then only their line and bar; with 2 or fewer, the one-line
@@ -283,6 +283,7 @@ Item {
                                 SmallButton {
                                     objectName: "tailscalePopupSend"
                                     visible: TailscaleWidgetRules.canSendTo(_deviceRow.modelData, root.view?.phase, root.taildrop?.isOperator)
+                                             && root.taildrop?.enabled !== false
                                     label: "Send file…"
                                     size: "xs"
                                     // The shell's chooser; the files picked show in the row below
@@ -321,7 +322,8 @@ Item {
                     }
                     SmallButton {
                         objectName: "tailscalePopupSave"
-                        visible: root.taildrop?.canSave === true
+                        // Taildrop off: the count only, so the files are not forgotten
+                        visible: root.taildrop?.canSave === true && root.taildrop?.enabled !== false
                         label: "Save"
                         size: "s"
                         available: TaildropTransferRules.saveOffer(root.taildrop?.waitingCount ?? 0, root.client?.operation ?? "").available

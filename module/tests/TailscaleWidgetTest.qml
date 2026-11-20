@@ -354,7 +354,7 @@ TestCase {
         // Connected, with crafted names everywhere the tailnet names something. The taildrop
         // an object of its own: createObject copies the plain client, and lists nested that
         // deep would no longer be arrays
-        const liveDrop = Qt.createQmlObject("import QtQuick\nQtObject { property int waitingCount: 2; property bool busWaiting: true; "
+        const liveDrop = Qt.createQmlObject("import QtQuick\nQtObject { property int waitingCount: 2; property bool busWaiting: true; property bool enabled: true; "
             + "property string statusText: \"2 files received\"; property bool isOperator: true; property bool canSave: true; property string saveError: \"\"; "
             + "property var transfers: []; function chooseForPopup() {} function save() {} }", suite, "liveDrop");
         liveDrop.transfers = [{ id: "save-1", kind: "save", targetId: "", targetName: "", origin: "page", message: "", pageCleared: false, popupCleared: false,
@@ -430,6 +430,9 @@ TestCase {
         assert(!shown(find(widget, "tailscaleWidgetBadge")), "… no badge without files");
         widget.client = live;
         assert(shown(find(widget, "tailscaleWidgetBadge")), "… the badge while files wait");
+        liveDrop.enabled = false;
+        assert(!shown(find(widget, "tailscaleWidgetBadge")), "… none while Taildrop is off on this computer");
+        liveDrop.enabled = true;
         assert(!shown(find(widget, "tailscaleWidgetExitMark")), "… no mark without an exit node");
         widget.destroy();
 

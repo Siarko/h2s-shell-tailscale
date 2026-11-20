@@ -600,6 +600,24 @@ Singleton {
         return connected === true && operator === true;
     }
 
+    // Taildrop on or off on this computer (the module setting mod.tailscale.taildrop; off is
+    // the module's own: Tailscale still accepts files sent here and keeps them in its inbox)
+    // → { summary, tone, panelNote, canSend, notifyArrivals, autoSave }. On: nothing to say,
+    // everything allowed. Off: no sending, no arrival notifications, no auto-save; the page's
+    // summary says so in muted text — with the files in the inbox when `waitingCount` > 0, else
+    // that files are still accepted (also while the count is unknown, -1) — and the panel's
+    // note says what still happens. `enabled` anything but false counts as on (the default)
+    function offState(enabled, waitingCount) {
+        if (enabled !== false)
+            return { summary: "", tone: "normal", panelNote: "", canSend: true, notifyArrivals: true, autoSave: true };
+        const count = Math.floor(Number(waitingCount));
+        const summary = Number.isFinite(count) && count > 0 ? "Off · " + (count === 1 ? "1 file" : count + " files") + " in Tailscale's inbox"
+            : "Off · Tailscale still accepts files";
+        return { summary: summary, tone: "muted",
+                 panelNote: "Taildrop is off here. Tailscale still accepts files sent to this computer and keeps them in its inbox until saved.",
+                 canSend: false, notifyArrivals: false, autoSave: false };
+    }
+
     // The waiting files on one line ("" none): "2 files waiting · a.txt, b.txt", each name
     // made safe to show (displayName), the whole capped at 200 characters with "…";
     // "Files waiting" while the count is unknown (`count` -1) and the bus says files wait.

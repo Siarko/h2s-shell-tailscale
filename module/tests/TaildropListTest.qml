@@ -853,6 +853,7 @@ TestCase {
             _window.visible = false;
         });
         pageFrame();
+        offPanel();
     }
 
     // ---- the page in the settings window's frame ----
@@ -954,6 +955,33 @@ TestCase {
             same(calls, [["autoSave", true], ["conflict", "overwrite"]], "the switch and the dropdown call the client");
             calls.length = 0;
 
+            // --- Taildrop on this computer: the switch in the heading ---
+            const onSwitch = findAll(section, "taildropEnabled")[0];
+            let heading = onSwitch.parent;
+            while (heading && heading.text !== "Taildrop")
+                heading = heading.parent;
+            assert(heading !== null && heading !== undefined, "the switch stands in the \"Taildrop\" heading");
+            assert(Math.abs(rightEdge(onSwitch) - section.width) <= 1, "… at the right end of its line");
+            assertEqual(Math.round(onSwitch.mapToItem(section, 0, onSwitch.height / 2).y), Math.round(heading.mapToItem(section, 0, heading.height / 2).y),
+                        "… on the heading's line");
+            same([onSwitch.checked, onSwitch.children.some(child => child.text === "Taildrop on this computer")], [true, true],
+                 "… on by default, its tooltip \"Taildrop on this computer\"");
+            const offTaildrop = Object.assign({}, extra, { waitingCount: 2, enabled: false, off: TaildropRules.offState(false, 2), autoSave: false,
+                                                           setEnabled: record("enabled") });
+            fake.taildrop = taildropOf(calls, [], offTaildrop);
+            same([onSwitch.checked, summary().text, String(summary().color)], [false, "Off · 2 files in Tailscale's inbox", String(Api.theme.textMuted)],
+                 "off: the switch shows it, the summary says the files wait in Tailscale's inbox, muted");
+            const autoSwitch = findAll(section, "taildropAutoSave")[0];
+            same([autoSwitch.checked, autoSwitch.enabled], [false, false], "… the auto-save switch off and unavailable");
+            fake.taildrop = taildropOf(calls, [], Object.assign({}, offTaildrop, { waitingCount: 0, off: TaildropRules.offState(false, 0) }));
+            same(summary().text, "Off · Tailscale still accepts files", "… nothing waiting: Tailscale still accepts files");
+            same([section.addDropped(["file:///home/user/dropped.txt"]), section.filesOpen], [false, false], "… a drop on the row refused");
+            onSwitch.toggled();
+            fake.taildrop = taildropOf(calls, [stalledSend], Object.assign({}, extra, { setEnabled: record("enabled") }));
+            onSwitch.toggled();
+            same(calls, [["enabled", true], ["enabled", false]], "the switch turns it on and off");
+            calls.length = 0;
+
             filesButton().clicked();
             same(section.filesOpen, true, "\"Files…\": the panel open");
         });
@@ -1001,5 +1029,34 @@ TestCase {
             fake.destroy();
             _window.visible = false;
         });
+    }
+
+    // Taildrop off on this computer: the panel without its send part, its note, the waiting
+    // files with Save and Open folder, the list of what still runs with its "×"
+    function offPanel() {
+        const calls = [];
+        const fake = fakeClient();
+        const running = send("send-1", "laptop", [file("a.txt", "running", { bytes: 400 })]);
+        fake.taildrop = taildropOf(calls, [running], {
+            enabled: false, off: TaildropRules.offState(false, 2), waitingCount: 2, waiting: [{ shown: "f.bin" }, { shown: "g.bin" }],
+            targets: [{ id: "p1", name: "phone", note: "", available: true }], save: (...args) => { calls.push(["save"].concat(args)); return true; }
+        });
+        const panel = _panel.createObject(null, { client: fake });
+        findAll(panel, "taildropFileList")[0].ready = true;
+        const note = findAll(panel, "taildropOffNote")[0];
+        same([shown(note), note.text, note.textFormat], [true, "Taildrop is off here. Tailscale still accepts files sent to this computer and keeps them in its inbox until saved.", Text.PlainText],
+             "off: the note says Tailscale still accepts files and keeps them");
+        same(["taildropTargets", "taildropChooseFiles", "taildropPathField", "taildropSend"].map(name => findAll(panel, name).some(item => shown(item))),
+             [false, false, false, false], "… no send part");
+        same(findAll(panel, "taildropWaiting")[0].text, "2 files waiting · f.bin, g.bin", "… the waiting files listed");
+        const saveButton = findAll(panel, "taildropSave")[0];
+        same([shown(saveButton), saveButton.available, shown(findAll(panel, "taildropOpenFolder")[0])], [true, true, true], "… with Save and Open folder");
+        saveButton.clicked();
+        same(calls, [["save", "user"]], "… Save saves by hand");
+        same(keysIn(panel), ["send:p-laptop", "send-1/0"], "… a send still running listed, with its \"×\"");
+        fake.taildrop = taildropOf(calls, [], { off: TaildropRules.offState(true, 0) });
+        same([shown(findAll(panel, "taildropOffNote")[0]), shown(findAll(panel, "taildropChooseFiles")[0])], [false, true], "on: no note, the send part back");
+        panel.destroy();
+        fake.destroy();
     }
 }

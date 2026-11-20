@@ -2,14 +2,15 @@
 
 ## Settings
 
-Two settings, declared in `module/module.json`; the first is global, the second per profile:
+Three settings, declared in `module/module.json`; the first two are global, the third per profile:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mod.tailscale.openLoginInBrowser` | bool | `true` | open Tailscale's login page in the browser; off: the link is only shown, to copy |
+| `mod.tailscale.taildrop` | bool | `true` | Taildrop on this computer; off: nothing is sent, received files raise no notification and are not saved by themselves (Tailscale still accepts them) |
 | `mod.tailscale.taildropNotifications` | enum | `"stay"` | how a Taildrop transfer's progress notification shows: `"stay"` on screen until done, `"brief"` briefly, then in the notification list |
 
-The first is on the module's page, next to the login link; the second under Taildrop.
+The first is on the module's page, next to the login link; the second is the switch in the "Taildrop" heading; the third under Taildrop.
 
 ## Bar widget
 

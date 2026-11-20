@@ -73,7 +73,8 @@ QtObject {
         : (defaultFolder !== "" ? defaultFolder : _systemDefault)
     readonly property bool folderIsDefault: TaildropRules.folderProblem(_folderSetting) !== ""
     readonly property string conflict: TaildropRules.conflictPolicies.includes(_conflictSetting) ? _conflictSetting : TaildropRules.defaultConflict
-    readonly property bool autoSave: _autoSaveSetting
+    // Auto-save as set, while Taildrop is on (off keeps the setting for when it is on again)
+    readonly property bool autoSave: _autoSaveSetting && off.autoSave
     // Saving by itself never replaces a file: any device allowed to send could replace
     // same-named files in the folder
     readonly property string autoConflict: conflict === "overwrite" ? "rename" : conflict
@@ -102,11 +103,39 @@ QtObject {
         return true;
     }
 
-    // Only while files can be saved without a prompt (the operator)
+    // Only while files can be saved without a prompt (the operator) and Taildrop is on
     function setAutoSave(on) {
+        if (!enabled)
+            return false;
         _autoSaveSetting = on === true && canSave;
         store?.set("taildrop.autoSave", _autoSaveSetting);
         if (_autoSaveSetting)
+            _requestAutoSave();
+        return true;
+    }
+
+    // ---- On or off on this computer ----
+
+    // The module setting mod.tailscale.taildrop (global, on by default). Off is the module's
+    // own: Tailscale still accepts files sent here and keeps them in its inbox. While off
+    // nothing is sent (the page, the popup and IPC refused), an arrival makes no notification
+    // and auto-save does not run, and no new progress notification is made; transfers running
+    // when it goes off finish (their "×" stays), and saving by hand still works.
+    // What off means for each view: TaildropRules.offState
+    readonly property bool enabled: module?.value("taildrop") !== false
+    readonly property var off: TaildropRules.offState(enabled, waitingCount)
+
+    // The heading's switch → "" when written, else why not (the shell's answer)
+    function setEnabled(on) {
+        return module?.setValue("taildrop", on === true) ?? "no module";
+    }
+
+    // Off: the popup's choices go with its "Send file…". On again: auto-save as it was, on
+    // the files that wait (as when auto-save is switched on)
+    onEnabledChanged: {
+        if (!enabled)
+            _dropPopupChoices();
+        else if (_autoSaveSetting && canSave)
             _requestAutoSave();
     }
 
@@ -269,7 +298,7 @@ QtObject {
     // it). Nothing chosen: the choice it had stays; why nothing opened shows under the device
     function chooseForPopup(deviceId) {
         const id = String(deviceId ?? "");
-        if (id === "" || !running)
+        if (id === "" || !running || !enabled)
             return false;
         _setPopupNote(id, "");
         return _choose({ mode: "openMany", title: "Files to send" }, result => {
@@ -331,6 +360,8 @@ QtObject {
 
     // The page's "Choose files…": the files chosen join the list
     function chooseFiles() {
+        if (!enabled)
+            return false;
         return _choose({ mode: "openMany", title: "Files to send" }, result => {
             const paths = TaildropRules.chosenPaths(result);
             if (paths.length > 0)
@@ -406,6 +437,8 @@ QtObject {
             sendError = message;
             return false;
         };
+        if (!off.canSend)
+            return refuse("Taildrop is off");
         if (!canSend)
             return refuse("Needs the operator");
         const devices = wantedIds.filter((id, index) => id !== "" && wantedIds.indexOf(id) === index).map(id => targets.find(item => item.id === id) ?? null);
@@ -734,7 +767,8 @@ QtObject {
                 continue;
             }
             if (note === null) {
-                if (!running)
+                // Off: no new notification (the ones made go on)
+                if (!running || !enabled)
                     continue;
                 notes[transfer.id] = _showNote(transfer.id, answer);
                 changed = true;
@@ -850,6 +884,11 @@ QtObject {
     // 1.12, format "plain": never read as markup), one per line (a plain body keeps its line
     // breaks, module API 1.28)
     function _arrived(names) {
+        // A new arrival: everything may be tried again
+        _autoTried = [];
+        // Off: nothing said, nothing saved by itself (the count still follows)
+        if (!off.notifyArrivals)
+            return;
         const actions = canSave && !autoSave ? [{ id: "save", label: "Save", onTriggered: () => root.save("user") }] : [];
         notices = notices.concat([{ names: names, actions: actions.map(action => action.id) }]).slice(-20);
         module?.notify(names.length === 1 ? "File received" : names.length + " files received", {
@@ -857,8 +896,6 @@ QtObject {
             actions: actions,
             format: "plain"
         });
-        // A new arrival: everything may be tried again
-        _autoTried = [];
         if (autoSave && canSave)
             _requestAutoSave();
     }

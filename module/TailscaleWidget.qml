@@ -4,11 +4,11 @@ import qs.api
 // Tailscale's bar widget (step 6): one glyph coloured by the client's state the way the
 // network widget colours its links (dim: nothing to use; plain: off; accent: connected; the
 // warning colour: something needs the user), a small globe beside it while an exit node
-// carries the internet traffic, a badge while received Taildrop files wait, and optionally a
-// short text (its preset: none, the state, the exit node's name). A click opens its popup
-// (TailscalePopup), which the shell tells this entry's preset (its `opener`). It renders the
-// live client's state (the module's main's: module.main?.client) and runs nothing:
-// no timer, no process. Not on the bar by default — added in Settings → Bar like any widget.
+// carries the internet traffic, a badge while received Taildrop files wait (not while
+// Taildrop is off), and optionally a short text (its preset: none, the state, the exit
+// node's name). A click opens its popup (TailscalePopup), which the shell tells this entry's
+// preset (its `opener`). It renders the live client's state (the module's main's:
+// module.main?.client) and runs nothing: no timer, no process. Not on the bar by default — added in Settings → Bar like any widget.
 PopupWidget {
     id: root
     objectName: "tailscaleWidget"
@@ -30,7 +30,7 @@ PopupWidget {
     readonly property string textMode: TailscaleWidgetRules.textMode(_preset("text", "none"))
     readonly property string barText: TailscaleWidgetRules.barText(summary, textMode, 16)
     readonly property var badge: TailscaleWidgetRules.badge(client?.taildrop?.waitingCount ?? 0, client?.taildrop?.busWaiting ?? false,
-                                                            _preset("badge", true) !== false)
+                                                            _preset("badge", true) !== false && client?.taildrop?.enabled !== false)
 
     function _tone(tone) {
         return tone === "accent" || tone === "pending" ? Api.theme.accent : tone === "warning" ? Api.theme.warning

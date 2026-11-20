@@ -15,7 +15,7 @@ import qs.api
 //   - `dataDirectory`: the scenario's own folder ("" none); `log` keeps module.log's one line per
 //     key for the scenario alone, writes through the shell's handle, records each line (`logged`);
 //   - `openSettings` only counts (`settingsOpened`); `chooseFiles` is the shell's handle's;
-//   - `value` reads the scenario's `settings`.
+//   - `value` reads the scenario's `settings`, `setValue` writes them.
 QtObject {
     id: root
 
@@ -89,6 +89,11 @@ QtObject {
     property var settings: ({})
     function value(key) {
         return settings[String(key)];
+    }
+    // Written as the shell's setValue would (→ "" when written)
+    function setValue(key, newValue) {
+        settings = Object.assign({}, settings, { [String(key)]: newValue });
+        return "";
     }
     // The bar widget's presets (module API 1.3): none set, the manifest's defaults apply
     function presetValue(type, preset, key) {

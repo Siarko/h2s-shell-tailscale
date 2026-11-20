@@ -211,7 +211,7 @@ QtObject {
         // kind, state, files [states], stalled (files with no progress for the stall time) }],
         // waitingCount (-1 unknown: not the operator), busWaiting, incoming, saved [outcomes:
         // saved | left | failed], saveError, operator, canSave, folderSet, conflict, autoSave,
-        // notices (arrival notifications made) }
+        // notices (arrival notifications made), enabled (Taildrop on on this computer) }
         function taildrop(): string {
             const drop = main.client.taildrop;
             const newest = drop.transfers.find(transfer => transfer.kind === "send") ?? null;
@@ -231,13 +231,13 @@ QtObject {
                 waitingCount: drop.waitingCount, busWaiting: drop.busWaiting,
                 incoming: drop.incoming.length, saved: drop.saved.map(item => item.outcome), saveError: drop.saveError !== "",
                 operator: drop.isOperator, canSave: drop.canSave, folderSet: drop.folder !== "", conflict: drop.conflict,
-                autoSave: drop.autoSave, notices: drop.notices.length
+                autoSave: drop.autoSave, notices: drop.notices.length, enabled: drop.enabled
             });
         }
 
         // Sends one file (an absolute path) to a device by its stable id — the operator only, as
         // this user: never a password prompt. Queued behind a send to the same device; the
-        // page's list is left alone
+        // page's list is left alone. Refused while Taildrop is off (sendState "failed")
         function sendFile(deviceId: string, path: string): void {
             const drop = main.client.taildrop;
             const parsed = TaildropRules.parsePaths(path);

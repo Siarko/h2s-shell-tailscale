@@ -25,6 +25,8 @@
     "settings": [
         { "key": "mod.tailscale.openLoginInBrowser", "label": "Open Tailscale's login page in the browser", "type": "bool",
           "default": true, "global": true, "hint": "Off: the login link is only shown, to copy" },
+        { "key": "mod.tailscale.taildrop", "label": "Taildrop on this computer", "type": "bool", "default": true, "global": true,
+          "hint": "Off: nothing is sent or saved by itself; Tailscale still accepts files sent here" },
         { "key": "mod.tailscale.taildropNotifications", "label": "Transfer notifications", "type": "enum", "default": "stay",
           "options": [{ "value": "stay", "label": "On screen until done" }, { "value": "brief", "label": "Briefly, then in the notification list" }] }
     ],

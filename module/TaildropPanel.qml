@@ -10,7 +10,9 @@ import qs.api
 // they run and nothing is chosen; the receive part — the files waiting in Tailscale's inbox
 // with Save and Open folder, the files still coming in; then Taildrop's one file list
 // (TaildropFileList, the page's transfers), as in the popup's files panel. A 1-px rule under
-// each part. It does not scroll: its holder does. Every action is TaildropClient's, every
+// each part. Taildrop off on this computer: no send part, a note that Tailscale still accepts
+// files and keeps them in its inbox (TaildropRules.offState), the receive part and the list
+// as before (saving by hand, and the "×" of what still runs). It does not scroll: its holder does. Every action is TaildropClient's, every
 // decision the rules'.
 ColumnLayout {
     id: root
@@ -21,7 +23,8 @@ ColumnLayout {
     readonly property var taildrop: client?.taildrop ?? null
     readonly property bool _connected: client?.view?.phase === "running"
     readonly property bool _operator: taildrop?.isOperator ?? false
-    readonly property bool _sending: TaildropRules.canAddFiles(_connected, _operator)
+    readonly property var _off: taildrop?.off ?? TaildropRules.offState(true, 0)
+    readonly property bool _sending: TaildropRules.canAddFiles(_connected, _operator) && _off.canSend
     // The devices that can receive, by id, and their ids in order (the pills' model)
     readonly property var _targetsById: {
         const map = {};
@@ -78,6 +81,12 @@ ColumnLayout {
     Line {
         visible: !root._operator
         text: "Sending and saving files needs the operator"
+        color: Api.theme.textMuted
+    }
+    Line {
+        objectName: "taildropOffNote"
+        visible: text !== ""
+        text: root._off.panelNote
         color: Api.theme.textMuted
     }
 

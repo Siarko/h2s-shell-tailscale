@@ -10,7 +10,10 @@ import qs.api
 // holding everything that sends, receives and lists files (TaildropPanel); files dropped on
 // the row join the send list and open it. Then the settings, each control at the right end of
 // its row: where received files go, what happens when a name is taken, auto-save, how a
-// transfer's notification shows. Everything it does is TaildropClient's.
+// transfer's notification shows. The heading's switch turns Taildrop on or off on this
+// computer (TaildropRules.offState: off, the summary says that Tailscale still accepts files
+// and how many wait in its inbox, the auto-save switch shows off and unavailable). Everything
+// it does is TaildropClient's.
 ColumnLayout {
     id: root
 
@@ -24,7 +27,7 @@ ColumnLayout {
     readonly property bool _connected: client?.view?.phase === "running"
     readonly property bool _operator: taildrop?.isOperator ?? false
     readonly property bool _free: client !== null && !client.busy
-    readonly property bool _canAdd: TaildropRules.canAddFiles(_connected, _operator)
+    readonly property bool _canAdd: TaildropRules.canAddFiles(_connected, _operator) && _off.canSend
     // Files dropped on the summary row (their URLs): they join the send list and the panel
     // opens → true; files that cannot be added (not connected, not the operator) → false,
     // nothing taken, and the drop is refused
@@ -36,6 +39,7 @@ ColumnLayout {
         return true;
     }
 
+    readonly property var _off: taildrop?.off ?? TaildropRules.offState(true, 0)
     readonly property var _summary: TaildropTransferRules.pageSummary(taildrop?.transfers ?? [], taildrop?.waitingCount ?? 0,
         { now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, progressKnown: taildrop?.progressKnown, busWaiting: taildrop?.busWaiting === true })
 
@@ -56,6 +60,14 @@ ColumnLayout {
     SectionTitle {
         Layout.fillWidth: true
         text: "Taildrop"
+        ToggleSwitch {
+            objectName: "taildropEnabled"
+            checked: root.taildrop?.enabled !== false
+            onToggled: root.taildrop?.setEnabled(!checked)
+            HoverTip {
+                text: "Taildrop on this computer"
+            }
+        }
     }
     Line {
         visible: !root._connected
@@ -112,12 +124,12 @@ ColumnLayout {
             spacing: 10
             Text {
                 objectName: "taildropSummary"
-                readonly property string tone: root._summary.text === "" ? "muted" : root._summary.tone
+                readonly property string tone: root._off.summary !== "" ? root._off.tone : root._summary.text === "" ? "muted" : root._summary.tone
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 maximumLineCount: 1
-                text: root._summary.text || "No transfers"
+                text: root._off.summary || root._summary.text || "No transfers"
                 font.family: Api.theme.fontFamily
                 font.pixelSize: Api.theme.fontSizeBody
                 color: tone === "warning" ? Api.theme.warning : tone === "muted" ? Api.theme.textMuted : Api.theme.textPrimary
@@ -184,7 +196,7 @@ ColumnLayout {
         ToggleSwitch {
             objectName: "taildropAutoSave"
             checked: root.taildrop?.autoSave === true
-            enabled: root.taildrop?.canSave === true
+            enabled: root.taildrop?.canSave === true && root.taildrop?.enabled !== false
             onToggled: root.taildrop?.canSave && root.taildrop.setAutoSave(!checked)
         }
     }

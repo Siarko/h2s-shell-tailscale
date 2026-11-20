@@ -86,8 +86,8 @@ stand-ins and nothing reaches a real pkexec. This lets tests drive the stand-in 
 
 | Function | Effect |
 |---|---|
-| `taildrop` | JSON: targets, the newest send's state (`sendState`: `checking`, `sending`, `done`, `failed`, `cancelled`; `failed` too when the last request was refused) and its files' states, `transfers` (each with `id`, `kind` `send` or `save`, `state` `checking`, `running`, `done`, `failed` or `cancelled`, its files' states, `stalled`: how many have had no progress for 2 minutes), waiting count (`-1` if unknown), saves (`saved`: each file's outcome, `saved`, `left` or `failed`), operator, folder, conflict policy, auto-save |
-| `sendFile <device id> <absolute path>` | send one file to a device by its stable id (operator); queued behind a send to the same device |
+| `taildrop` | JSON: targets, the newest send's state (`sendState`: `checking`, `sending`, `done`, `failed`, `cancelled`; `failed` too when the last request was refused) and its files' states, `transfers` (each with `id`, `kind` `send` or `save`, `state` `checking`, `running`, `done`, `failed` or `cancelled`, its files' states, `stalled`: how many have had no progress for 2 minutes), waiting count (`-1` if unknown), saves (`saved`: each file's outcome, `saved`, `left` or `failed`), operator, folder, conflict policy, auto-save, `enabled` (Taildrop on this computer) |
+| `sendFile <device id> <absolute path>` | send one file to a device by its stable id (operator); queued behind a send to the same device; refused while Taildrop is off ("Taildrop is off") |
 | `cancelSend` | stop every running send |
 | `cancelTransfer <transfer id>` | stop one transfer, a send or a save (its id from `taildrop`); a save's files not saved stay waiting |
 | `skipFile <transfer id> <index>` | A file's "×", without asking (its index in that transfer's files): stop that file, the next goes on; a stopped save stays waiting |
