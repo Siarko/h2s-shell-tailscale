@@ -26,6 +26,8 @@ Rectangle {
     readonly property int _gap: Math.round(Api.theme.fontSizeSmall / 2)
 
     Layout.fillWidth: true
+    // A holder sized by its content gets the capsule's own width, not 0
+    implicitWidth: _column.implicitWidth + 2 * Api.theme.row.horizontalPadding
     implicitHeight: _column.implicitHeight + 2 * _gap
     radius: Api.theme.row.radius
     color: Api.theme.surface

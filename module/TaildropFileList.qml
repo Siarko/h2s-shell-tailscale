@@ -56,7 +56,9 @@ ColumnLayout {
                 objectName: "taildropListRule"
                 visible: _item.isHeader && _item.entry.rule === true
                 Layout.fillWidth: true
-                Layout.topMargin: root._gap
+                // The gap above the rule as below it (the item's spacing): the list's own
+                // spacing plus this margin
+                Layout.topMargin: root._gap - root.spacing
                 implicitHeight: 1
                 color: Api.theme.divider
             }

@@ -245,6 +245,9 @@ TestCase {
         const troubled = rules.popupRow(null, Object.assign({}, sending, { problem: true, stall: stall, waiting: waiting }), "p1").state;
         same([troubled.tone, troubled.bar.kind], ["warning", "warning"], "a problem (a stall, a failed file): the line and the bar in warning");
         same([troubled.stall, troubled.waiting], [stall, waiting], "… one panel: the stalled file's line (its \"×\") and the waiting file's (its \"Send now\")");
+        const alone = rules.popupRow(null, Object.assign({}, sending, { files: [file("a", { sent: 500 })], problem: true, stall: stall }), "p1").state;
+        same([alone.label, alone.nameLine, alone.text, alone.tone, alone.stall, alone.offers], ["a", true, "No progress for 3 min", "warning", null, [cancelAll]],
+             "one file stalled: the line is that file — its text the stall's, no second line, the line's \"×\"");
         same(rules.popupRow(choice, sending, "p1").choice.label, "report.pdf",
              "a choice made meanwhile shows beside the running send (it queues behind it)");
         same(rules.popupRow(choice, sending, "p1").state.kind, "sending", "… and the send's line stays");

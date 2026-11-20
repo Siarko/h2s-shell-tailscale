@@ -5,10 +5,12 @@ import qs.api
 
 // One line of Taildrop's in the bar popup: a device's sends (TaildropRules.popupRow's
 // `state`) or the received part's saves (TaildropTransferRules.popupSave). What they are
-// (`label`, none for the saves), how they go, its buttons (`offers`: the "×" that asks while
-// running, Clear once ended), one bar, then — while the popup is one panel — the first
-// stalled file's line with its "×" (`stall`). Every label comes with its action from the
-// rules; what a button does is TaildropClient's.
+// (`label`, none for the saves; one file — `nameLine` — its name alone on the first line),
+// how they go and its buttons (`offers`: the "×" that asks while running, Clear once ended)
+// at the right end, one bar; then — while the popup is one panel — the first stalled file
+// (`stall`: its name alone, under it "No progress for N min" and its "×") and the first
+// waiting file (`waiting`: "b.txt · Queued" and its "Send now"). Every label comes with its
+// action from the rules; what a button does is TaildropClient's.
 ColumnLayout {
     id: root
 
@@ -18,6 +20,10 @@ ColumnLayout {
 
     // Api.theme names no spacing: it follows the small type (never a user's padding setting)
     readonly property int _gap: Math.round(Api.theme.fontSizeSmall / 2)
+    readonly property string _label: line?.label ?? ""
+    readonly property bool _nameLine: line?.nameLine === true && _label !== ""
+    readonly property color _tone: line?.tone === "success" ? Api.theme.success : line?.tone === "warning" ? Api.theme.warning
+        : line?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
 
     visible: line !== null
     spacing: Math.round(_gap / 3)
@@ -31,25 +37,66 @@ ColumnLayout {
         color: Api.theme.textSecondary
     }
 
+    // A file's buttons (fileOffers: its "×" that asks, "Send now" / "Fetch now"), acting on
+    // the file `fileKey` names
+    component FileButtons: Repeater {
+        id: _fileButtons
+        property var offers: []
+        property string fileKey: ""
+        model: ScriptModel {
+            values: (_fileButtons.offers ?? []).map(offer => offer.action)
+        }
+        ConfirmButton {
+            required property string modelData
+            readonly property var offer: (_fileButtons.offers ?? []).find(item => item.action === modelData) ?? null
+            objectName: modelData === "cancel" ? "taildropPopupFileCancel" : "taildropPopupNow"
+            size: "xs"
+            kind: modelData === "cancel" ? "danger" : "secondary"
+            subject: _fileButtons.fileKey
+            confirm: offer?.confirm === true
+            confirmLabel: offer?.confirmLabel ?? ""
+            label: offer?.label ?? ""
+            available: offer?.available !== false
+            tooltip: offer?.tooltip ?? ""
+            onClicked: {
+                const place = TaildropTransferRules.parseKey(_fileButtons.fileKey);
+                if (place === null)
+                    return;
+                if (modelData === "cancel")
+                    root.taildrop.skipFile(place.transferId, place.index);
+                else
+                    root.taildrop.nowFile(place.transferId, place.index);
+            }
+        }
+    }
+
+    // One file: its name alone, nothing beside it
+    Line {
+        objectName: "taildropPopupSent"
+        visible: root._nameLine
+        Layout.fillWidth: true
+        elide: Text.ElideMiddle
+        text: root._label
+        color: Api.theme.textPrimary
+    }
     RowLayout {
         Layout.fillWidth: true
         spacing: root._gap
         Line {
             objectName: "taildropPopupSent"
-            visible: text !== ""
+            visible: !root._nameLine && root._label !== ""
             Layout.fillWidth: true
             elide: Text.ElideMiddle
-            text: root.line?.label ?? ""
+            text: root._label
             color: Api.theme.textPrimary
         }
         Line {
             objectName: "taildropPopupState"
             visible: text !== ""
-            Layout.fillWidth: (root.line?.label ?? "") === ""
-            Layout.maximumWidth: (root.line?.label ?? "") === "" ? -1 : root.width * 0.6
+            Layout.fillWidth: root._nameLine || root._label === ""
+            Layout.maximumWidth: root._nameLine || root._label === "" ? -1 : root.width * 0.6
             text: root.line?.text ?? ""
-            color: root.line?.tone === "success" ? Api.theme.success : root.line?.tone === "warning" ? Api.theme.warning
-                : root.line?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
+            color: root._tone
         }
         Repeater {
             model: ScriptModel {
@@ -61,6 +108,8 @@ ColumnLayout {
                 objectName: modelData === "cancel" ? "taildropPopupCancel" : "taildropPopupClear"
                 size: "xs"
                 kind: modelData === "cancel" ? "danger" : "secondary"
+                // What a confirming click acts on: a send started between the two clicks drops
+                // the question
                 subject: (offer?.ids ?? []).join(" ")
                 confirm: offer?.confirm === true
                 confirmLabel: offer?.confirmLabel ?? ""
@@ -86,7 +135,15 @@ ColumnLayout {
         value: root.line?.bar?.value ?? 0
     }
 
-    // A stalled file: its name and "No progress for N min", its "×"
+    // A stalled file: its name alone, then "No progress for N min" and its "×", in warning
+    Line {
+        objectName: "taildropPopupStallName"
+        visible: (root.line?.stall ?? null) !== null
+        Layout.fillWidth: true
+        elide: Text.ElideMiddle
+        text: root.line?.stall?.name ?? ""
+        color: Api.theme.warning
+    }
     RowLayout {
         visible: (root.line?.stall ?? null) !== null
         Layout.fillWidth: true
@@ -94,36 +151,30 @@ ColumnLayout {
         Line {
             objectName: "taildropPopupStall"
             Layout.fillWidth: true
-            elide: Text.ElideMiddle
-            text: root.line?.stall ? root.line.stall.name + " · " + root.line.stall.text : ""
+            text: root.line?.stall?.text ?? ""
             color: Api.theme.warning
         }
-        Repeater {
-            model: ScriptModel {
-                values: (root.line?.stall?.offers ?? []).map(offer => offer.action)
-            }
-            ConfirmButton {
-                required property string modelData
-                readonly property var offer: (root.line?.stall?.offers ?? []).find(item => item.action === modelData) ?? null
-                objectName: modelData === "cancel" ? "taildropPopupFileCancel" : "taildropPopupNow"
-                size: "xs"
-                kind: modelData === "cancel" ? "danger" : "secondary"
-                subject: root.line?.stall?.key ?? ""
-                confirm: offer?.confirm === true
-                confirmLabel: offer?.confirmLabel ?? ""
-                label: offer?.label ?? ""
-                available: offer?.available !== false
-                tooltip: offer?.tooltip ?? ""
-                onClicked: {
-                    const place = TaildropTransferRules.parseKey(root.line?.stall?.key ?? "");
-                    if (place === null)
-                        return;
-                    if (modelData === "cancel")
-                        root.taildrop.skipFile(place.transferId, place.index);
-                    else
-                        root.taildrop.nowFile(place.transferId, place.index);
-                }
-            }
+        FileButtons {
+            offers: root.line?.stall?.offers ?? []
+            fileKey: root.line?.stall?.key ?? ""
+        }
+    }
+
+    // A file waiting its turn: "b.txt · Queued" and its "Send now" (greyed, with why, while a
+    // file of its name goes there)
+    RowLayout {
+        visible: (root.line?.waiting ?? null) !== null
+        Layout.fillWidth: true
+        spacing: root._gap
+        Line {
+            objectName: "taildropPopupWaiting"
+            Layout.fillWidth: true
+            elide: Text.ElideMiddle
+            text: root.line?.waiting ? root.line.waiting.name + " · " + root.line.waiting.text : ""
+        }
+        FileButtons {
+            offers: root.line?.waiting?.offers ?? []
+            fileKey: root.line?.waiting?.key ?? ""
         }
     }
 }

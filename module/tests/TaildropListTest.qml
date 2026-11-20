@@ -11,10 +11,14 @@ import ".."
 // keeps its identity when transfers come and go around it (the model is keys); names from
 // other people's devices as plain text; the device pills as toggles, Send's label and the
 // devices it sends to from one rule; the transfers' notification setting. Then the bar popup on transfers (popup()): one panel or
-// two, the files panel's headers and rows, the rows under the devices. Then the one file list
+// two, the files panel's headers and rows, the rows under the devices; the one-panel line
+// under a device (onePanel()): a single file's name alone, a stalled file's two warning lines
+// with only its "×", a waiting file's "Send now" (greyed beside a file of its name), the
+// asking "×" about its ids, Clear once ended. Then the one file list
 // (capsules()): a capsule per file in every state, the warning tone, a rule between groups,
 // the "×" that asks (per file and per group), "Send now", capsules kept by key; and, in a
-// window (geometry()), a long name whole at the popup's width beside a long state and buttons.
+// window (geometry()), a long name whole at the popup's width beside a long state and buttons,
+// the same gap above and below a group's rule, a capsule's own width in a content-sized holder.
 TestCase {
     id: suite
     suiteName: "tailscale: Taildrop's transfers on the page and in the popup"
@@ -309,6 +313,7 @@ TestCase {
         fake.destroy();
         notificationSetting();
         popup();
+        onePanel();
         capsules();
     }
 
@@ -377,8 +382,8 @@ TestCase {
         const laptop = sendRow("p-laptop");
         same([inside(laptop, "taildropPopupSent")[0]?.text, inside(laptop, "taildropPopupState")[0]?.text, inside(laptop, "taildropPopupCancel").length],
              ["2 files", "20 %", 1], "… under the device: both sends on one line (the second queued behind the first is there), the share, the \"×\"");
-        same(inside(laptop, "taildropPopupStall")[0]?.text, "a.txt · No progress for 3 min", "… the stalled file's line");
-        same(inside(laptop, "taildropPopupFileCancel").concat(inside(laptop, "taildropPopupNow")).map(button => button.label), ["×"], "… with its \"×\" only");
+        same([inside(laptop, "taildropPopupStallName")[0]?.text, inside(laptop, "taildropPopupStall")[0]?.text], ["a.txt", "No progress for 3 min"], "… the stalled file's lines");
+        same(inside(laptop, "taildropPopupFileCancel").map(button => button.label), ["×"], "… with its \"×\"");
         same([inside(laptop, "taildropPopupCancel")[0].label, inside(laptop, "taildropPopupCancel")[0].confirm, inside(laptop, "taildropPopupFileCancel")[0].confirm],
              ["×", true, true], "… both \"×\" ask first");
         calls.length = 0;
@@ -395,8 +400,10 @@ TestCase {
         same([view.split, inside(saved, "taildropPopupState")[0]?.text, shown(findAll(saved, "taildropPopupProgress")[0]), inside(saved, "taildropPopupCancel").length],
              [false, "Saving 1 of 2", true, 1], "a save of 2 files: one panel, \"Saving 1 of 2\", the bar, the \"×\"");
         same(findAll(saved, "taildropPopupProgress")[0].kind, "warning", "… a file stalled: the bar in warning");
-        same(inside(saved, "taildropPopupStall")[0]?.text, "g.bin · No progress for 2 min", "… a stalled file's line");
-        same(inside(saved, "taildropPopupFileCancel").concat(inside(saved, "taildropPopupNow")).map(button => button.label), ["×"], "… its \"×\"");
+        same([inside(saved, "taildropPopupStallName")[0]?.text, inside(saved, "taildropPopupStall")[0]?.text], ["g.bin", "No progress for 2 min"], "… a stalled file's lines");
+        same(inside(saved, "taildropPopupFileCancel").map(button => button.label), ["×"], "… its \"×\"");
+        same([inside(saved, "taildropPopupWaiting")[0]?.text, inside(saved, "taildropPopupNow").map(button => button.label)], ["h.bin · Queued", ["Fetch now"]],
+             "… the waiting file's line, its \"Fetch now\"");
         fake.taildrop = taildropOf(calls, [save("save-1", [file("f.bin", "saved"), file("g.bin", "saved", { savedAs: "g (1).bin" })])], popupExtra());
         calls.length = 0;
         same([inside(saved, "taildropPopupState")[0]?.text, inside(saved, "taildropPopupClear").map(button => button.label)], ["Saved 2 files", ["Clear"]], "… ended: how it went, Clear");
@@ -489,6 +496,89 @@ TestCase {
         for (const text of texts)
             assert(text.textFormat === Text.PlainText && text.text.indexOf(crafted) >= 0, "… as plain text, kept literally: " + String(text.text).slice(0, 60));
 
+        view.destroy();
+        fake.destroy();
+    }
+
+    // The one-panel popup's line under a device: one file — its name alone, its text and "×"
+    // under it; stalled, that text in warning (no second line); two files — the stalled one's
+    // name alone, "No progress for N min" in warning with only its "×", the waiting one's
+    // "b.txt · Queued" with "Send now" (greyed with why while a file of its name goes there);
+    // the line's "×" asks about the ids it cancels; ended: Clear.
+    function onePanel() {
+        const calls = [];
+        const fake = popupClient();
+        fake.devices = [{ id: "p-laptop", name: "laptop", online: true, ipv4: "100.64.0.9", canReceiveFiles: true }];
+        const extra = { popupChoices: {}, popupNotes: {}, popupKept: [], statusText: "", waitingCount: 0, chooseForPopup: () => true, sendChoice: () => true,
+                        dropChoice: () => {}, dropPopupNote: () => {}, save: () => true };
+        const mine = (id, files, changes) => send(id, "laptop", files, Object.assign({ origin: "popup" }, changes ?? {}));
+        const stalled = name => file(name, "running", { bytes: 400, progressAt: suite.now - 3 * suite.minute });
+        const view = _popup.createObject(null, { client: fake, _ready: true });
+        const row = () => findAll(view, "tailscalePopupSendRow").find(item => item.deviceId === "p-laptop") ?? null;
+        const inside = name => findAll(row(), name).filter(found => shown(found));
+        const text = name => inside(name)[0]?.text;
+
+        // One file: its name alone, the share and "×" under it
+        fake.taildrop = taildropOf(calls, [mine("send-1", [file("a.txt", "running", { bytes: 400 })])], extra);
+        same([view.split, inside("taildropPopupSent").length, text("taildropPopupSent"), text("taildropPopupState"), inside("taildropPopupCancel").map(button => button.label)],
+             [false, 1, "a.txt", "40 %", ["×"]], "one file: its name, its share and \"×\"");
+        const sent = inside("taildropPopupSent")[0];
+        assert(sent.parent !== inside("taildropPopupState")[0].parent && sent.parent !== inside("taildropPopupCancel")[0].parent,
+               "… its name alone on its line, nothing beside it");
+        same([inside("taildropPopupStallName").length, inside("taildropPopupWaiting").length, inside("taildropPopupNow").length], [0, 0, 0],
+             "… nothing waiting: no file line, no \"Send now\"");
+
+        // That file stalled: the line's own text says so, in warning, the bar in warning
+        fake.taildrop = taildropOf(calls, [mine("send-1", [stalled("a.txt")])], extra);
+        same([text("taildropPopupSent"), text("taildropPopupState"), inside("taildropPopupState")[0].color === Api.theme.warning,
+              findAll(row(), "taildropPopupProgress")[0].kind, inside("taildropPopupStall").length, inside("taildropPopupFileCancel").length + inside("taildropPopupNow").length],
+             ["a.txt", "No progress for 3 min", true, "warning", 0, 0], "one stalled file: \"No progress for 3 min\" under its name in warning, a warning bar, no second line");
+        same(inside("taildropPopupCancel").map(button => button.label), ["×"], "… only its \"×\"");
+
+        // A stalled file and one waiting behind it
+        fake.taildrop = taildropOf(calls, [mine("send-2", [file("b.txt", "queued")]), mine("send-1", [stalled("a.txt")])], extra);
+        same([text("taildropPopupSent"), text("taildropPopupStallName"), text("taildropPopupStall"),
+              inside("taildropPopupStallName")[0].color === Api.theme.warning, inside("taildropPopupStall")[0].color === Api.theme.warning],
+             ["2 files", "a.txt", "No progress for 3 min", true, true], "a stall and a queued file: the stalled file's name alone, then its line, both in warning");
+        assert(inside("taildropPopupStallName")[0].parent !== inside("taildropPopupStall")[0].parent, "… its name on a line of its own");
+        same(findAll(row(), "taildropPopupProgress")[0].kind, "warning", "… the bar in warning");
+        const stallButtons = findAll(inside("taildropPopupStall")[0].parent, "taildropPopupFileCancel").concat(findAll(inside("taildropPopupStall")[0].parent, "taildropPopupNow"))
+            .filter(button => shown(button));
+        same(stallButtons.map(button => [button.label, button.confirm]), [["×", true]], "… the stalled file: only its \"×\", asking first");
+        const now = inside("taildropPopupNow");
+        same([text("taildropPopupWaiting"), now.map(button => [button.label, button.available])], ["b.txt · Queued", [["Send now", true]]],
+             "… the waiting file: \"b.txt · Queued\" and its \"Send now\"");
+        calls.length = 0;
+        click(now[0]);
+        same(calls, [["now", "send-2", 0]], "… which starts it at once");
+
+        // A waiting file of the same name as the one going: greyed, with why
+        fake.taildrop = taildropOf(calls, [mine("send-2", [file("a.txt", "queued")]), mine("send-1", [stalled("a.txt")])], extra);
+        const greyed = inside("taildropPopupNow")[0];
+        same([text("taildropPopupWaiting"), greyed.available, greyed.tooltip], ["a.txt · Queued", false, "A file of this name is going there"],
+             "a waiting file named as the one going there: \"Send now\" greyed, with why");
+
+        // The line's "×" asks about the sends it cancels
+        fake.taildrop = taildropOf(calls, [mine("send-2", [file("b.txt", "queued")]), mine("send-1", [stalled("a.txt")])], extra);
+        const cancel = inside("taildropPopupCancel")[0];
+        same([cancel.label, cancel.confirm, cancel.subject], ["×", true, "send-2 send-1"], "the line's \"×\" asks, about the ids it cancels");
+        calls.length = 0;
+        click(cancel);
+        same([cancel.asking, calls], [true, []], "… the first click asks, nothing stopped");
+        fake.taildrop = taildropOf(calls, [mine("send-3", [file("c.txt", "queued")]), mine("send-2", [file("b.txt", "running", { bytes: 100 })]),
+                                           mine("send-1", [file("a.txt", "sent")], { popupCleared: true })], extra);
+        same([view.split, cancel.subject, cancel.asking], [false, "send-3 send-2", false], "… the sends it would cancel changed meanwhile: the question dropped");
+        click(cancel);
+        click(cancel);
+        same(calls, [["cancel", "send-3"], ["cancel", "send-2"]], "… asked again and confirmed: every send to the device stopped");
+
+        // Ended: how it went, Clear
+        fake.taildrop = taildropOf(calls, [mine("send-1", [file("a.txt", "sent")])], extra);
+        same([text("taildropPopupState"), inside("taildropPopupClear").map(button => [button.label, button.confirm]), inside("taildropPopupCancel").length],
+             ["Sent", [["Clear", false]], 0], "ended: \"Sent\", Clear without asking");
+        calls.length = 0;
+        click(inside("taildropPopupClear")[0]);
+        same(calls, [["clear", "send-1", "popup"]], "… which clears it from the popup");
         view.destroy();
         fake.destroy();
     }
@@ -723,6 +813,33 @@ TestCase {
             }
             view.destroy();
             fake.destroy();
+            _window.visible = false;
+        });
+        groupRule();
+    }
+
+    // In a window: the gap above a rule between groups is the gap below it; a capsule in a
+    // holder sized by its content gets its own width, not 0
+    function groupRule() {
+        const holder = Qt.createQmlObject("import QtQuick\nRow {}", _stage, "holder");
+        const list = _list.createObject(_stage);
+        list.taildrop = taildropOf([], [send("send-2", "phone", [file("b.txt", "queued")]), send("send-1", "laptop", [file("a.txt", "sent")])]);
+        const card = Qt.createComponent("../TaildropFileCard.qml").createObject(holder, { row: { name: "a.txt", text: "Sent", tone: "success", bar: null }, offers: [] });
+        const rule = () => findAll(list, "taildropListRule").find(item => shown(item)) ?? null;
+        then("the list laid out with a rule", () => {
+            _window.visible = true;
+            return rule() !== null && rule().width > 0 && list.height > 0;
+        }, () => {
+            const ruleItem = rule();
+            const top = ruleItem.mapToItem(list, 0, 0).y;
+            const above = cardOf(list, "send-2/0");
+            const aboveBottom = above.mapToItem(list, 0, above.height).y;
+            const title = findAll(listItem(list, ruleItem.parent.modelData), "taildropListTitle")[0].parent;
+            const below = title.mapToItem(list, 0, 0).y - (top + ruleItem.height);
+            assert(Math.abs((top - aboveBottom) - below) <= 0.5, "the gap above the rule (" + (top - aboveBottom) + " px) as below it (" + below + " px)");
+            assert(card.implicitWidth > 0 && card.width > 0 && holder.width > 0, "a capsule in a holder sized by its content: its own width (" + card.width + " px)");
+            list.destroy();
+            holder.destroy();
             _window.visible = false;
         });
     }

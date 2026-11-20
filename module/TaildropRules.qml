@@ -405,7 +405,8 @@ Singleton {
     //     "result"   they ended (sent, failed and why, cancelled): Clear clears them there
     //                (none when split, as above)
     // `nameLine`: one file — its name (`label`) stands alone on the first line, its text and
-    // button under it. `tone` "warning" on a problem (a file stalled, failed or refused:
+    // button under it; stalled, that text is the stall's ("No progress for 3 min") and there
+    // is no `stall` line. `tone` "warning" on a problem (a file stalled, failed or refused:
     // popupDevice's `problem`). `bar`: null (none), or { kind, value } for the public
     // ProgressBar — running "normal" ("warning" on a problem), its share sent (-1 while
     // checking, while no size is known or the progress cannot be read: of unknown length);
@@ -433,10 +434,13 @@ Singleton {
             const totals = sendTotals(files);
             const fraction = device.state === "checking" || device.known === false ? -1 : totals.fraction;
             const tone = device.problem === true ? "warning" : "normal";
+            // One file stalled: it is the line itself — its text says so, no second line
+            const stall = !split && _isObject(device.stall) ? device.stall : null;
+            const ownStall = nameLine && stall !== null;
             return { kind: "sending", label: label, nameLine: nameLine, names: names(files), fraction: fraction, bar: { kind: tone, value: fraction },
-                     text: device.state === "checking" ? "Checking…" : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
+                     text: ownStall ? String(stall.text ?? "") : device.state === "checking" ? "Checking…" : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
                      tone: tone, offers: offers, cancelIds: ids(device.cancelIds), clearIds: [],
-                     stall: !split && _isObject(device.stall) ? device.stall : null,
+                     stall: ownStall ? null : stall,
                      waiting: !split && _isObject(device.waiting) ? device.waiting : null };
         }
         if (!["done", "failed", "cancelled"].includes(device.state))
