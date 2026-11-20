@@ -1250,6 +1250,7 @@ TestCase {
                  "the notification's actions (the kit's record): Save and Save in…");
             same(drop(pop).notices[drop(pop).notices.length - 1].actions, ["save", "saveIn"], "… one each");
             const call = pop.module.notifyCalls[pop.module.notifyCalls.length - 1];
+            pop.arrivalCall = call;
             pop.calls = chooserCalls().length;
             call.options.actions.find(action => action.id === "saveIn").onTriggered();
             const asked = chooserCalls()[pop.calls];
@@ -1278,6 +1279,24 @@ TestCase {
             });
         });
         then(pop, "listed", () => pop.thirdWritten === true && drop(pop).waitingCount === 1, () => {
+            // The list not read when asked: refused at once, no chooser
+            pop.calls = chooserCalls().length;
+            drop(pop).waitingKnown = false;
+            assert(!drop(pop).saveIn("user"), "Save in… with the list not read: refused");
+            same([chooserCalls().length, drop(pop).saveError], [pop.calls, "Not read yet"], "… before any chooser, said");
+        });
+        then(pop, "read again", () => drop(pop).waitingKnown && drop(pop).waitingCount === 1, () => {
+            // Auto-save turned on after the notification was posted (set directly: nothing is
+            // saved by it here)
+            drop(pop)._autoSaveSetting = true;
+            assert(!drop(pop).saveIn("user"), "auto-save on: a Save in… not offered now is refused");
+            same([chooserCalls().length, drop(pop).saveError], [pop.calls, "Saved automatically"], "… no chooser, said why");
+            pop.arrivalCall.options.actions.find(action => action.id === "saveIn").onTriggered();
+            assertEqual(chooserCalls().length, pop.calls + 1, "the earlier notification's \"Save in…\" still acts: the chooser asked");
+            drop(pop)._autoSaveSetting = false;
+            assertEqual(ModuleTestKit.cancelChooser("tailscale"), "", "… closed");
+        });
+        then(pop, "the panel's Save in…", () => !ModuleTestKit.chooserOpen, () => {
             const section = sectionOf(pop);
             const buttons = ["taildropSave", "taildropSaveIn"].map(name => findAll(section, name)[0]);
             same(buttons.map(button => [shown(button), button.label, button.available]), [[true, "Save", true], [true, "Save in…", true]],

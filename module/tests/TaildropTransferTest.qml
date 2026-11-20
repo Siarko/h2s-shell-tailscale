@@ -629,6 +629,11 @@ TestCase {
         same(actions(rules.saveOffers(false, 2, "", undefined)), [["save", "Save", true], ["saveIn", "Save in…", true]], "… `enabled` not given: on");
         same(actions(rules.saveOffers(false, 0, "", true)), [["save", "Save", false], ["saveIn", "Save in…", false]], "nothing waiting: both shown, neither available");
         same(actions(rules.saveOffers(false, -1, "", true)), [["save", "Save", false], ["saveIn", "Save in…", false]], "… nor with the list unknown");
+        same(rules.saveInOffer(false, "", true, false), { available: true, reason: "" }, "Save in… pressed while offered: acts");
+        same(rules.saveInOffer(true, "", true, false), { available: false, reason: "Saved automatically" }, "… not offered now (auto-save on): refused, said why");
+        same(rules.saveInOffer(true, "", true, true), { available: true, reason: "" }, "… offered when its notification was built: acts");
+        same(rules.saveInOffer(true, "", false, false), { available: true, reason: "" }, "… Taildrop off: offered, acts");
+        same(rules.saveInOffer(false, "logout", true, true), { available: false, reason: "Account is changing" }, "… the account changing: never");
         same(rules.saveOffers(false, 2, "account", true).map(offer => [offer.available, offer.reason]), [[false, "Account is changing"], [false, "Account is changing"]],
              "the account changing: neither, with the reason");
         same([rules.progressReadable(save("s1", []), false), rules.progressReadable(send("t1", "laptop", []), false),

@@ -71,6 +71,19 @@ Singleton {
         return offers;
     }
 
+    // Whether a press of "Save in…" acts → { available, reason }. `offered` true: the button
+    // was offered when its place was built (a notification posted before auto-save was turned
+    // on keeps its "Save in…"); else it acts only while saveOffers offers it now, and says why
+    // not. The account changing stops it either way
+    function saveInOffer(autoSave, operation, enabled, offered) {
+        const offer = saveOffer(1, operation);
+        if (!offer.available)
+            return offer;
+        if (offered !== true && !saveOffers(autoSave, 1, operation, enabled).some(item => item.action === "saveIn"))
+            return { available: false, reason: "Saved automatically" };
+        return { available: true, reason: "" };
+    }
+
     // ---- Small helpers ----
 
     function _isObject(value) {

@@ -918,7 +918,7 @@ QtObject {
     // The notification (`names` none: the count is not known); `offerSave` its Save
     function _notifyArrival(names, offerSave) {
         const offers = offerSave ? TaildropTransferRules.saveOffers(autoSave, 1, client?.operation ?? "", enabled) : [];
-        const actions = offers.map(offer => ({ id: offer.action, label: offer.label, onTriggered: () => root.saveBy(offer.action, "user") }));
+        const actions = offers.map(offer => ({ id: offer.action, label: offer.label, onTriggered: () => root.saveBy(offer.action, "user", true) }));
         notices = notices.concat([{ names: names, actions: actions.map(action => action.id) }]).slice(-20);
         module?.notify(names.length === 0 ? "Files received" : names.length === 1 ? "File received" : names.length + " files received", {
             body: names.map(name => String(name)).join("\n"),
@@ -1029,8 +1029,9 @@ QtObject {
     // then, when the list was not read yet) saved into the folder chosen, for this save alone
     // (the setting stays). Offered as saveOffers says. A cancelled chooser saves nothing; a
     // lock, another chooser open or an error saves nothing and says so (saveError); an answer
-    // after the account changed (or the client stopped: _choose) is dropped
-    function saveIn(origin) {
+    // after the account changed (or the client stopped: _choose) is dropped. `offered` true:
+    // pressed on a button offered when its place was built (saveInOffer)
+    function saveIn(origin, offered) {
         saveError = "";
         if (!running)
             return false;
@@ -1038,19 +1039,20 @@ QtObject {
             saveError = isOperator ? "Needs curl" : "Needs the operator";
             return false;
         }
-        const offer = TaildropTransferRules.saveOffers(autoSave, 1, client.operation, enabled).find(item => item.action === "saveIn") ?? null;
-        if (offer === null)
-            return false;
+        const offer = TaildropTransferRules.saveInOffer(autoSave, client.operation, enabled, offered === true);
         if (!offer.available) {
             saveError = offer.reason;
             return false;
         }
-        if (waitingKnown && waiting.length === 0) {
-            saveError = "Nothing waiting";
+        // Only what is listed now: a folder is never chosen for nothing, and files arriving
+        // while the chooser is open are not swept in
+        if (!waitingKnown || waiting.length === 0) {
+            saveError = waitingKnown ? "Nothing waiting" : "Not read yet";
+            refreshWaiting();
             return false;
         }
         const epoch = _accountEpoch;
-        const batch = waitingKnown ? waiting.map(file => file.name) : null;
+        const batch = waiting.map(file => file.name);
         return _choose({ mode: "folder", title: "Save received files in", startDirectory: folder }, result => {
             if (epoch !== _accountEpoch || _accountChanging)
                 return;
@@ -1063,7 +1065,7 @@ QtObject {
                 refreshWaiting();
                 return;
             }
-            const files = waiting.filter(file => batch === null || batch.includes(file.name));
+            const files = waiting.filter(file => batch.includes(file.name));
             if (files.length === 0) {
                 saveError = "Nothing waiting";
                 return;
@@ -1074,9 +1076,9 @@ QtObject {
         });
     }
 
-    // A save button's action (saveOffers) → save or saveIn
-    function saveBy(action, origin) {
-        return action === "saveIn" ? saveIn(origin) : save(origin);
+    // A save button's action (saveOffers) → save or saveIn (`offered`: see saveIn)
+    function saveBy(action, origin, offered) {
+        return action === "saveIn" ? saveIn(origin, offered) : save(origin);
     }
 
     // The names a save holds now (queued or running)
