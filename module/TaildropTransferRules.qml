@@ -201,6 +201,9 @@ Singleton {
     //   - never two files of the same name to one device at once, forced or not: Tailscale's
     //     bus tells sends apart by peer and name only. A file held back by that waits for the
     //     name to free; the files behind it are not held back with it.
+    //   - a send still being checked (`checking`) starts nothing, and holds its pool for the
+    //     transfers after it: the checks may answer in any order, the sends go in the order
+    //     they were asked for.
     function schedule(transfers, limit) {
         const most = Math.max(1, Math.floor(_number(limit, maxParallel)));
         const list = _list(transfers).slice().reverse();
@@ -220,6 +223,8 @@ Singleton {
                     note(pool(transfer), file);
         const starts = [];
         for (const transfer of list) {
+            if (transfer?.checking === true)
+                continue;
             const name = pool(transfer);
             _files(transfer).forEach((file, i) => {
                 if (!_isObject(file) || file.state !== "queued" || file.forced !== true || nameTaken(name, file))
@@ -228,8 +233,15 @@ Singleton {
                 note(name, file);
             });
         }
+        const checking = {};
         for (const transfer of list) {
             const name = pool(transfer);
+            if (transfer?.checking === true) {
+                checking[name] = true;
+                continue;
+            }
+            if (checking[name] === true)
+                continue;
             const files = _files(transfer);
             for (let i = 0; i < files.length; i++) {
                 const file = files[i];

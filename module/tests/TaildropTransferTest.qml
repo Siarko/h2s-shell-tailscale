@@ -133,6 +133,16 @@ TestCase {
         same(rules.schedule([send("t2", "laptop", [file("b", "queued")]), send("t1", "laptop", [file("a", "sent")])]), ["t2/0"],
              "… and starts when the first is done");
 
+        // The checks answer in any order: a send still checked holds its device's turn
+        const checkedLate = [send("t2", "laptop", [file("b", "queued")]), send("t1", "laptop", [file("a", "queued")], { checking: true })];
+        same(rules.schedule(checkedLate), [], "the second send's check answered first: it waits for the first, still checked");
+        same(rules.schedule([send("t2", "laptop", [file("b", "queued")], { checking: true }), send("t1", "laptop", [file("a", "queued")])]), ["t1/0"],
+             "the first checked, the second still checked: the first starts");
+        same(rules.schedule([send("t2", "phone", [file("b", "queued")]), send("t1", "laptop", [file("a", "queued")], { checking: true })]), ["t2/0"],
+             "a send checked holds its own device only");
+        same(rules.schedule([send("t1", "laptop", [file("a", "queued", { forced: true })], { checking: true })]), [],
+             "a file of a send still checked never starts, forced or not");
+
         const five = [];
         for (let i = 5; i >= 1; i--)
             five.push(send("t" + i, "device" + i, [file("a", "queued")]));

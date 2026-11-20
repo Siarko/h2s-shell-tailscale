@@ -28,7 +28,7 @@ Needs h2s-shell with module API 1.35.
 - "Share this computer's settings" (Tailscale's settings page on port 5252, for the tailnet), app connector, source NAT, stateful filtering, peer relay, posture reports.
 - Tailscale's SSH server switch.
 - Update checks and automatic updates.
-- Taildrop: send files to one or more devices, from the page or with "Send file…" under a device in the bar popup (the shell's file chooser; each device keeps its own files). One file at a time goes to a device, up to 4 at once across devices.
+- Taildrop: send files to one or more devices, from the page or with "Send file…" under a device in the bar popup (the shell's file chooser; each device keeps its own files). One file at a time goes to a device, in the order the sends were made, up to 4 at once across devices.
 - Taildrop: save received files by hand or automatically. "Save" saves into the folder from the settings; "Save in…", offered while nothing saves by itself, saves into another folder this once. Both in the arrival notification, the bar popup and the page's panel.
 - Taildrop on the page: two status pills, "↑ Sending 2/6" and "↓ Receiving 1/3", each status an icon and a count with its tooltip; a click expands a pill to one status per line. "Files…" opens a side panel with everything that sends and receives; files dropped on the row join the files to send.
 - Taildrop's files in nine statuses, each with one icon and colour on the pills, the capsules and the popup's lines: sending, receiving, saving, in the inbox, queued, no progress (warning), failed (error), cancelled, done.

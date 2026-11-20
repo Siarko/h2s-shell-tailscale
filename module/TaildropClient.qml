@@ -503,8 +503,9 @@ QtObject {
     // Starts the files the scheduler says may start (TaildropTransferRules.schedule)
     function _pump() {
         if (running) {
-            // Off: no send file starts (TaildropRules.offState)
-            const ready = transfers.filter(transfer => transfer.checking !== true && (off.canSend || transfer.kind !== "send"));
+            // Off: no send file starts (TaildropRules.offState). A send being checked goes to
+            // the scheduler too: it holds its device's turn for the sends asked for after it
+            const ready = transfers.filter(transfer => off.canSend || transfer.kind !== "send");
             for (const key of TaildropTransferRules.schedule(ready, maxParallel))
                 _startFile(key);
         }
