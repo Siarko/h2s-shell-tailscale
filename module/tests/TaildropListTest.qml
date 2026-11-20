@@ -10,15 +10,17 @@ import ".."
 // coming in as capsules without buttons, capsules keeping their identity (the model is keys),
 // names from other people's devices as plain text, the device pills as toggles, Send's label
 // and the devices it sends to from one rule; the transfers' notification setting. The page in
-// the settings window's frame (ModuleTestKit.pageFrame, pageFrame()): its summary row and its
-// parts' tones, no file of its own, "Files…" opening the panel with the list, Close and a click beside
+// the settings window's frame (ModuleTestKit.pageFrame, pageFrame()): its summary row of
+// StatusPills built from the rules (each part's tooltip, a click expanding and a second
+// collapsing, a pill kept by key, "Files…" on the first line, the variants), no file of its own, "Files…" opening the panel with the list, Close and a click beside
 // it closing it with the page left working, files dropped on the row joining the send list,
 // every setting's control at the right end of its row. Then the bar popup on transfers
 // (popup()): one panel or two, the files panel's headers and rows, the rows under the devices;
 // the one-panel line under a device (onePanel()): a single file's name alone, a stalled file's
 // two warning lines with only its "×", a waiting file's "Send now" (greyed beside a file of
 // its name), the asking "Cancel all" about its ids, Clear once ended. Then the one file list
-// (capsules()): a capsule per file in every state, the warning tone, a rule between groups,
+// (capsules()): a capsule per file in every state, its status icon and colour, the wave only on
+// bars that move, the warning tone, a rule between groups,
 // the "×" (per file) and "Cancel all" (per group) that ask, "Send now", capsules kept by key; and, in a
 // window (geometry()), a long name whole at the popup's width beside a long state and buttons,
 // the same gap above and below a group's rule, a capsule's own width in a content-sized holder.
@@ -30,6 +32,7 @@ TestCase {
     readonly property string crafted: "<b>x</b><img src=\"http://example.invalid/\">"
     readonly property real now: 1800000000000
     readonly property real minute: 60000
+    readonly property var statuses: TaildropTransferRules.statuses
 
     property Component _section: Component {
         TaildropSection {
@@ -86,6 +89,12 @@ TestCase {
         };
         walk(item);
         return found;
+    }
+
+    // `first` stands before `second` in the same row
+    function standsBefore(first, second) {
+        const children = Array.from(first?.parent?.children ?? []);
+        return first.parent === second?.parent && children.indexOf(first) < children.indexOf(second);
     }
 
     function shown(item) {
@@ -217,6 +226,8 @@ TestCase {
         same(incoming.map(item => [findAll(item, "taildropFileName")[0].text, findAll(item, "taildropFileState")[0].text,
                                    findAll(item, "taildropFileCancel").concat(findAll(item, "taildropNow")).filter(button => shown(button)).length]),
              [["l.iso", "Receiving · 25 %", 0]], "a file coming in: its share, no button");
+        same(incoming.map(item => [findAll(item, "taildropStatusIcon")[0].text, String(findAll(item, "taildropStatusIcon")[0].color), findAll(item, "taildropFileBar")[0].wave]),
+             [[statuses.receiving.icon, String(Api.theme.accent), true]], "… the receiving icon in the accent, its bar waving");
         same(findAll(panel, "taildropPanelRule").filter(item => shown(item)).length, 2, "a rule under the send part and under the receive part");
 
         // --- every button calls the client with its transfer and file ---
@@ -543,6 +554,11 @@ TestCase {
                "… its name alone on its line, nothing beside it");
         same([inside("taildropPopupStallName").length, inside("taildropPopupWaiting").length, inside("taildropPopupNow").length], [0, 0, 0],
              "… nothing waiting: no file line, no \"Send now\"");
+        const stateIcon = () => inside("taildropPopupStateIcon")[0] ?? null;
+        same([stateIcon()?.text, String(stateIcon()?.color), String(inside("taildropPopupState")[0].color), findAll(row(), "taildropPopupProgress")[0].wave],
+             [statuses.sending.icon, String(Api.theme.accent), String(Api.theme.textSecondary), true],
+             "… the sending icon in the accent before the share (the text secondary), the bar waving");
+        assert(standsBefore(stateIcon(), inside("taildropPopupState")[0]), "… the icon before the state text, on its line");
 
         // That file stalled: the line's own text says so, in warning, the bar in warning
         fake.taildrop = taildropOf(calls, [mine("send-1", [stalled("a.txt")])], extra);
@@ -550,6 +566,8 @@ TestCase {
               findAll(row(), "taildropPopupProgress")[0].kind, inside("taildropPopupStall").length, inside("taildropPopupFileCancel").length + inside("taildropPopupNow").length],
              ["a.txt", "No progress for 3 min", true, "warning", 0, 0], "one stalled file: \"No progress for 3 min\" under its name in warning, a warning bar, no second line");
         same(inside("taildropPopupCancel").map(button => button.label), ["Cancel all"], "… only the line's \"Cancel all\"");
+        same([stateIcon()?.text, String(stateIcon()?.color), findAll(row(), "taildropPopupProgress")[0].wave], [statuses.stalled.icon, String(Api.theme.warning), false],
+             "… the stalled icon in warning, the bar not waving");
 
         // A stalled file and one waiting behind it
         fake.taildrop = taildropOf(calls, [mine("send-2", [file("b.txt", "queued")]), mine("send-1", [stalled("a.txt")])], extra);
@@ -558,6 +576,9 @@ TestCase {
              ["2 files", "a.txt", "No progress for 3 min", true, true], "a stall and a queued file: the stalled file's name alone, then its line, both in warning");
         assert(inside("taildropPopupStallName")[0].parent !== inside("taildropPopupStall")[0].parent, "… its name on a line of its own");
         same(findAll(row(), "taildropPopupProgress")[0].kind, "warning", "… the bar in warning");
+        same([inside("taildropPopupStallIcon")[0]?.text, String(inside("taildropPopupStallIcon")[0]?.color), inside("taildropPopupWaitingIcon")[0]?.text,
+              String(inside("taildropPopupWaitingIcon")[0]?.color)], [statuses.stalled.icon, String(Api.theme.warning), statuses.queued.icon, String(Api.theme.textMuted)],
+             "… the stalled file's line with its icon in warning, the waiting file's with the queued icon, muted");
         const stallButtons = findAll(inside("taildropPopupStall")[0].parent, "taildropPopupFileCancel").concat(findAll(inside("taildropPopupStall")[0].parent, "taildropPopupNow"))
             .filter(button => shown(button));
         same(stallButtons.map(button => [button.label, button.confirm]), [["×", true]], "… the stalled file: only its \"×\", asking first");
@@ -596,6 +617,14 @@ TestCase {
         calls.length = 0;
         click(inside("taildropPopupClear")[0]);
         same(calls, [["clear", "send-1", "popup"]], "… which clears it from the popup");
+        same([stateIcon()?.text, String(stateIcon()?.color), String(inside("taildropPopupState")[0].color), findAll(row(), "taildropPopupProgress")[0].wave],
+             [statuses.done.icon, String(Api.theme.success), String(Api.theme.success), false], "… the done icon and the text in success, no wave");
+
+        // Failed: the line, its icon and its bar in danger
+        fake.taildrop = taildropOf(calls, [mine("send-1", [file("a.txt", "failed", { reason: "Not readable" })])], extra);
+        same([stateIcon()?.text, String(stateIcon()?.color), String(inside("taildropPopupState")[0].color), findAll(row(), "taildropPopupProgress")[0].kind,
+              findAll(row(), "taildropPopupProgress")[0].wave],
+             [statuses.failed.icon, String(Api.theme.error), String(Api.theme.error), "danger", false], "failed: the icon, the line and the bar in danger (the error colour)");
         view.destroy();
         fake.destroy();
     }
@@ -687,6 +716,17 @@ TestCase {
         same([tone("send-2/2"), tone("send-2/4"), tone("send-2/0"), tone("send-2/3"), tone("send-2/1")],
              [String(Api.theme.warning), String(Api.theme.error), String(Api.theme.success), String(Api.theme.textMuted), String(Api.theme.textSecondary)],
              "the text's tone: a stall in warning, a failure in the error colour, sent in success, queued muted, running plain");
+        // The status icon before the state text, in the status's colour; the bar waves only while it moves
+        const icon = key => findAll(cardOf(list, key), "taildropStatusIcon")[0] ?? null;
+        const statusOf = key => [icon(key)?.text, String(icon(key)?.color), partsOf(cardOf(list, key)).bar?.wave ?? null];
+        same(["send-2/0", "send-2/1", "send-2/2", "send-2/3", "send-2/4", "send-2/5", "save-1/0", "save-1/1"].map(statusOf),
+             [[statuses.done.icon, String(Api.theme.success), false], [statuses.sending.icon, String(Api.theme.accent), true],
+              [statuses.stalled.icon, String(Api.theme.warning), false], [statuses.queued.icon, String(Api.theme.textMuted), null],
+              [statuses.failed.icon, String(Api.theme.error), false], [statuses.cancelled.icon, String(Api.theme.textMuted), null],
+              [statuses.saving.icon, String(Api.theme.accent), true], [statuses.queued.icon, String(Api.theme.textMuted), null]],
+             "each capsule's icon and its colour by status (sent, sending, stalled, queued, failed, cancelled, saving, queued); the wave only on bars that move");
+        assert(standsBefore(icon("send-2/1"), partsOf(cardOf(list, "send-2/1")).state), "… the icon before the state text, on its line");
+        same(String(partsOf(cardOf(list, "send-2/4")).bar.kind), "danger", "… a failed file's bar in danger");
         const stalledParts = partsOf(cardOf(list, "send-2/2"));
         assert(stalledParts.name.parent !== stalledParts.state.parent && stalledParts.state.parent === stalledParts.buttons[0].parent,
                "the name on a line of its own; the state and the buttons on the next");
@@ -889,9 +929,16 @@ TestCase {
         let section = null;
         const host = () => frame.sidePanelHost;
         const summary = () => findAll(section, "taildropSummary")[0];
-        // The summary as shown: one line (its colour), or its parts, each with its colour
+        // The summary as shown: "No transfers", or its StatusPills — each its icon, label,
+        // kind and parts (icon, count, kind, tip)
         const summaryLine = () => findAll(section, "taildropSummaryLine")[0];
-        const summaryParts = () => findAll(section, "taildropSummaryPart").filter(part => shown(part)).map(part => [part.text, String(part.color)]);
+        const pills = () => findAll(section, "taildropSummaryPill").filter(pill => shown(pill));
+        const looks = () => pills().map(pill => [pill.icon, pill.label, pill.kind, Array.from(pill.parts).map(part => [part.icon, part.text, part.kind, part.tip])]);
+        // The tooltip of each part as the pill shows it (the tooltip's own showing on hover is
+        // the core's StatusPillTest)
+        const tipsOf = pill => findAll(pill, "part").filter(part => shown(part)).map(part => part.part?.tip ?? null);
+        const linesOf = pill => findAll(pill, "line").filter(line => shown(line)).map(line => line.children.map(child => child.text ?? "").filter(text => text !== "").join(" "));
+        const sent = (name, extra) => file(name, "sent", extra);
         const built = () => findAll(host(), "taildropPanel")[0] ?? null;
         const filesButton = () => findAll(section, "taildropFilesButton")[0];
         const closeButton = () => {
@@ -935,21 +982,47 @@ TestCase {
             }
             return section.width > 0 && summary().width > 0 && controls().every(item => item.width > 0);
         }, () => {
-            // --- the summary row and its tone ---
-            // The pills as text until the row is built of StatusPills
-            same(summary().text, "Sending 0/2 · 1 queued · 1 with no progress for 3 min · Receiving 0/1 · 1 in Tailscale's inbox",
-                 "the summary: the sends' pill (queued, the stall) and the received files' (the inbox)");
-            same([summaryParts(), shown(summaryLine())],
-                 [[["Sending 0/2 · 1 queued · 1 with no progress for 3 min", String(Api.theme.textPrimary)],
-                   ["Receiving 0/1 · 1 in Tailscale's inbox", String(Api.theme.textPrimary)]], false], "… one part per pill, on one line");
-            assert(findAll(section, "taildropSummaryPart").every(part => part.textFormat === Text.PlainText), "… as plain text");
+            // --- the summary row: the status pills ---
+            const icons = TaildropTransferRules;
+            same(looks(), [[statuses.sending.icon, "Sending 0/2", "normal",
+                            [[statuses.queued.icon, "1", "muted", "1 queued"], [statuses.stalled.icon, "1", "warning", "1 with no progress for 3 min"]]],
+                           [statuses.receiving.icon, "Receiving 0/1", "normal", [[statuses.inbox.icon, "1", "muted", "1 in Tailscale's inbox"]]]],
+                 "the summary: the sends' pill (queued, the stall) and the received files' (the inbox), each status an icon and its count in its kind");
+            same(pills().map(pill => tipsOf(pill)), [["1 queued", "1 with no progress for 3 min"], ["1 in Tailscale's inbox"]], "… each part with its tooltip");
+            same(shown(summaryLine()), false, "… no \"No transfers\"");
+            const sendPill = pills()[0];
+            same([sendPill.expanded, linesOf(sendPill)], [false, []], "folded at first");
+            const pillTop = () => sendPill.mapToItem(section, 0, 0).y;
+            const foldedHeight = sendPill.height;
+            click(sendPill);
+            same([sendPill.expanded, linesOf(sendPill)], [true, [statuses.queued.icon + " 1 queued", statuses.stalled.icon + " 1 with no progress for 3 min"]],
+                 "a click on the pill expands it: one status per line, its icon and its line");
+            assert(sendPill.implicitHeight > foldedHeight, "… it grows down (" + foldedHeight + " → " + sendPill.implicitHeight + " px)");
+            assert(Math.abs(filesButton().mapToItem(section, 0, 0).y - pillTop()) <= 1, "… \"Files…\" stays on the first line, at the pills' top");
+            // The pill's counts change: the same pill, still expanded (the pills are keyed)
+            fake.taildrop = taildropOf(calls, [send("send-1", "laptop", [file("a.txt", "running", { bytes: 600, progressAt: suite.now - 3 * suite.minute }), sent("b.txt")])], extra);
+            same([pills()[0] === sendPill, sendPill.expanded, sendPill.label], [true, true, "Sending 1/2"], "its counts changed: the same pill, still expanded");
+            click(sendPill);
+            same([sendPill.expanded, linesOf(sendPill)], [false, []], "… a second click collapses it");
+
+            // --- the variants ---
+            fake.taildrop = taildropOf(calls, [send("send-1", "laptop", [sent("a.txt"), sent("b.txt")])], Object.assign({}, extra, { waitingCount: 0, waiting: [] }));
+            same(looks(), [[statuses.done.icon, "Sent 2/2", "success", []]], "every file sent: \"✓ Sent 2/2\" in success, no parts");
+            fake.taildrop = taildropOf(calls, [send("send-1", "laptop", [sent("a.txt"), file("b.txt", "failed", { reason: "Not readable" })])],
+                                       Object.assign({}, extra, { waitingCount: 0, waiting: [] }));
+            same(looks(), [[statuses.sending.icon, "Sent 1/2 ·", "normal", [[statuses.failed.icon, "1", "danger", "1 failed · Not readable"]]]],
+                 "finished with a failure: \"Sent 1/2 ·\" and the failed part in danger, its reason in the tip");
             fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: 0, waiting: [] }));
-            same([summary().text, String(summaryLine().color), summaryParts()], ["No transfers", String(Api.theme.textMuted), []], "nothing happens: \"No transfers\", muted");
+            same([shown(summaryLine()), summaryLine().text, String(summaryLine().color), summaryLine().textFormat, pills().length],
+                 [true, "No transfers", String(Api.theme.textMuted), Text.PlainText, 0], "nothing happens: \"No transfers\", muted, no pill");
             fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: 3, waiting: [{ name: "a" }, { name: "b" }, { name: "c" }] }));
-            same(summaryParts(), [["Receiving 0/3 · 3 in Tailscale's inbox", String(Api.theme.textPrimary)]], "files waiting: the received files' pill");
+            same(looks(), [[statuses.receiving.icon, "Receiving 0/3", "normal", [[statuses.inbox.icon, "3", "muted", "3 in Tailscale's inbox"]]]],
+                 "files waiting: the received files' pill alone (the sends' gone)");
             fake.taildrop = taildropOf(calls, [], Object.assign({}, extra, { waitingCount: -1, waiting: [], busWaiting: true }));
-            same(summary().text, "Receiving · Files in Tailscale's inbox", "the count unknown, the event stream saying files wait: the inbox without a count");
+            same(looks(), [[statuses.receiving.icon, "Receiving", "normal", [[statuses.inbox.icon, "", "muted", "Files in Tailscale's inbox"]]]],
+                 "the count unknown, the event stream saying files wait: the inbox without a count");
             fake.taildrop = taildropOf(calls, [stalledSend], extra);
+            same(pills().length, 2, "the two pills again");
             same(filesButton().label, "Files…", "beside it, \"Files…\"");
             assert(Math.abs(rightEdge(filesButton()) - section.width) <= 1, "… at the right end of the row");
 
@@ -984,12 +1057,12 @@ TestCase {
             const offTaildrop = Object.assign({}, extra, { waitingCount: 2, enabled: false, off: TaildropRules.offState(false, 2), autoSave: false,
                                                            setEnabled: record("enabled") });
             fake.taildrop = taildropOf(calls, [], offTaildrop);
-            same([onSwitch.checked, summaryParts()], [false, [["Off · 2 in inbox", String(Api.theme.textMuted)]]],
+            same([onSwitch.checked, looks()], [false, [[icons.offIcon, "Off · 2 in inbox", "muted", []]]],
                  "off: the switch shows it, one muted pill says the files wait in the inbox");
             const autoSwitch = findAll(section, "taildropAutoSave")[0];
             same([autoSwitch.checked, autoSwitch.enabled], [false, false], "… the auto-save switch off and unavailable");
             fake.taildrop = taildropOf(calls, [], Object.assign({}, offTaildrop, { waitingCount: 0, off: TaildropRules.offState(false, 0) }));
-            same(summary().text, "Off", "… nothing waiting: \"Off\"");
+            same(looks(), [[icons.offIcon, "Off", "muted", []]], "… nothing waiting: \"Off\"");
             same([section.addDropped(["file:///home/user/dropped.txt"]), section.filesOpen], [false, false], "… a drop on the row refused");
             onSwitch.toggled();
             fake.taildrop = taildropOf(calls, [stalledSend], Object.assign({}, extra, { setEnabled: record("enabled") }));

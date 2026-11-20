@@ -161,7 +161,7 @@ TestCase {
         assert(module !== null && module.active, "the module is loaded and active");
         assertEqual(module.status?.state, "loaded", "… state loaded");
         assertEqual(JSON.stringify(module.status?.warnings ?? null), "[]", "… no warning (imports: qs.api, Quickshell)");
-        assertEqual(module.manifest.api, "1.34", "written for module API 1.34 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel)");
+        assertEqual(module.manifest.api, "1.35", "written for module API 1.35 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill and the ProgressBar's wave)");
         assert(Api.testMode, "the module test runner: module test mode");
         const deprecations = JSON.stringify(module.status?.deprecations ?? []);
         assert(!/pkexec|PrivilegedAction|elevate|stand-in/i.test(deprecations),

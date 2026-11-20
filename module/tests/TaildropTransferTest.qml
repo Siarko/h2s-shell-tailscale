@@ -488,6 +488,8 @@ TestCase {
         same([stuckPart.problem, stuckPart.tone, stuckPart.bar.kind, stuckPart.status], [true, "warning", "warning", "stalled"], "… the line and its bar in warning, stalled");
         const failing = rules.popupSave([save("s1", [file("w1", "failed", { reason: "Disk full" }), file("w2", "running")])], options);
         same([failing.tone, failing.bar.kind, failing.status], ["danger", "danger", "failed"], "a file failed while the rest save: danger, failed");
+        same([part.wave, stuckPart.wave, failing.wave, rules.popupSave([save("s1", [file("w1", "saved")])], options).wave], [true, false, false, false],
+             "the bar waves while saving: not stalled, failed or ended");
         same([rules.popupSave([stuck], Object.assign({}, options, { split: true })).stall, rules.popupSave([stuck], Object.assign({}, options, { split: true })).problem],
              [null, true], "… two panels: the stall line in the files panel instead, the warning stays");
         const result = (files, extra) => rules.popupSave([save("s1", files, extra)], options);

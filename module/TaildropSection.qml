@@ -5,15 +5,16 @@ import qs.api
 
 // The page's "Taildrop". Taildrop needs this user to be Tailscale's operator (the LocalAPI's
 // write access; nothing of it runs through pkexec): not the operator, the section says so and
-// offers becoming it. One summary row (TaildropTransferRules.statusPills: the sends' and the
-// received files' pills, each with its statuses) with
+// offers becoming it. One summary row: the sends' and the received files' StatusPills
+// (TaildropTransferRules.statusPills: each status an icon and a count with its tooltip, a
+// click expanding the pill to one status per line), "No transfers" without any, and
 // "Files…", which opens a side panel holding everything that sends, receives and lists files
-// (TaildropPanel); files dropped on the row join the send list and open it. Then the settings, each control at the right end of
-// its row: where received files go, what happens when a name is taken, auto-save, how a
-// transfer's notification shows. The heading's switch turns Taildrop on or off on this
-// computer (TaildropRules.offState: off, one pill says so and how many wait in Tailscale's
-// inbox, the auto-save switch shows off and unavailable). Everything
-// it does is TaildropClient's.
+// (TaildropPanel); files dropped on the row join the send list and open it. Then the
+// settings, each control at the right end of its row: where received files go, what happens
+// when a name is taken, auto-save, how a transfer's notification shows. The heading's switch
+// turns Taildrop on or off on this computer (TaildropRules.offState: off, one muted pill says
+// so and how many wait in Tailscale's inbox, the auto-save switch shows off and
+// unavailable). Everything it does is TaildropClient's.
 ColumnLayout {
     id: root
 
@@ -123,38 +124,30 @@ ColumnLayout {
             id: _summaryRow
             width: parent.width
             spacing: 10
-            // One line: "No transfers", or each status pill (Taildrop off's alone) as its label
-            // and its parts' lines, in the pill's colour, joined by " · "
-            RowLayout {
+            // "No transfers", or each status pill (Taildrop off's alone): its lead icon and
+            // label, its statuses each an icon and a count with its tooltip; a click expands it
+            // to one status per line, growing down beside "Files…". The pills are keyed
+            // ("send", "receive", "off"): one keeps its object, and whether it is expanded,
+            // while its counts change
+            Flow {
                 id: _summary
                 objectName: "taildropSummary"
-                // The line as read (what a test compares)
-                readonly property string text: _single ? _whole.text : root._pills.pills.map(pill => _summary.pillText(pill)).join(" · ")
-                readonly property bool _single: root._pills.pills.length === 0
                 readonly property var _byKey: {
                     const pills = {};
                     for (const pill of root._pills.pills)
                         pills[pill.key] = pill;
                     return pills;
                 }
-                function pillText(pill) {
-                    return [String(pill?.label ?? "").replace(/ ·$/, "")].concat((pill?.parts ?? []).map(part => part.line)).join(" · ");
-                }
-                function kindColor(kind) {
-                    return kind === "warning" ? Api.theme.warning : kind === "danger" ? Api.theme.error : kind === "success" ? Api.theme.success
-                        : kind === "muted" ? Api.theme.textMuted : Api.theme.textPrimary;
-                }
                 Layout.fillWidth: true
-                // Never wider than the room "Files…" leaves: what does not fit is cut
+                Layout.alignment: Qt.AlignTop
+                // Never wider than the room "Files…" leaves: the pills wrap
                 Layout.minimumWidth: 0
                 Layout.preferredWidth: 0
-                clip: true
-                spacing: 0
+                spacing: 10
                 Text {
-                    id: _whole
                     objectName: "taildropSummaryLine"
-                    visible: _summary._single
-                    Layout.fillWidth: true
+                    visible: root._pills.pills.length === 0
+                    width: Math.min(implicitWidth, _summary.width)
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     maximumLineCount: 1
@@ -167,36 +160,20 @@ ColumnLayout {
                     model: ScriptModel {
                         values: root._pills.pills.map(pill => pill.key)
                     }
-                    Text {
+                    StatusPill {
                         required property string modelData
-                        required property int index
                         readonly property var pill: _summary._byKey[modelData] ?? null
-                        objectName: "taildropSummaryPart"
-                        textFormat: Text.PlainText
-                        wrapMode: Text.NoWrap
-                        text: _summary.pillText(pill)
-                        font.family: Api.theme.fontFamily
-                        font.pixelSize: Api.theme.fontSizeBody
-                        color: _summary.kindColor(pill?.kind ?? "normal")
-                        leftPadding: index > 0 ? _separator.width : 0
-
-                        Text {
-                            id: _separator
-                            visible: parent.index > 0
-                            textFormat: Text.PlainText
-                            text: " · "
-                            font: parent.font
-                            color: Api.theme.textPrimary
-                        }
+                        objectName: "taildropSummaryPill"
+                        icon: pill?.icon ?? ""
+                        label: pill?.label ?? ""
+                        kind: pill?.kind ?? "normal"
+                        parts: pill?.parts ?? []
                     }
-                }
-                Item {
-                    visible: !_summary._single
-                    Layout.fillWidth: true
                 }
             }
             SmallButton {
                 objectName: "taildropFilesButton"
+                Layout.alignment: Qt.AlignTop
                 label: "Files…"
                 onClicked: _files.open = true
             }

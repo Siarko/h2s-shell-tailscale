@@ -285,6 +285,8 @@ TestCase {
         same([failingSend.tone, failingSend.bar.kind, failingSend.status], ["danger", "danger", "failed"], "a file failed while it sends: danger, failed");
         same([splitTroubled.status, rules.popupRow(null, sending, "p1").state.status, rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1").state.status],
              ["stalled", "sending", "queued"], "the line's status: stalled, sending, queued while checked");
+        same([rules.popupRow(null, sending, "p1").state.wave, splitTroubled.wave, failingSend.wave, rules.popupRow(null, Object.assign({}, sending, { state: "checking" }), "p1").state.wave],
+             [true, false, false, false], "the bar waves only while sending: not stalled, failed or checked");
 
         const clear = { action: "clear", label: "Clear", available: true, tooltip: "", confirm: false, confirmLabel: "", ids: ["send-1"] };
         const ended = (state, changes) => rules.popupRow(null, Object.assign({}, sending, { state: state, cancelIds: [], clearIds: ["send-1"], offers: [clear] }, changes), "p1").state;
@@ -302,6 +304,7 @@ TestCase {
         same([ended("done").bar, ended("failed").bar, ended("cancelled").bar], [{ kind: "success", value: 1 }, { kind: "danger", value: 1 }, null],
              "the bar at the end: full in the success colour, full in the danger colour, none when cancelled");
         same([ended("done").status, ended("failed").status, ended("cancelled").status], ["done", "failed", "cancelled"], "… the line's status");
+        same([ended("done").wave, ended("failed").wave, ended("cancelled").wave], [false, false, false], "… no wave once ended");
         same(ended("done", { stall: stall }).stall, null, "… no stall line once ended");
         const both = rules.popupRow(choice, Object.assign({}, sending, { state: "done", clearIds: ["send-1"] }), "p1");
         same([both.choice.label, both.state.kind], ["report.pdf", "result"], "a new choice beside the last result (Send clears that)");

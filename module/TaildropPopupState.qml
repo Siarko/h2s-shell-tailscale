@@ -6,11 +6,13 @@ import qs.api
 // One line of Taildrop's in the bar popup: a device's sends (TaildropRules.popupRow's
 // `state`) or the received part's saves (TaildropTransferRules.popupSave). What they are
 // (`label`, none for the saves; one file — `nameLine` — its name alone on the first line),
-// how they go and its buttons (`offers`: "Cancel all", which asks, while running; Clear once ended)
-// at the right end, one bar; then — while the popup is one panel — the first stalled file
-// (`stall`: its name alone, under it "No progress for N min" and its "×") and the first
-// waiting file (`waiting`: "b.txt · Queued" and its "Send now"). Every label comes with its
-// action from the rules; what a button does is TaildropClient's.
+// its status icon (TaildropStatusIcon) before how they go, in the status's colour, and its
+// buttons (`offers`: "Cancel all", which asks, while running; Clear once ended) at the right
+// end, one bar, waving while it moves (`wave`); then — while the popup is one panel — the
+// first stalled file (`stall`: its name alone, under it its icon, "No progress for N min" and
+// its "×") and the first waiting file (`waiting`: its icon, "b.txt · Queued" and its "Send
+// now"). Every label comes with its action from the rules; what a button does is
+// TaildropClient's.
 ColumnLayout {
     id: root
 
@@ -22,9 +24,6 @@ ColumnLayout {
     readonly property int _gap: Math.round(Api.theme.fontSizeSmall / 2)
     readonly property string _label: line?.label ?? ""
     readonly property bool _nameLine: line?.nameLine === true && _label !== ""
-    readonly property color _tone: line?.tone === "success" ? Api.theme.success : line?.tone === "warning" ? Api.theme.warning
-        : line?.tone === "danger" ? Api.theme.error
-        : line?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
 
     visible: line !== null
     spacing: Math.round(_gap / 3)
@@ -93,13 +92,20 @@ ColumnLayout {
             text: root._label
             color: Api.theme.textPrimary
         }
+        TaildropStatusIcon {
+            id: _icon
+            objectName: "taildropPopupStateIcon"
+            visible: text !== "" && _state.text !== ""
+            status: root.line?.status ?? ""
+        }
         Line {
+            id: _state
             objectName: "taildropPopupState"
             visible: text !== ""
             Layout.fillWidth: root._nameLine || root._label === ""
             Layout.maximumWidth: root._nameLine || root._label === "" ? -1 : root.width * 0.6
             text: root.line?.text ?? ""
-            color: root._tone
+            color: _icon.textColor
         }
         Repeater {
             model: ScriptModel {
@@ -136,9 +142,11 @@ ColumnLayout {
         Layout.fillWidth: true
         kind: root.line?.bar?.kind ?? "normal"
         value: root.line?.bar?.value ?? 0
+        wave: root.line?.wave === true
     }
 
-    // A stalled file: its name alone, then "No progress for N min" and its "×", in warning
+    // A stalled file: its name alone, then its icon, "No progress for N min" and its "×", in
+    // warning
     Line {
         objectName: "taildropPopupStallName"
         visible: (root.line?.stall ?? null) !== null
@@ -151,6 +159,10 @@ ColumnLayout {
         visible: (root.line?.stall ?? null) !== null
         Layout.fillWidth: true
         spacing: root._gap
+        TaildropStatusIcon {
+            objectName: "taildropPopupStallIcon"
+            status: root.line?.stall?.status ?? ""
+        }
         Line {
             objectName: "taildropPopupStall"
             Layout.fillWidth: true
@@ -163,12 +175,16 @@ ColumnLayout {
         }
     }
 
-    // A file waiting its turn: "b.txt · Queued" and its "Send now" (greyed, with why, while a
-    // file of its name goes there)
+    // A file waiting its turn: its icon, "b.txt · Queued" and its "Send now" (greyed, with
+    // why, while a file of its name goes there)
     RowLayout {
         visible: (root.line?.waiting ?? null) !== null
         Layout.fillWidth: true
         spacing: root._gap
+        TaildropStatusIcon {
+            objectName: "taildropPopupWaitingIcon"
+            status: root.line?.waiting?.status ?? ""
+        }
         Line {
             objectName: "taildropPopupWaiting"
             Layout.fillWidth: true

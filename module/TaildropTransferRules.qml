@@ -800,7 +800,8 @@ Singleton {
     // was saved, full in danger when one failed), problem (_problem: a file stalled or
     // failed — the tone and the bar in _problemKind's: warning stalled, danger failed),
     // status (the line's: saving, stalled or failed while saving; done, failed, cancelled or
-    // inbox (left waiting) once ended), offers (while saving "Cancel all", which
+    // inbox (left waiting) once ended), wave (the bar moves: saving, never on a problem or
+    // once ended), offers (while saving "Cancel all", which
     // asks, groupCancelOffer with cancelIds; once ended Clear, clearOffer with clearIds; none while the
     // popup is two panels — the files panel's header has them), cancelIds,
     // clearIds, stall (_firstStall) and waiting (_firstWaiting), both while saving and the
@@ -833,6 +834,7 @@ Singleton {
             return { kind: "saving", text: sum.count === 1 ? "Saving 1 file" : "Saving " + Math.min(sum.count, sum.ended + 1) + " of " + sum.count,
                      tone: problem ? problemKind : "normal", bar: { kind: problem ? problemKind : "normal", value: fraction }, problem: problem,
                      status: problemKind === "danger" ? "failed" : problemKind === "warning" ? "stalled" : "saving",
+                     wave: problemKind === "",
                      offers: one ? [groupCancelOffer(cancelIds)] : [], cancelIds: cancelIds, clearIds: [],
                      stall: one ? stall : null, waiting: one ? _firstWaiting(running, transfers) : null };
         }
@@ -864,7 +866,7 @@ Singleton {
         }
         return { kind: "result", text: text, tone: tone,
                  bar: sum.failed > 0 ? { kind: "danger", value: 1 } : tone === "success" ? { kind: "success", value: 1 } : null,
-                 problem: sum.failed > 0, status: status, offers: options?.split === true ? [] : [clearOffer(clearIds)], cancelIds: [], clearIds: clearIds, stall: null, waiting: null };
+                 problem: sum.failed > 0, status: status, wave: false, offers: options?.split === true ? [] : [clearOffer(clearIds)], cancelIds: [], clearIds: clearIds, stall: null, waiting: null };
     }
 
     // Whether the bar popup shows its files in a second panel: more than 2 files in all in the

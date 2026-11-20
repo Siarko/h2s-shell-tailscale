@@ -432,7 +432,8 @@ Singleton {
     // while checking, while no size is known or the progress cannot be read: of unknown
     // length); sent "success", full; failed (or sent with files refused) "danger", full; none
     // when cancelled. `status` (TaildropTransferRules.statuses): checking queued; sending, or
-    // stalled / failed on a problem; ended done, failed or cancelled.
+    // stalled / failed on a problem; ended done, failed or cancelled. `wave`: the bar moves
+    // (ProgressBar's `wave`) — only while sending, never stalled, failed or checked.
     function popupRow(choices, device, deviceId, split) {
         const id = String(deviceId ?? "");
         if (id === "")
@@ -464,6 +465,7 @@ Singleton {
             const problemText = device.problem !== true ? "" : _isObject(device.stall) ? "No progress" : failed > 0 ? failed + " failed" : "";
             const status = device.state === "checking" ? "queued" : tone === "danger" ? "failed" : tone === "warning" ? "stalled" : "sending";
             return { kind: "sending", label: label, nameLine: nameLine, names: names(files), fraction: fraction, bar: { kind: tone, value: fraction }, status: status,
+                     wave: status === "sending",
                      text: ownStall ? String(stall.text ?? "") : device.state === "checking" ? "Checking…" : problemText !== "" ? problemText
                          : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
                      tone: tone, offers: offers, cancelIds: ids(device.cancelIds), clearIds: [],
@@ -482,6 +484,7 @@ Singleton {
         return { kind: "result", label: label, nameLine: nameLine, names: names(files), fraction: device.state === "done" ? 1 : -1, text: text,
                  bar: device.state === "done" ? { kind: problem ? "danger" : "success", value: 1 } : device.state === "failed" ? { kind: "danger", value: 1 } : null,
                  status: problem ? "failed" : device.state === "done" ? "done" : "cancelled",
+                 wave: false,
                  tone: problem ? "danger" : device.state === "done" ? "success" : "muted",
                  offers: offers, cancelIds: [], clearIds: ids(device.clearIds), stall: null, waiting: null };
     }

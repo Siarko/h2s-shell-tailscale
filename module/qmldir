@@ -16,6 +16,7 @@ TaildropFileCard 1.0 TaildropFileCard.qml
 TaildropFileList 1.0 TaildropFileList.qml
 TaildropPopupState 1.0 TaildropPopupState.qml
 TaildropFilesPanel 1.0 TaildropFilesPanel.qml
+TaildropStatusIcon 1.0 TaildropStatusIcon.qml
 singleton ServeRules 1.0 ServeRules.qml
 ServeClient 1.0 ServeClient.qml
 ServeSection 1.0 ServeSection.qml

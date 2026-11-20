@@ -5,10 +5,11 @@ import qs.api
 
 // A Taildrop file's capsule (TaildropTransferRules.fileRow or incomingRow), the same wherever
 // a file is listed: a rounded card like the popup's device rows; its name alone on the first
-// line, so that nothing beside it takes its room; under it its text in its tone and its
-// buttons (fileOffers: "Send now" / "Fetch now", the "×" that asks "Cancel?") at the right
-// end, so a question grows leftwards; then its bar. Public elements only; what a button does
-// is TaildropClient's.
+// line, so that nothing beside it takes its room; under it its status icon
+// (TaildropStatusIcon) and its text in the status's colour, its buttons (fileOffers: "Send
+// now" / "Fetch now", the "×" that asks "Cancel?") at the right end, so a question grows
+// leftwards; then its bar, waving while the file moves (`wave`). Public elements only; what a
+// button does is TaildropClient's.
 Rectangle {
     id: root
     objectName: "taildropFileCard"
@@ -57,14 +58,15 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: root._gap
+            TaildropStatusIcon {
+                id: _icon
+                status: root.row?.status ?? ""
+            }
             Line {
                 objectName: "taildropFileState"
                 elide: Text.ElideRight
                 text: root.row?.text ?? ""
-                color: root.row?.tone === "warning" ? Api.theme.warning
-                    : root.row?.tone === "danger" ? Api.theme.error
-                    : root.row?.tone === "success" ? Api.theme.success
-                    : root.row?.tone === "muted" ? Api.theme.textMuted : Api.theme.textSecondary
+                color: _icon.textColor
             }
             Repeater {
                 model: ScriptModel {
@@ -102,6 +104,7 @@ Rectangle {
             Layout.fillWidth: true
             kind: root.row?.bar?.kind ?? "normal"
             value: root.row?.bar?.value ?? 0
+            wave: root.row?.wave === true
         }
     }
 }
