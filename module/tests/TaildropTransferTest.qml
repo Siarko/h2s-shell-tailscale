@@ -208,25 +208,30 @@ TestCase {
     function summary() {
         const options = { now: suite.now + minute, stallMs: rules.stallMs, progressKnown: true };
         const said = (transfers, waiting, extra) => rules.pageSummary(transfers, waiting, Object.assign({}, options, extra ?? {}));
-        same(said([], 0), { text: "", tone: "normal" }, "nothing happens: empty");
-        same(said(null, undefined), { text: "", tone: "normal" }, "… nothing read: empty");
+        const plain = text => ({ text: text, tone: "normal" });
+        const problem = text => ({ text: text, tone: "warning" });
+        same(said([], 0), { parts: [], text: "", tone: "normal" }, "nothing happens: empty");
+        same(said(null, undefined), { parts: [], text: "", tone: "normal" }, "… nothing read: empty");
         same(said([send("t2", "phone", [file("a", "running")]), send("t1", "laptop", [file("b", "running"), file("c", "queued"), file("d", "sent")])], 0),
-             { text: "3 sending", tone: "normal" }, "the files still to send, across devices");
+             { parts: [plain("2 sending"), plain("1 waiting")], text: "2 sending · 1 waiting", tone: "normal" },
+             "the files being sent and those queued behind them, counted apart, across devices");
+        same(said([send("t1", "laptop", [file("b", "starting"), file("c", "queued")])], 0).text, "1 sending · 1 waiting", "… a starting file is sending");
         same(said([save("s1", [file("w1", "saved"), file("w2", "running"), file("w3", "queued")])], 0).text, "Saving 2 of 3", "a save: \"Saving 2 of 3\"");
         same(said([save("s1", [file("w1", "running")])], 0).text, "Saving 1 file", "… one file");
-        same(said([], 3), { text: "3 files waiting", tone: "normal" }, "files in Tailscale's inbox");
+        same(said([], 3), { parts: [plain("3 files waiting")], text: "3 files waiting", tone: "normal" }, "files in Tailscale's inbox");
         same(said([], 1).text, "1 file waiting", "… one");
-        same(said([], -1, { busWaiting: true }), { text: "Files waiting", tone: "normal" }, "… the count unknown, the event stream saying files wait: \"Files waiting\"");
+        same(said([], -1, { busWaiting: true }).parts, [plain("Files waiting")], "… the count unknown, the event stream saying files wait: \"Files waiting\"");
         same(said([], -1).text, "", "… the count unknown, nothing said to wait: nothing");
         same(said([send("t1", "laptop", [file("a", "running"), file("b", "queued")]), save("s1", [file("w1", "running"), file("w2", "queued"), file("w3", "queued")])], 2).text,
-             "2 sending · Saving 1 of 3 · 2 files waiting", "all of it, joined");
+             "1 sending · 1 waiting · Saving 1 of 3 · 2 files waiting", "all of it, joined, in this order");
         same(said([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 3 * minute }), file("b", "queued")])], 0),
-             { text: "2 sending · No progress on 1 file", tone: "warning" }, "a stall: said, in the warning tone");
+             { parts: [plain("1 sending"), plain("1 waiting"), problem("No progress on 1 file")], text: "1 sending · 1 waiting · No progress on 1 file", tone: "warning" },
+             "a stall: said, only that part in the warning tone");
         same(said([send("t1", "laptop", [file("a", "running", { progressAt: suite.now - 3 * minute })])], 0, { progressKnown: false }),
-             { text: "1 sending", tone: "normal" }, "… not while a send's progress cannot be read");
-        same(said([send("t1", "laptop", [file("a", "sent"), file("b", "failed", { reason: "Gone" })])], 0), { text: "1 file failed", tone: "warning" },
-             "a failed file in a transfer the page shows: said, warning");
-        same(said([send("t1", "laptop", [file("b", "failed")], { pageCleared: true, popupCleared: false })], 0), { text: "", tone: "normal" },
+             { parts: [plain("1 sending")], text: "1 sending", tone: "normal" }, "… not while a send's progress cannot be read");
+        same(said([send("t1", "laptop", [file("a", "sent"), file("b", "failed", { reason: "Gone" })])], 0), { parts: [problem("1 failed")], text: "1 failed", tone: "warning" },
+             "a failed file in a transfer the page shows: \"1 failed\", warning");
+        same(said([send("t1", "laptop", [file("b", "failed")], { pageCleared: true, popupCleared: false })], 0), { parts: [], text: "", tone: "normal" },
              "… cleared from the page: not");
         same(said([send("t1", "laptop", [file("a", "sent"), file("b", "skipped")])], 0).text, "", "ended well or cancelled: nothing to say");
     }
@@ -340,8 +345,8 @@ TestCase {
         const both = rules.popupDevice([queued, first], "p1", options);
         same([both.state, both.files.map(item => item.name), both.cancelIds, both.clearIds], ["sending", ["a", "b", "c"], ["t2", "t1"], []],
              "a second send queued behind the first: both on the device's line, oldest files first; its \"×\" stops both");
-        same(both.offers, [{ action: "cancel", label: "×", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel?", ids: ["t2", "t1"] }],
-             "… the \"×\" that asks, with what it stops");
+        same(both.offers, [{ action: "cancel", label: "Cancel all", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel all?", ids: ["t2", "t1"] }],
+             "… \"Cancel all\", which asks \"Cancel all?\", with what it stops");
         same([both.problem, both.waiting], [false, { key: "t2/0", name: "b", text: "Queued",
                                                      offers: [{ action: "now", label: "Send now", available: true, tooltip: "", confirm: false, confirmLabel: "" }] }],
              "… no problem; the first waiting file with its \"Send now\"");
@@ -388,8 +393,8 @@ TestCase {
                             { origin: "page" });
         const part = rules.popupSave([saving], options);
         same([part.kind, part.text, part.tone, part.bar, part.offers.map(offer => [offer.action, offer.label, offer.ids]), part.problem],
-             ["saving", "Saving 2 of 5", "normal", { kind: "normal", value: 0.3 }, [["cancel", "×", ["s1"]]], false],
-             "a save running: \"Saving 2 of 5\", the bytes so far, the \"×\" that asks");
+             ["saving", "Saving 2 of 5", "normal", { kind: "normal", value: 0.3 }, [["cancel", "Cancel all", ["s1"]]], false],
+             "a save running: \"Saving 2 of 5\", the bytes so far, \"Cancel all\" (which asks)");
         same(part.waiting?.offers.map(offer => offer.label), ["Fetch now"], "… the first waiting file with \"Fetch now\"");
         same(rules.popupSave([saving], Object.assign({}, options, { split: true })).offers, [], "… two panels: no button on the line (the files panel's header has it)");
         same(rules.popupSave([save("s1", [file("w1", "running", { size: -1 })])], options).text, "Saving 1 file", "one file: \"Saving 1 file\"");
@@ -419,13 +424,13 @@ TestCase {
         const listed = [save("s2", [file("w1", "running")]), mine("t3", "p2", [file("x", "sent")], { targetName: "<b>desk</b>" }), queued, first,
                         send("t0", "p9", [file("p", "running")], { origin: "page", targetName: "laptop" })];
         const panel = rules.fileList(listed, "popup");
-        same(panel.keys, ["send:p2", "t3/0", "send:p1", "t2/0", "t2/1", "t1/0", "send:p9", "t0/0", "save", "s2/0"],
-             "headers, each with its files (newest transfer first); the page's send too");
+        same(panel.keys, ["send:p2", "t3/0", "send:p1", "t1/0", "t2/0", "t2/1", "send:p9", "t0/0", "save", "s2/0"],
+             "headers, each with its files in sending order (the older send's first: t1's a before t2's queued b, c); the page's send too");
         same([panel.byKey["send:p9"].title, panel.byKey["send:p9"].offers],
-             ["laptop", [{ action: "cancel", label: "×", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel?", ids: ["t0"] }]],
-             "… its header and the \"×\" that asks");
+             ["laptop", [{ action: "cancel", label: "Cancel all", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel all?", ids: ["t0"] }]],
+             "… its header and \"Cancel all\", which asks \"Cancel all?\"");
         same([panel.byKey["send:p2"].title, panel.byKey["save"].title], ["<b>desk</b>", "Received files"], "a header names its device (shown as plain text)");
-        same(panel.byKey["send:p1"].offers.map(offer => [offer.action, offer.ids]), [["cancel", ["t2", "t1"]]], "… the \"×\" stops every running send to it");
+        same(panel.byKey["send:p1"].offers.map(offer => [offer.action, offer.ids]), [["cancel", ["t2", "t1"]]], "… \"Cancel all\" stops every running send to it");
         same(panel.byKey["send:p2"].offers, [{ action: "clear", label: "Clear", available: true, tooltip: "", confirm: false, confirmLabel: "", ids: ["t3"] }],
              "… Clear once they ended");
         same(["send:p2", "send:p1", "send:p9", "save"].map(key => panel.byKey[key].rule), [false, true, true, true], "a rule above every header but the first");
@@ -624,6 +629,9 @@ TestCase {
         const actions = offers => offers.map(offer => [offer.action, offer.label, offer.available]);
         same(actions(rules.saveOffers(false, 2, "", true)), [["save", "Save", true], ["saveIn", "Save in…", true]], "auto-save off: Save and Save in…");
         same(actions(rules.saveOffers(true, 2, "", true)), [["save", "Save", true]], "auto-save on: only Save (for what it left)");
+        same([rules.saveOffers(true, 0, "", true), rules.saveOffers(true, -1, "", true), rules.saveOffers(true, 0, "", undefined)], [[], [], []],
+             "… and nothing waiting (or the count unknown): no button at all, not a greyed Save");
+        same(actions(rules.saveOffers(true, 0, "", false)), [["save", "Save", false], ["saveIn", "Save in…", false]], "… Taildrop off: both stay, greyed");
         same(actions(rules.saveOffers(true, 2, "", false)), [["save", "Save", true], ["saveIn", "Save in…", true]], "Taildrop off (nothing saves by itself): both");
         same(actions(rules.saveOffers(false, 2, "", false)), [["save", "Save", true], ["saveIn", "Save in…", true]], "… off with auto-save off: both");
         same(actions(rules.saveOffers(false, 2, "", undefined)), [["save", "Save", true], ["saveIn", "Save in…", true]], "… `enabled` not given: on");

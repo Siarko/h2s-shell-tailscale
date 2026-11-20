@@ -414,8 +414,8 @@ Singleton {
     //   state   its sends (from the popup or the page): { kind, label, nameLine, names,
     //           fraction, bar, text, tone, offers, cancelIds, clearIds, stall, waiting }
     //     "sending"  one runs (a second queued behind it counts with it): the share sent over
-    //                all their files, the bar, the "×" that asks "Cancel?" and stops every one
-    //                of them (popupDevice's offers, `ids`); while one panel (not `split`), the
+    //                all their files, the bar, "Cancel all", which asks "Cancel all?" and
+    //                stops every one of them (popupDevice's offers, `ids`); while one panel (not `split`), the
     //                first stalled file's line with its "×" (`stall`: { key, name, text,
     //                offers }) and the first waiting file's line with its "Send now"
     //                (`waiting`, the same shape). Split: no button and neither line — the
@@ -424,7 +424,8 @@ Singleton {
     //                (none when split, as above)
     // `nameLine`: one file — its name (`label`) stands alone on the first line, its text and
     // button under it; stalled, that text is the stall's ("No progress for 3 min") and there
-    // is no `stall` line. `tone` "warning" on a problem (a file stalled, failed or refused:
+    // is no `stall` line. Otherwise a problem replaces the share in `text`: a file stalled
+    // "No progress", files failed or refused by the check "1 failed". `tone` "warning" on a problem (a file stalled, failed or refused:
     // popupDevice's `problem`). `bar`: null (none), or { kind, value } for the public
     // ProgressBar — running "normal" ("warning" on a problem), its share sent (-1 while
     // checking, while no size is known or the progress cannot be read: of unknown length);
@@ -455,8 +456,12 @@ Singleton {
             // One file stalled: it is the line itself — its text says so, no second line
             const stall = !split && _isObject(device.stall) ? device.stall : null;
             const ownStall = nameLine && stall !== null;
+            // A problem is what the line says, not the share: "No progress", "1 failed"
+            const failed = files.filter(file => file.outcome === "failed" || file.outcome === "refused").length;
+            const problemText = device.problem !== true ? "" : _isObject(device.stall) ? "No progress" : failed > 0 ? failed + " failed" : "";
             return { kind: "sending", label: label, nameLine: nameLine, names: names(files), fraction: fraction, bar: { kind: tone, value: fraction },
-                     text: ownStall ? String(stall.text ?? "") : device.state === "checking" ? "Checking…" : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
+                     text: ownStall ? String(stall.text ?? "") : device.state === "checking" ? "Checking…" : problemText !== "" ? problemText
+                         : fraction >= 0 ? Math.floor(fraction * 100) + " %" : "Sending…",
                      tone: tone, offers: offers, cancelIds: ids(device.cancelIds), clearIds: [],
                      stall: ownStall ? null : stall,
                      waiting: !split && _isObject(device.waiting) ? device.waiting : null };

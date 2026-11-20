@@ -13,8 +13,8 @@ import qs.api
 // side by side, as the calendar's: this one, a rule, and the files panel (TaildropFilesPanel,
 // the one file list: a header per device, its files' capsules, a rule between devices;
 // "Received files"), the device rows then only their line and bar; with 2 or fewer, the one-line
-// states under the devices and the received files carry their "×" and a stalled file's line
-// with its "×" themselves. The shell sizes the popup by this content's width and animates
+// states under the devices and the received files carry their "Cancel all" and a stalled
+// file's line with its "×" themselves. The shell sizes the popup by this content's width and animates
 // the change. Everything is the live client's state and actions (the module's main's, module
 // API 1.15: module.main?.client) — the same the page and the network popup's row show; built
 // by the popup from Qt.callLater like every panel, gone when it closes.
@@ -342,7 +342,7 @@ Item {
                         onClicked: root.taildrop.saveBy("saveIn", "user")
                     }
                 }
-                // The saves: "Saving 2 of 5", the bar, the asking "×"; then how they went, Clear
+                // The saves: "Saving 2 of 5", the bar, the asking "Cancel all"; then how they went, Clear
                 // (buttons and a stalled file's line only while one panel)
                 TaildropPopupState {
                     objectName: "tailscalePopupSaved"

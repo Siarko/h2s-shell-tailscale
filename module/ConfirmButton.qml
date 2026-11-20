@@ -13,6 +13,21 @@ SmallButton {
 
     confirm: true
     onSubjectChanged: asking = false
+    // On a capsule of the surface's own colour (a file's card, a device's row) a secondary
+    // button's face does not show and it reads as plain text: `outlined` draws its edge, the
+    // outline the theme gives a plain button while it asks
+    property bool outlined: false
     // `visible` is the effective one: a row or section hidden around it counts too
     onVisibleChanged: if (!visible) asking = false
+
+    Rectangle {
+        objectName: "confirmButtonOutline"
+        visible: parent.outlined && !parent.asking
+        anchors.fill: parent
+        color: "transparent"
+        radius: Api.theme.button.radius
+        border.width: Api.theme.border.width
+        border.color: Api.theme.outline
+        opacity: parent.available ? 1 : 0.35
+    }
 }

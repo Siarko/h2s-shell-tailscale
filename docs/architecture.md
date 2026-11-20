@@ -22,8 +22,11 @@ the `SidePanel` that "Files…" opens over the page (`TaildropPanel.qml` inside 
 On them the module picks a meaning (`kind`, `size`), never a colour or a size in pixels. A
 button that asks first is a `ConfirmButton` (`ConfirmButton.qml`: the public button with
 `confirm`), which takes its question back when it hides and when what it acts on, its
-`subject`, changes. "Remove", "Log out", "Stop all" and Taildrop's "×" (which asks "Cancel?") are `danger`; "Funnel on" is
-`warning` (it goes on, but makes the share public). A warning line is a `Notice`, except
+`subject`, changes. "Remove", "Log out", "Stop all", Taildrop's "×" (which asks "Cancel?")
+and "Cancel all" are `danger`; "Funnel on" is `warning` (it goes on, but makes the share
+public). On a capsule of the surface's colour (a Taildrop file's card, a device's row) a
+secondary button's face does not show: `ConfirmButton`'s `outlined` draws its edge in the
+theme's outline ("Send now", "Fetch now"). A warning line is a `Notice`, except
 three that stand in one line: the "Public" mark on a share, the problem on a network's card
 and the note in the popup's send row, each cut to one line. `PrivilegedMark` decides by itself whether it shows: a view that wants no
 lock somewhere gives it an empty `need`, never its own `visible`.

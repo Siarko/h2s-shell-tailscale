@@ -75,6 +75,8 @@ Rectangle {
                     objectName: modelData === "cancel" ? "taildropFileCancel" : "taildropNow"
                     size: "xs"
                     kind: modelData === "cancel" ? "danger" : "secondary"
+                    // "Send now" on the card's surface: its face drawn
+                    outlined: modelData === "now"
                     subject: root.fileKey
                     confirm: offer?.confirm === true
                     confirmLabel: offer?.confirmLabel ?? ""

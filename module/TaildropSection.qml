@@ -6,9 +6,9 @@ import qs.api
 // The page's "Taildrop". Taildrop needs this user to be Tailscale's operator (the LocalAPI's
 // write access; nothing of it runs through pkexec): not the operator, the section says so and
 // offers becoming it. One summary row (TaildropTransferRules.pageSummary: what is sent, saved
-// and waiting, in the warning tone on a problem) with "Files…", which opens a side panel
-// holding everything that sends, receives and lists files (TaildropPanel); files dropped on
-// the row join the send list and open it. Then the settings, each control at the right end of
+// and waiting, each part in its own tone — only a problem in the warning tone) with
+// "Files…", which opens a side panel holding everything that sends, receives and lists files
+// (TaildropPanel); files dropped on the row join the send list and open it. Then the settings, each control at the right end of
 // its row: where received files go, what happens when a name is taken, auto-save, how a
 // transfer's notification shows. The heading's switch turns Taildrop on or off on this
 // computer (TaildropRules.offState: off, the summary says that Tailscale still accepts files
@@ -122,17 +122,69 @@ ColumnLayout {
             id: _summaryRow
             width: parent.width
             spacing: 10
-            Text {
+            // One line: Taildrop off's summary, "No transfers", or the summary's parts, each in
+            // its own tone (only a problem in the warning tone), joined by " · "
+            RowLayout {
+                id: _summary
                 objectName: "taildropSummary"
-                readonly property string tone: root._off.summary !== "" ? root._off.tone : root._summary.text === "" ? "muted" : root._summary.tone
+                // The line as read (what a test compares)
+                readonly property string text: _single ? _whole.text : root._summary.text
+                readonly property bool _single: root._off.summary !== "" || root._summary.parts.length === 0
+                readonly property var _tones: {
+                    const tones = {};
+                    for (const part of root._summary.parts)
+                        tones[part.text] = part.tone;
+                    return tones;
+                }
                 Layout.fillWidth: true
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                text: root._off.summary || root._summary.text || "No transfers"
-                font.family: Api.theme.fontFamily
-                font.pixelSize: Api.theme.fontSizeBody
-                color: tone === "warning" ? Api.theme.warning : tone === "muted" ? Api.theme.textMuted : Api.theme.textPrimary
+                clip: true
+                spacing: 0
+                Text {
+                    id: _whole
+                    objectName: "taildropSummaryLine"
+                    readonly property string tone: root._off.summary !== "" ? root._off.tone : "muted"
+                    visible: _summary._single
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    text: root._off.summary || "No transfers"
+                    font.family: Api.theme.fontFamily
+                    font.pixelSize: Api.theme.fontSizeBody
+                    color: tone === "warning" ? Api.theme.warning : tone === "muted" ? Api.theme.textMuted : Api.theme.textPrimary
+                }
+                Repeater {
+                    model: ScriptModel {
+                        values: _summary._single ? [] : root._summary.parts.map(part => part.text)
+                    }
+                    Text {
+                        required property string modelData
+                        required property int index
+                        objectName: "taildropSummaryPart"
+                        readonly property string tone: _summary._tones[modelData] ?? "normal"
+                        textFormat: Text.PlainText
+                        wrapMode: Text.NoWrap
+                        // The separator stays in the plain tone; the part's tone is its own
+                        text: modelData
+                        font.family: Api.theme.fontFamily
+                        font.pixelSize: Api.theme.fontSizeBody
+                        color: tone === "warning" ? Api.theme.warning : Api.theme.textPrimary
+                        leftPadding: index > 0 ? _separator.width : 0
+
+                        Text {
+                            id: _separator
+                            visible: parent.index > 0
+                            textFormat: Text.PlainText
+                            text: " · "
+                            font: parent.font
+                            color: Api.theme.textPrimary
+                        }
+                    }
+                }
+                Item {
+                    visible: !_summary._single
+                    Layout.fillWidth: true
+                }
             }
             SmallButton {
                 objectName: "taildropFilesButton"

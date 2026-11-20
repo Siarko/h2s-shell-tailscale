@@ -62,11 +62,15 @@ Singleton {
     // panel alike → [{ action: "save" | "saveIn", label, available, reason }]: "Save" (into the
     // settings' folder), and "Save in…" (a folder chosen for this one save) while nothing saves
     // by itself — auto-save off (`autoSave`), or Taildrop off on this computer
-    // (`enabled` false). Both available as saveOffer says
+    // (`enabled` false). Both available as saveOffer says. While files save by themselves
+    // and none waits (or the count is unknown), neither: a greyed Save would only stand there
     function saveOffers(autoSave, waitingCount, operation, enabled) {
         const offer = saveOffer(waitingCount, operation);
+        const automatic = autoSave === true && enabled !== false;
+        if (automatic && _number(waitingCount, 0) <= 0)
+            return [];
         const offers = [{ action: "save", label: "Save", available: offer.available, reason: offer.reason }];
-        if (autoSave !== true || enabled === false)
+        if (!automatic)
             offers.push({ action: "saveIn", label: "Save in…", available: offer.available, reason: offer.reason });
         return offers;
     }
@@ -253,10 +257,17 @@ Singleton {
     readonly property string sameNameGoing: "A file of this name is going there"
 
     // The "×" that stops something, asking first: a file's ("Cancel this file") or a whole
-    // transfer's or group's ("Cancel all files"); `ids` added for a group's
+    // transfer's ("Cancel all files"); `ids` added for what it stops
     function cancelOffer(tooltip, ids) {
         const offer = { action: "cancel", label: "×", available: true, tooltip: tooltip, confirm: true, confirmLabel: "Cancel?" };
         return ids === undefined ? offer : Object.assign(offer, { ids: ids });
+    }
+
+    // A group header's button (a device's sends, the saves): "Cancel all", asking "Cancel
+    // all?", then stopping every running transfer under it (`ids`)
+    function groupCancelOffer(ids) {
+        return { action: "cancel", label: "Cancel all", available: true, tooltip: "Cancel all files", confirm: true, confirmLabel: "Cancel all?",
+                 ids: Array.isArray(ids) ? ids : [] };
     }
 
     // Clear on what has ended: nothing stops, so it does not ask
@@ -653,7 +664,7 @@ Singleton {
     // progress cannot be read now), files [{ path, name, ok, size, sent, outcome: sending |
     // sent | failed | refused | not sent, problem }], cancelIds (what its "×" stops: every
     // running one), clearIds (what its Clear clears: every ended one shown), offers (while
-    // sending the "×" that asks, cancelOffer with cancelIds; once ended Clear, clearOffer with
+    // sending "Cancel all", which asks, groupCancelOffer with cancelIds; once ended Clear, clearOffer with
     // clearIds), problem (_problem: the warning tone), stall (_firstStall, while sending),
     // waiting (_firstWaiting, while sending: its "Send now") }. Files the check refused
     // (`problem`) do not count against "done".
@@ -701,7 +712,7 @@ Singleton {
         const stall = state === "sending" ? _firstStall(running, transfers, options) : null;
         return { targetId: id, state: state, message: message, known: options?.progressKnown !== false, files: files,
                  cancelIds: cancelIds, clearIds: clearIds,
-                 offers: running.length > 0 ? [cancelOffer("Cancel all files", cancelIds)] : [clearOffer(clearIds)],
+                 offers: running.length > 0 ? [groupCancelOffer(cancelIds)] : [clearOffer(clearIds)],
                  problem: _problem(group, stall), stall: stall,
                  waiting: state === "sending" ? _firstWaiting(running, transfers) : null };
     }
@@ -712,8 +723,8 @@ Singleton {
     // tone (normal | success | warning | muted), bar (null, or { kind, value } for the
     // ProgressBar: the bytes so far while saving, -1 unknown; full in success when every file
     // was saved, full in warning when one failed), problem (_problem: a file stalled or
-    // failed — the tone and the bar in warning), offers (while saving the "×" that asks,
-    // cancelOffer with cancelIds; once ended Clear, clearOffer with clearIds; none while the
+    // failed — the tone and the bar in warning), offers (while saving "Cancel all", which
+    // asks, groupCancelOffer with cancelIds; once ended Clear, clearOffer with clearIds; none while the
     // popup is two panels — the files panel's header has them), cancelIds,
     // clearIds, stall (_firstStall) and waiting (_firstWaiting), both while saving and the
     // popup is one panel (not `options.split`) }
@@ -743,7 +754,7 @@ Singleton {
             const one = options?.split !== true;
             return { kind: "saving", text: sum.count === 1 ? "Saving 1 file" : "Saving " + Math.min(sum.count, sum.ended + 1) + " of " + sum.count,
                      tone: problem ? "warning" : "normal", bar: { kind: problem ? "warning" : "normal", value: fraction }, problem: problem,
-                     offers: one ? [cancelOffer("Cancel all files", cancelIds)] : [], cancelIds: cancelIds, clearIds: [],
+                     offers: one ? [groupCancelOffer(cancelIds)] : [], cancelIds: cancelIds, clearIds: [],
                      stall: one ? stall : null, waiting: one ? _firstWaiting(running, transfers) : null };
         }
         let text;
@@ -776,7 +787,7 @@ Singleton {
     // to every device and saves together; files the check refused (`problem`) not counted.
     // `listedIds` given (the devices the popup lists): also when a send it shows goes to a
     // device not among them (gone from the tailnet, logged out) — only the files panel has a
-    // place for it, with its "×" or Clear
+    // place for it, with its "Cancel all" or Clear
     function popupSplit(transfers, listedIds) {
         let count = 0;
         const listed = Array.isArray(listedIds) ? listedIds.map(id => String(id ?? "")) : null;
@@ -793,11 +804,11 @@ Singleton {
     // The file list, keyed for its Repeater, for a view ("popup": its files panel; "page":
     // the page's) → { keys, byKey }: a header per device sent to ("send:<device id>") and
     // one for the saves ("save", last), each followed by its transfers' file keys (fileKey;
-    // newest transfer first), of the transfers the view shows (shownIn).
+    // oldest transfer first: the order they go in), of the transfers the view shows (shownIn).
     // byKey[header] = { kind: "header", title (plain: the popup "laptop", "Received files";
     // the page "To laptop · 3 files", "Saving 2 files"), rule (a line above it: every header
-    // but the first), offers [the "×" that asks and stops every running transfer under it
-    // (cancelOffer, `ids`), or Clear for every ended one (clearOffer, `ids`)] };
+    // but the first), offers ["Cancel all", which asks and stops every running transfer
+    // under it (groupCancelOffer, `ids`), or Clear for every ended one (clearOffer, `ids`)] };
     // byKey[file] = { kind: "file", transferId, index } — its offers are fileOffers'
     function fileList(transfers, view) {
         const where = view === "page" ? "page" : "popup";
@@ -823,8 +834,9 @@ Singleton {
                 : group.key === "save" ? "Saving " + _filesWord(count) : "To " + group.name + " · " + _filesWord(count);
             keys.push(group.key);
             byKey[group.key] = { kind: "header", title: title, rule: order > 0,
-                                 offers: running.length > 0 ? [cancelOffer("Cancel all files", running)] : [clearOffer(ended)] };
-            for (const transfer of group.transfers)
+                                 offers: running.length > 0 ? [groupCancelOffer(running)] : [clearOffer(ended)] };
+            // `transfers` is newest first; a device's files go in the order they were sent
+            for (const transfer of group.transfers.slice().reverse())
                 _files(transfer).forEach((file, index) => {
                     if (!_isObject(file))
                         return;
@@ -838,19 +850,24 @@ Singleton {
 
     // ---- The page's summary ----
 
-    // The page's one line on Taildrop → { text, tone }: "" when nothing happens; else, joined
-    // by " · ", the files being sent ("2 sending"), the saves ("Saving 1 of 3", "Saving 1
+    // The page's one line on Taildrop → { parts, text, tone }. `parts` [{ text, tone }], in
+    // this order, each only when it counts something: the send files running ("2 sending")
+    // and those queued behind them ("3 waiting"), the saves ("Saving 1 of 3", "Saving 1
     // file"), the files waiting in Tailscale's inbox (`waitingCount`: "3 files waiting"), and
     // the problems: files without progress ("No progress on 1 file") and files failed in a
-    // transfer the page still shows ("1 file failed"). The count unknown (`waitingCount` below
-    // 0: the inbox not readable without the operator's access) while the event stream says
-    // files wait (`options.busWaiting`): "Files waiting". `tone` "warning" with a problem, else
-    // "normal". `options` { now, stallMs, progressKnown, busWaiting }
+    // transfer the page still shows ("1 failed"). The count unknown (`waitingCount` below 0:
+    // the inbox not readable without the operator's access) while the event stream says files
+    // wait (`options.busWaiting`): "Files waiting". A part's `tone`: "warning" for a problem,
+    // else "normal" — only the problem stands out. `text` the parts joined by " · " ("" when
+    // nothing happens), `tone` "warning" with a problem, else "normal".
+    // `options` { now, stallMs, progressKnown, busWaiting }
     function pageSummary(transfers, waitingCount, options) {
         const list = _list(transfers);
         const running = list.filter(transfer => _runningTransfer(transfer));
-        const sendingCount = running.filter(transfer => transfer.kind === "send")
-            .reduce((sum, transfer) => sum + _files(transfer).filter(file => _isObject(file) && (file.state === "queued" || isActive(file.state))).length, 0);
+        const sends = running.filter(transfer => transfer.kind === "send");
+        const countFiles = test => sends.reduce((sum, transfer) => sum + _files(transfer).filter(file => _isObject(file) && test(file)).length, 0);
+        const sendingCount = countFiles(file => isActive(file.state));
+        const queuedCount = countFiles(file => file.state === "queued");
         const saves = running.filter(transfer => transfer.kind === "save");
         const saveCount = saves.reduce((sum, transfer) => sum + totals(transfer).count, 0);
         const saveEnded = saves.reduce((sum, transfer) => sum + totals(transfer).ended, 0);
@@ -865,19 +882,22 @@ Singleton {
             .reduce((sum, transfer) => sum + _files(transfer).filter(file => _isObject(file) && file.state === "failed").length, 0);
         const waiting = Math.max(0, Math.floor(_number(waitingCount, 0)));
         const parts = [];
+        const add = (text, tone) => parts.push({ text: text, tone: tone });
         if (sendingCount > 0)
-            parts.push(sendingCount + " sending");
+            add(sendingCount + " sending", "normal");
+        if (queuedCount > 0)
+            add(queuedCount + " waiting", "normal");
         if (saveCount > 0)
-            parts.push(saveCount === 1 ? "Saving 1 file" : "Saving " + Math.min(saveCount, saveEnded + 1) + " of " + saveCount);
+            add(saveCount === 1 ? "Saving 1 file" : "Saving " + Math.min(saveCount, saveEnded + 1) + " of " + saveCount, "normal");
         if (waiting > 0)
-            parts.push(_filesWord(waiting) + " waiting");
+            add(_filesWord(waiting) + " waiting", "normal");
         else if (_number(waitingCount, 0) < 0 && options?.busWaiting === true)
-            parts.push("Files waiting");
+            add("Files waiting", "normal");
         if (stalled > 0)
-            parts.push("No progress on " + _filesWord(stalled));
+            add("No progress on " + _filesWord(stalled), "warning");
         if (failed > 0)
-            parts.push(_filesWord(failed) + " failed");
-        return { text: parts.join(" · "), tone: stalled + failed > 0 ? "warning" : "normal" };
+            add(failed + " failed", "warning");
+        return { parts: parts, text: parts.map(part => part.text).join(" · "), tone: stalled + failed > 0 ? "warning" : "normal" };
     }
 
     // The key of the first queued file of `poolName` (pool()) among `transfers`, oldest

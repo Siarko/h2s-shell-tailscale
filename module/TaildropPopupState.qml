@@ -6,7 +6,7 @@ import qs.api
 // One line of Taildrop's in the bar popup: a device's sends (TaildropRules.popupRow's
 // `state`) or the received part's saves (TaildropTransferRules.popupSave). What they are
 // (`label`, none for the saves; one file — `nameLine` — its name alone on the first line),
-// how they go and its buttons (`offers`: the "×" that asks while running, Clear once ended)
+// how they go and its buttons (`offers`: "Cancel all", which asks, while running; Clear once ended)
 // at the right end, one bar; then — while the popup is one panel — the first stalled file
 // (`stall`: its name alone, under it "No progress for N min" and its "×") and the first
 // waiting file (`waiting`: "b.txt · Queued" and its "Send now"). Every label comes with its
@@ -52,6 +52,8 @@ ColumnLayout {
             objectName: modelData === "cancel" ? "taildropPopupFileCancel" : "taildropPopupNow"
             size: "xs"
             kind: modelData === "cancel" ? "danger" : "secondary"
+            // "Send now" on the device row's surface: its face drawn
+            outlined: modelData === "now"
             subject: _fileButtons.fileKey
             confirm: offer?.confirm === true
             confirmLabel: offer?.confirmLabel ?? ""

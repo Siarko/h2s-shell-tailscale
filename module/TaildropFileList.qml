@@ -4,9 +4,10 @@ import Quickshell
 import qs.api
 
 // Taildrop's one file list (TaildropTransferRules.fileList), the same wherever transfers are
-// listed: per group (a device sent to, the saves) a header — its title, the "×" that asks and
-// stops every running transfer under it, or Clear once they ended — then each file's capsule
-// (TaildropFileCard), a 1-px rule above every header but the first. The Repeater's model is
+// listed: per group (a device sent to, the saves) a header — its title, "Cancel all", which
+// asks and stops every running transfer under it, or Clear once they ended — then each file's
+// capsule (TaildropFileCard), in the order they go, a 1-px rule above every header but the
+// first. The Repeater's model is
 // keys; each delegate looks its item up by key, so a capsule keeps its identity while
 // transfers come and go. It does not scroll: its holder does. Public elements only; every
 // decision the rules', every action TaildropClient's.
