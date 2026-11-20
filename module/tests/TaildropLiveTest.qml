@@ -28,9 +28,10 @@ import "liveSuites.js" as LiveSuites
 // the chooser — and the transfers' progress notifications (the test kit's records): none for a
 // short send, one for a long one, updated only on a change, "stay" and "brief", the stall
 // announced, Skip pressed in it, dismissed, closed with the transfer and at the client's stop —
-// and Taildrop off on this computer: a running send goes on, sends refused ("Taildrop is off"),
-// no "Send file…" in the popup, an arrival without notification or auto-save, Save by hand,
-// auto-save back when it is on again.
+// and Taildrop off on this computer: the file running goes on, the files not started cancelled,
+// sends and "Send now" refused ("Taildrop is off"), no "Send file…" in the popup, an arrival
+// without notification or auto-save, Save by hand; on again, what came meanwhile announced
+// once and left to the user, auto-save for what arrives after.
 // Each scenario has its own directory, stand-in state and client.
 TestCase {
     id: suite
@@ -1006,52 +1007,76 @@ TestCase {
         });
         thenShell(linked, "nothing written", "ls -A \"$1/elsewhere\" | wc -l", "written", lines => same(lines, ["0"], "nothing written through the link"));
 
-        // ---- Taildrop off on this computer: a send running goes on; nothing sent, notified or
-        // saved by itself; Save by hand works; on again, auto-save as it was ----
+        // ---- Taildrop off on this computer: the file running goes on, the files not started are
+        // cancelled; nothing sent, notified or saved by itself, names left alone stay so; Save by
+        // hand; on again, what came meanwhile announced once and not auto-saved, auto-save for
+        // what arrives after ----
         const off = scenario("taildrop-off", { env: Object.assign({ TS_FAKE_SEND_DELAY: "2" }, operator),
                                                 setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/files/off-big.bin\"", "printf 'x' > \"$1/files/off-c.txt\""] });
         const offNotices = () => (ModuleTestKit.notified ?? []).filter(notice => /^(File|\d+ files) received$/.test(notice.summary) && /off-/.test(notice.body ?? ""));
+        const arrive = (name, time) => _shell.run(["sh", "-c", "printf 'data' > \"$1/state/inbox/$3\" && printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", off.dir,
+                                                   arriveLine(name, 4).replace("10:00:00", time), name], () => {});
         then(off, "devices read", () => busReady(off) && off.client.canChange && drop(off).targets.length > 0 && drop(off).waitingCount === 0, () => {
             drop(off).setAutoSave(true);
             assert(drop(off).enabled && drop(off).autoSave, "on by default, auto-save on");
-            assert(drop(off).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [off.dir + "/files/off-big.bin"], origin: "page" }), "a send");
+            assert(drop(off).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [off.dir + "/files/off-big.bin", off.dir + "/files/off-c.txt"], origin: "page" }),
+                   "a send of two files");
+            assert(drop(off).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [off.dir + "/files/off-c.txt"], origin: "ipc" }), "… a second send queued behind it");
+            drop(off).addPaths(off.dir + "/files/off-c.txt");
         });
-        then(off, "the send runs", () => stateOf(sends(off)[0]) === "running", () => {
+        then(off, "the first file runs", () => sends(off).length === 2 && sends(off)[1].files[0].state === "running" && sends(off)[0].checking !== true, () => {
             assert(shown(inRow(deviceRowOf(off, "nPEER4CNTRL"), "tailscalePopupSend")), "on: the popup's \"Send file…\"");
             assertEqual(drop(off).setEnabled(false), "", "Taildrop turned off");
             same([drop(off).enabled, drop(off).autoSave, drop(off)._autoSaveSetting], [false, false, true], "off: auto-save does not run, its setting kept");
+            const [second, first] = sends(off);
+            same([first.files.map(file => file.state), first.message], [["running", "cancelled"], TaildropTransferRules.offStopMessage],
+                 "the file running goes on, the one not started cancelled, the line says why");
+            same([second.files.map(file => file.state), TaildropTransferRules.transferText(second)], [["cancelled"], "Stopped: Taildrop off"], "… the send queued behind: cancelled");
+            assert(!drop(off).nowFile(first.id, 1), "… \"Send now\" refused");
+            same(drop(off).chosen, [], "… the page's chosen files dropped");
             assert(!drop(off).sendFiles({ targetIds: ["nPEER4CNTRL"], paths: [off.dir + "/files/off-c.txt"], origin: "ipc" }), "a send (IPC) refused");
             assertEqual(drop(off).sendError, "Taildrop is off", "… with the reason");
-            assertEqual(sends(off).length, 1, "… no transfer made");
+            assertEqual(sends(off).length, 2, "… no transfer made");
             assert(!drop(off).chooseForPopup("nPEER4CNTRL"), "… the popup's chooser not opened");
             assert(!shown(inRow(deviceRowOf(off, "nPEER4CNTRL"), "tailscalePopupSend")), "… the popup has no \"Send file…\"");
             assert(!drop(off).setAutoSave(false), "… the auto-save switch does nothing");
-            _shell.run(["sh", "-c", "printf 'pic' > \"$1/state/inbox/off-photo.jpg\" && printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", off.dir,
-                        arriveLine("off-photo.jpg", 3)], () => {});
+            drop(off)._autoTried = ["left-alone.txt"];
+            arrive("off-photo.jpg", "10:01:00");
         });
         then(off, "the arrival counted", () => drop(off).waitingCount === 1, () => {
             assertEqual(drop(off).off.summary, "Off · 1 file in Tailscale's inbox", "the page says the file waits in Tailscale's inbox");
-            same([shown(findAll(popupOf(off), "tailscalePopupWaiting")[0]), shown(findAll(popupOf(off), "tailscalePopupSave")[0])], [true, false],
-                 "… the popup its count, without Save");
+            same([shown(findAll(popupOf(off), "tailscalePopupWaiting")[0]), shown(findAll(popupOf(off), "tailscalePopupSave")[0])], [true, true],
+                 "… the popup its count, with Save");
+            same(drop(off)._autoTried, ["left-alone.txt"], "… the names left alone stay so");
         });
-        then(off, "the running send goes on", () => stateOf(sends(off)[0]) === "done", () => {
+        then(off, "the running file finishes", () => stateOf(sends(off)[1]) === "cancelled" && sends(off)[1].files[0].state === "sent", () => {
             same([drop(off).notices.length, offNotices().length], [0, 0], "off: the arrival made no notification");
             same([drop(off).autoRuns, saves(off).length, drop(off).waitingCount], [0, 0, 1], "… nothing saved by itself, the file waits");
             assert(drop(off).save("user"), "Save by hand");
         });
         then(off, "saved by hand", () => savesIdle(off) && drop(off).waitingCount === 0 && drop(off).saved.some(item => item.name === "off-photo.jpg" && item.outcome === "saved"), () => {
             same(drop(off).saved.find(item => item.name === "off-photo.jpg").savedAs, "off-photo.jpg", "saved into the folder");
-            _shell.run(["sh", "-c", "printf 'doc' > \"$1/state/inbox/off-doc.txt\" && printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", off.dir,
-                        arriveLine("off-doc.txt", 3).replace("10:00:00", "10:02:00")], () => {});
+            arrive("off-doc.txt", "10:02:00");
         });
         then(off, "a second arrival counted", () => drop(off).waitingCount === 1, () => {
             same([drop(off).notices.length, drop(off).autoRuns], [0, 0], "off: again no notification, no auto-save");
             assertEqual(drop(off).setEnabled(true), "", "Taildrop on again");
-            same([drop(off).enabled, drop(off).autoSave], [true, true], "on again: auto-save back as it was");
+            same([drop(off).enabled, drop(off).autoSave], [true, true], "on again: auto-save as it was");
         });
-        then(off, "what waited saved by itself", () => savesIdle(off) && drop(off).waitingCount === 0 && drop(off).saved.some(item => item.name === "off-doc.txt"), () => {
-            same([drop(off).autoRuns, drop(off).notices.length, offNotices().length], [1, 0, 0], "on again: one auto-save run, still no notification for what came while off");
+        then(off, "what came meanwhile announced", () => drop(off).notices.length === 1, () => {
+            same(drop(off).notices[0], { names: ["off-doc.txt"], actions: ["save"] }, "one notification naming the file that came while off, with Save");
+            same(offNotices().map(notice => [notice.summary, notice.body]), [["File received", "off-doc.txt"]], "… as the shell shows it");
         });
+        waitMs(off, 1000);
+        then(off, "not saved by itself", () => true, () => {
+            same([drop(off).autoRuns, drop(off).waitingCount], [0, 1], "what came while off: not auto-saved");
+            arrive("off-new.txt", "10:03:00");
+        });
+        then(off, "a new arrival saved by itself", () => savesIdle(off) && drop(off).saved.some(item => item.name === "off-new.txt" && item.outcome === "saved"), () => {
+            same([drop(off).autoRuns, drop(off).waiting.map(file => file.name)], [1, ["off-doc.txt"]], "auto-save: the new file only, the earlier one still waits");
+            assert(drop(off).save("user"), "Save by hand");
+        });
+        then(off, "all saved", () => savesIdle(off) && drop(off).waitingCount === 0, () => {});
         noSendsLeft(off);
         noSavesLeft(off);
 

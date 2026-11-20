@@ -118,9 +118,10 @@ QtObject {
 
     // The module setting mod.tailscale.taildrop (global, on by default). Off is the module's
     // own: Tailscale still accepts files sent here and keeps them in its inbox. While off
-    // nothing is sent (the page, the popup and IPC refused), an arrival makes no notification
-    // and auto-save does not run, and no new progress notification is made; transfers running
-    // when it goes off finish (their "×" stays), and saving by hand still works.
+    // nothing is sent (the page, the popup and IPC refused, no send file starts, "Send now"
+    // refused), an arrival makes no notification and auto-save does not run, and no new
+    // progress notification is made; files running when it goes off finish (their "×"
+    // stays), and saving by hand still works.
     // What off means for each view: TaildropRules.offState
     readonly property bool enabled: module?.value("taildrop") !== false
     readonly property var off: TaildropRules.offState(enabled, waitingCount)
@@ -130,14 +131,30 @@ QtObject {
         return module?.setValue("taildrop", on === true) ?? "no module";
     }
 
-    // Off: the popup's choices go with its "Send file…". On again: auto-save as it was, on
-    // the files that wait (as when auto-save is switched on)
+    // Off: every send file not yet started is cancelled (TaildropTransferRules.offStop: the
+    // running ones finish), the page's files and the popup's choices go with the send part.
+    // On again: the files that came while off are announced once (one arrival notification,
+    // with Save) and are not saved by themselves (`_heldNames`) — auto-save, as it was set,
+    // goes on with the files that arrive after that
     onEnabledChanged: {
-        if (!enabled)
+        _announcePending = false;
+        if (!enabled) {
             _dropPopupChoices();
-        else if (_autoSaveSetting && canSave)
-            _requestAutoSave();
+            clearPaths();
+            transfers = TaildropTransferRules.kept(TaildropTransferRules.offStop(transfers));
+            _pump();
+        } else if (canSave) {
+            _announcePending = true;
+            refreshWaiting();
+        } else if (busWaiting) {
+            _notifyArrival([], false);
+        }
     }
+    // The waiting files to announce at the next listing (Taildrop just turned on again)
+    property bool _announcePending: false
+    // The names waiting when Taildrop came on again: never saved by auto-save, until a manual
+    // Save (kept to the names that still wait)
+    property var _heldNames: []
 
     // ---- Who ----
 
@@ -487,7 +504,8 @@ QtObject {
     // Starts the files the scheduler says may start (TaildropTransferRules.schedule)
     function _pump() {
         if (running) {
-            const ready = transfers.filter(transfer => transfer.checking !== true);
+            // Off: no send file starts (TaildropRules.offState)
+            const ready = transfers.filter(transfer => transfer.checking !== true && (off.canSend || transfer.kind !== "send"));
             for (const key of TaildropTransferRules.schedule(ready, maxParallel))
                 _startFile(key);
         }
@@ -587,6 +605,8 @@ QtObject {
     // available (not while a file of its name goes to that device)
     function nowFile(transferId, index) {
         const key = TaildropTransferRules.fileKey(String(transferId ?? ""), index);
+        if (!off.canSend && _transfer(transferId)?.kind === "send")
+            return false;
         const offers = TaildropTransferRules.fileOffers(transfers.filter(transfer => transfer.checking !== true), key);
         if (!offers.some(offer => offer.action === "now" && offer.available))
             return false;
@@ -884,20 +904,26 @@ QtObject {
     // 1.12, format "plain": never read as markup), one per line (a plain body keeps its line
     // breaks, module API 1.28)
     function _arrived(names) {
-        // A new arrival: everything may be tried again
-        _autoTried = [];
-        // Off: nothing said, nothing saved by itself (the count still follows)
+        // Off: nothing said, nothing saved by itself, the names left alone stay so (the count
+        // still follows)
         if (!off.notifyArrivals)
             return;
-        const actions = canSave && !autoSave ? [{ id: "save", label: "Save", onTriggered: () => root.save("user") }] : [];
+        // A new arrival: everything may be tried again
+        _autoTried = [];
+        _notifyArrival(names, canSave && !autoSave);
+        if (autoSave && canSave)
+            _requestAutoSave();
+    }
+
+    // The notification (`names` none: the count is not known); `offerSave` its Save
+    function _notifyArrival(names, offerSave) {
+        const actions = offerSave ? [{ id: "save", label: "Save", onTriggered: () => root.save("user") }] : [];
         notices = notices.concat([{ names: names, actions: actions.map(action => action.id) }]).slice(-20);
-        module?.notify(names.length === 1 ? "File received" : names.length + " files received", {
+        module?.notify(names.length === 0 ? "Files received" : names.length === 1 ? "File received" : names.length + " files received", {
             body: names.map(name => String(name)).join("\n"),
             actions: actions,
             format: "plain"
         });
-        if (autoSave && canSave)
-            _requestAutoSave();
     }
 
     // ---- The waiting list (operator only: GET files/, which lists and changes nothing) ----
@@ -933,6 +959,17 @@ QtObject {
             const parsed = result.ok ? TaildropRules.parseWaiting(result.stdout) : { ok: false, files: [] };
             waitingKnown = parsed.ok;
             waiting = parsed.files;
+            if (parsed.ok) {
+                const names = parsed.files.map(file => file.name);
+                _heldNames = _heldNames.filter(name => names.includes(name));
+                // Taildrop on again: what came while off, announced once and held from auto-save
+                if (_announcePending && enabled) {
+                    _announcePending = false;
+                    _heldNames = names;
+                    if (parsed.files.length > 0)
+                        _notifyArrival(parsed.files.map(file => file.shown ?? file.name), true);
+                }
+            }
             // Once at start-up: files that waited before
             if (parsed.ok && !_autoStartChecked) {
                 _autoStartChecked = true;
@@ -956,7 +993,7 @@ QtObject {
         if (!_autoPending || !autoSave || !canSave || !waitingKnown || _listing)
             return;
         _autoPending = false;
-        const files = waiting.filter(file => !_autoTried.includes(file.name));
+        const files = waiting.filter(file => !_autoTried.includes(file.name) && !_heldNames.includes(file.name));
         if (files.length > 0)
             _save(files, autoConflict, true, "auto");
     }
@@ -983,6 +1020,7 @@ QtObject {
         }
         // A manual Save: everything may be tried again
         _autoTried = [];
+        _heldNames = [];
         return _save(waiting, conflict, false, origin === "ipc" ? "ipc" : "page");
     }
 

@@ -54,6 +54,7 @@ TestCase {
         saveLines();
         saveProgress();
         notifications();
+        offStop();
     }
 
     function states() {
@@ -746,5 +747,21 @@ TestCase {
         same(ask(null, 9000, "stay").wanted, false, "no transfer: none");
         same(ask(send("t1", "<b>lap</b>\u202e", [file("a\u202e.jpg", "running")], { startedAt: started }), 4000, "stay").body, "a\ufffd.jpg",
              "names as plain, safe text");
+    }
+
+    // Taildrop turned off: the send files not started cancelled, the running ones and the saves
+    // left alone
+    function offStop() {
+        const file = (name, state) => ({ name: name, state: state, size: 4, bytes: 0, progressAt: 0, token: 0, forced: false, reason: "", endedAt: 0 });
+        const running = { id: "send-1", kind: "send", checking: false, message: "", files: [file("a", "running"), file("b", "queued"), file("c", "sent")] };
+        const checking = { id: "send-2", kind: "send", checking: true, message: "", files: [file("d", "queued")] };
+        const ended = { id: "send-3", kind: "send", checking: false, message: "", files: [file("e", "sent")] };
+        const saving = { id: "save-1", kind: "save", message: "", files: [file("f", "running"), file("g", "queued")] };
+        const result = rules.offStop([checking, running, ended, saving]);
+        same(result[1].files.map(item => item.state), ["running", "cancelled", "sent"], "off: the running file goes on, the queued one cancelled, the sent one kept");
+        same([result[1].message, rules.transferState(result[1])], ["Stopped: Taildrop off", "running"], "… its line says why once the running file ends");
+        same([result[0].checking, result[0].files[0].state, rules.transferText(result[0])], [false, "cancelled", "Stopped: Taildrop off"], "a send being checked: cancelled whole");
+        assert(result[2] === ended && result[3] === saving, "an ended send and the saves: the same objects");
+        same(rules.offStop(null), [], "no list: none");
     }
 }

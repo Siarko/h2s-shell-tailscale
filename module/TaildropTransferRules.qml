@@ -410,6 +410,23 @@ Singleton {
         return _list(transfers).filter(transfer => transferState(transfer) === "running" || ++ended <= maxEndedKept);
     }
 
+    // Taildrop turned off on this computer (TaildropRules.offState's canSend false) → the
+    // transfers with every send file not yet started cancelled — a send still being checked
+    // wholly — and those sends' line saying why (`offStopMessage`); files running go on to
+    // their end, saves are left alone. A send with nothing to cancel is the same object
+    readonly property string offStopMessage: "Stopped: Taildrop off"
+    function offStop(transfers) {
+        return _list(transfers).map(transfer => {
+            if (!_isObject(transfer) || transfer.kind !== "send")
+                return transfer;
+            const files = _files(transfer);
+            if (transfer.checking !== true && !files.some(file => _isObject(file) && file.state === "queued"))
+                return transfer;
+            return Object.assign({}, transfer, { checking: false, message: offStopMessage,
+                files: files.map(file => _isObject(file) && file.state === "queued" ? Object.assign({}, file, { state: "cancelled", endedAt: 0 }) : file) });
+        });
+    }
+
     // ---- Sending ----
 
     // How far a send's start time on the bus may lie before the file's own start: the
