@@ -852,7 +852,9 @@ TestCase {
         const saveStall = scenario("save-stall-skip", { stallMs: 1500, env: Object.assign({ TS_FAKE_FETCH_STALL: "a.bin" }, operator),
                                                         setup: [operatorPrefs, "head -c 4000 /dev/zero > \"$1/state/inbox/a.bin\"", "printf 'bbbb' > \"$1/state/inbox/b.bin\""] });
         then(saveStall, "listed", () => busReady(saveStall) && saveStall.client.canChange && drop(saveStall).waitingCount === 2, () => {
-            drop(saveStall).setAutoSave(true);
+            // The setting switched on from outside (a settings row, a profile coming into effect)
+            saveStall.module.setValue("taildropAutoSave", true);
+            assert(drop(saveStall).autoSave, "auto-save on through the module's setting");
         });
         then(saveStall, "the first holds", () => saves(saveStall)[0]?.files.length === 2 && saves(saveStall)[0].files[0].bytes === 2000, () => {
             same(saves(saveStall)[0].files.map(file => file.name), ["a.bin", "b.bin"], "auto-save: both in one save, in the listing's order");
@@ -870,7 +872,8 @@ TestCase {
         then(saveStall, "the next one saved", () => saves(saveStall)[0].files[1].state === "saved", () => {
             same(saves(saveStall)[0].files.map(file => file.state), ["skipped", "saved"], "the first skipped, the second saved");
             saveStall.runs = drop(saveStall).autoRuns;
-            // Auto-save asked again (as switching it on does): the skipped file is not tried
+            // Auto-save switched off and on again: the skipped file is not tried
+            assert(drop(saveStall).setAutoSave(false) && !drop(saveStall).autoSave, "auto-save off");
             drop(saveStall).setAutoSave(true);
         });
         then(saveStall, "auto-save asked again", () => !drop(saveStall)._autoPending && !drop(saveStall)._listing && drop(saveStall).waitingCount === 1, () => {

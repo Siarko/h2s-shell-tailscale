@@ -60,13 +60,16 @@ QtObject {
 
     readonly property bool running: client !== null && client.running && client.cli === "present"
     readonly property var module: client?.module ?? null
-    readonly property var store: module?.store ?? null
 
-    // ---- Settings (the module's store) ----
+    // ---- Settings (the module's: mod.tailscale.taildropFolder, …Conflict, …AutoSave) ----
+    // As the profiles in effect have them (module.value); written where the shell writes from
+    // outside a settings page (module.setValue). A value that is not usable reads as the default
 
-    property string _folderSetting: String(store?.get("taildrop.folder", "") ?? "")
-    property string _conflictSetting: String(store?.get("taildrop.conflict", "") ?? "")
-    property bool _autoSaveSetting: store?.get("taildrop.autoSave", false) === true
+    readonly property string _folderSetting: String(module?.value("taildropFolder") ?? "")
+    readonly property string _conflictSetting: String(module?.value("taildropConflict") ?? "")
+    readonly property bool _autoSaveValue: module?.value("taildropAutoSave") === true
+    // The setting as the client goes by (a suite may set it alone, to run nothing by it)
+    property bool _autoSaveSetting: _autoSaveValue
     readonly property string _systemDefault: TaildropRules.defaultFolder(String(client?.system?.downloadDirectory ?? ""), String(client?.system?.home ?? ""))
     readonly property string folder: TaildropRules.folderProblem(_folderSetting) === "" ? _folderSetting
         : (defaultFolder !== "" ? defaultFolder : _systemDefault)
@@ -82,35 +85,34 @@ QtObject {
         const clean = TaildropRules.cleanFolder(path);
         if (TaildropRules.folderProblem(clean) !== "")
             return false;
-        _folderSetting = clean;
-        store?.set("taildrop.folder", clean);
-        _autoTried = [];
-        return true;
+        return module?.setValue("taildropFolder", clean) === "";
     }
 
     function resetFolder() {
-        _folderSetting = "";
-        store?.remove("taildrop.folder");
-        _autoTried = [];
+        return module?.setValue("taildropFolder", "") === "";
     }
 
     function setConflict(policy) {
         if (!TaildropRules.conflictPolicies.includes(policy))
             return false;
-        _conflictSetting = policy;
-        store?.set("taildrop.conflict", policy);
-        return true;
+        return module?.setValue("taildropConflict", policy) === "";
     }
 
     // Only while files can be saved without a prompt (the operator) and Taildrop is on
     function setAutoSave(on) {
         if (!enabled)
             return false;
-        _autoSaveSetting = on === true && canSave;
-        store?.set("taildrop.autoSave", _autoSaveSetting);
-        if (_autoSaveSetting)
+        return module?.setValue("taildropAutoSave", on === true && canSave) === "";
+    }
+
+    // Another folder (set here, or another profile's): the names auto-save left are tried
+    // there again
+    onFolderChanged: _autoTried = []
+    // Auto-save switched on (here, or by a profile coming into effect): the files waiting now
+    // are saved, but those held since Taildrop came on again
+    on_AutoSaveValueChanged: {
+        if (_autoSaveValue && enabled && running && canSave)
             _requestAutoSave();
-        return true;
     }
 
     // ---- On or off on this computer ----

@@ -29,7 +29,13 @@
         { "key": "mod.tailscale.taildrop", "label": "Taildrop on this computer", "type": "bool", "default": true, "global": true,
           "hint": "Off: nothing is sent or saved by itself; Tailscale still accepts files sent here" },
         { "key": "mod.tailscale.taildropNotifications", "label": "Transfer notifications", "type": "enum", "default": "stay",
-          "options": [{ "value": "stay", "label": "On screen until done" }, { "value": "brief", "label": "Briefly, then in the notification list" }] }
+          "options": [{ "value": "stay", "label": "On screen until done" }, { "value": "brief", "label": "Briefly, then in the notification list" }] },
+        { "key": "mod.tailscale.taildropFolder", "label": "Save received files to", "type": "string", "default": "",
+          "hint": "An absolute path; empty: the download folder" },
+        { "key": "mod.tailscale.taildropConflict", "label": "If the name is taken", "type": "enum", "default": "rename",
+          "options": [{ "value": "rename", "label": "Keep both" }, { "value": "overwrite", "label": "Replace" }, { "value": "skip", "label": "Leave waiting" }] },
+        { "key": "mod.tailscale.taildropAutoSave", "label": "Save incoming files automatically", "type": "bool", "default": false,
+          "hint": "Never replaces a file: a name taken keeps both" }
     ],
     "facts": [
         { "fact": "tailscale.connected", "label": "Tailscale connected", "type": "bool" },

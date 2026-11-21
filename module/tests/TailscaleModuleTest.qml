@@ -216,6 +216,20 @@ TestCase {
                  [standIns + "/timeout", standIns + "/curl", standIns + "/systemctl", standIns + "/openssl"], "… and so timeout, curl, systemctl, openssl");
             assertEqual(client.elevationProblem, "", "… changes as administrator offered");
             assert(client.running, "the client runs while the module is active");
+            // Taildrop's preferences are the module's settings (they follow profiles), not its store
+            const drop = client.taildrop;
+            same([module.value("taildropFolder"), module.value("taildropConflict"), module.value("taildropAutoSave")], ["", "rename", false],
+                 "Taildrop's settings: the folder empty (the download folder), \"Keep both\", auto-save off");
+            same([drop.folderIsDefault, drop.conflict, drop.autoSave], [true, "rename", false], "… as the client reads them");
+            assert(drop.setConflict("skip") && drop.setFolder("/srv/inbox/"), "the page's choices written");
+            same([module.value("taildropConflict"), module.value("taildropFolder"), drop.conflict, drop.folder, drop.folderIsDefault],
+                 ["skip", "/srv/inbox", "skip", "/srv/inbox", false], "… as the module's settings, read back by the client");
+            same(["taildrop.conflict", "taildrop.folder", "taildrop.autoSave"].map(key => module.store.get(key, null)), [null, null, null], "… nothing in the module's store");
+            assertEqual(module.setValue("taildropConflict", "overwrite"), "", "the setting changed from outside (a settings row, a profile)");
+            assertEqual(drop.conflict, "overwrite", "… the client follows");
+            assert(!drop.setFolder("relative/path") && module.value("taildropFolder") === "/srv/inbox", "a folder that is not absolute: refused, not written");
+            assert(drop.resetFolder() && drop.folderIsDefault, "Default: the download folder again");
+            assertEqual(module.setValue("taildropConflict", "rename"), "", "(back to the default)");
         });
         _then("the client read the stand-in's state", () => _client()?.status !== null && _client()?.entry.state === "activated", () => {
             assertEqual(module.facts["tailscale.connected"], true, "fact tailscale.connected pushed");

@@ -217,6 +217,14 @@ TestCase {
                 while (later.length > 0)
                     later.shift()();
             };
+            // The module's settings: a write hands the client a new handle, so its bindings read again
+            const settings = {};
+            fake.module.value = key => settings[key];
+            fake.module.setValue = (key, value) => {
+                settings[key] = value;
+                fake.module = Object.assign({}, fake.module);
+                return "";
+            };
             const drop = _taildrop.createObject(suite, { client: fake });
             fake.taildrop = drop;
             fake.running = true;

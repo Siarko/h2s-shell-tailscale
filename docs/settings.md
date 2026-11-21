@@ -2,15 +2,18 @@
 
 ## Settings
 
-Three settings, declared in `module/module.json`; the first two are global, the third per profile:
+Six settings, declared in `module/module.json`; the first two are global, the others per profile:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mod.tailscale.openLoginInBrowser` | bool | `true` | open Tailscale's login page in the browser; off: the link is only shown, to copy |
 | `mod.tailscale.taildrop` | bool | `true` | Taildrop on this computer; off: nothing is sent, received files raise no notification and are not saved by themselves (Tailscale still accepts them) |
 | `mod.tailscale.taildropNotifications` | enum | `"stay"` | how a Taildrop transfer's progress notification shows: `"stay"` on screen until done, `"brief"` briefly, then in the notification list |
+| `mod.tailscale.taildropFolder` | string | `""` | the folder received files are saved to, an absolute path; empty, or a path that is not usable: the download folder |
+| `mod.tailscale.taildropConflict` | enum | `"rename"` | a received file whose name is taken in the folder: `"rename"` keeps both, `"overwrite"` replaces it, `"skip"` leaves it waiting in Tailscale's inbox |
+| `mod.tailscale.taildropAutoSave` | bool | `false` | save received files as they arrive (the operator only); it never replaces a file: with `"overwrite"` it keeps both |
 
-The first is on the module's page, next to the login link; the second is the switch in the "Taildrop" heading; the third under Taildrop.
+The first is on the module's page, next to the login link; the second is the switch in the "Taildrop" heading; the others under Taildrop ("Save to" with Choose… and Default, "If the name is taken", "Save incoming files automatically", "Transfer notifications"). Changed there, a setting is written where the shell writes from outside a settings page: its global value if it is pinned, else the profile it comes from now.
 
 ## Bar widget
 
@@ -34,9 +37,6 @@ The shell's module host owns that file.
 | Key | Content | Set by |
 |---|---|---|
 | `lastTailnet` | the last organisation tailnet's name, for the entry's name; never an e-mail address | `TailscaleClient.qml` |
-| `taildrop.folder` | the save folder; absent means the default | `TaildropClient.qml` |
-| `taildrop.conflict` | `rename`, `overwrite` or `skip` | `TaildropClient.qml` |
-| `taildrop.autoSave` | bool | `TaildropClient.qml` |
 | `exitByNetwork` | `{ <network id>: { choice, label, name } }` | `NetworkExitClient.qml` |
 | `exitByNetwork.lastKey` | the set of marked networks last acted on; empty while a choice made for now lasts | `NetworkExitClient.qml` |
 | `exitByNetwork.held` | the open choice: `{ key, choice, kind, seen }`; absent when none | `NetworkExitClient.qml` |
