@@ -364,6 +364,10 @@ TestCase {
         same([LockRules.retryMs(-1, 2000, 60000), LockRules.retryMs(NaN, 2000, 60000), LockRules.retryMs(1e9, 2000, 60000)], [2000, 2000, 60000],
              "… a count that is not one: the first wait; a huge one: the longest");
         same([LockRules.retryMs(0, 0, 0), LockRules.retryMs(3, 500, 100)], [2000, 500], "… limits that are not ones: 2 s, never past the first");
+        same([LockRules.keepsStatus("running|nodekey:1", "running|nodekey:1"), LockRules.keepsStatus("running|nodekey:1", "")], [true, true],
+             "a status read under this key: kept while it stays, and for the page while not connected");
+        same([LockRules.keepsStatus("running|nodekey:1", "running|nodekey:2"), LockRules.keepsStatus("", "running|nodekey:1"), LockRules.keepsStatus(null, "running|nodekey:1")],
+             [false, false, false], "another key (an account switch), or read while not connected: unknown once connected");
     }
 
     function networkExit() {

@@ -6,8 +6,10 @@ import qs.api
 // user may) is read once Tailscale runs and when this computer's key changes while it runs, when the
 // page shows it, and after the computer slept — never on a clock. A read that fails (no answer
 // in time, an answer that cannot be read) is retried with a backoff (lockRetryMinMs, doubling to
-// lockRetryMaxMs) while Tailscale runs; the value read last is kept meanwhile, none until one
-// is read. Nothing here changes the lock.
+// lockRetryMaxMs) while Tailscale runs. The status is unknown (null) until a read under the
+// current node key answers: a key change or an account switch drops the one read before
+// (LockRules.keepsStatus), and an answer to a read started under another key is not taken.
+// While not connected the value read last stays for the page. Nothing here changes the lock.
 QtObject {
     id: root
 
@@ -23,7 +25,7 @@ QtObject {
     // What triggers a read: Tailscale becoming Running, or this computer's node key changing
     // while it runs. The status matters only while connected (the entry's attention is shown
     // only then, TailscaleClient.entry), so nothing is read while stopped, logged out or
-    // starting; the value read last is kept for the page.
+    // starting.
     readonly property string _trigger: running && client.status?.backendState === "Running" ? "running|" + (client.status?.self?.key ?? "") : ""
 
     // Read once the state has settled: a connect, a reconnect or an account switch brings a
@@ -32,13 +34,17 @@ QtObject {
     // attention it may raise is about something lasting (this device not signed), so a few
     // seconds' delay costs nothing.
     property int lockSettleMs: 8000
+    // The trigger the status was read under
+    property string _readUnder: ""
     on_TriggerChanged: {
-        if (_trigger !== "") {
+        // A retry belongs to the trigger before: the new one starts its own count after the settle
+        _stopRetry();
+        if (!LockRules.keepsStatus(_readUnder, _trigger))
+            lock = null;
+        if (_trigger !== "")
             _settle.restart();
-        } else {
+        else
             _settle.stop();
-            _stopRetry();
-        }
     }
     readonly property Timer _settle: Timer {
         interval: root.lockSettleMs
@@ -65,11 +71,15 @@ QtObject {
             return false;
         }
         reading = true;
+        const startedUnder = _trigger;
         // Not answered when the client stopped meanwhile (its _life below resets `reading`)
         client._run(client._tailscaleArgv({ argv: ["tailscale", "lock", "status", "--json"] }), client._limitMs("read"), result => {
             reading = false;
             const parsed = result.ok ? LockRules.parse(result.stdout) : null;
-            if (parsed?.ok === true) {
+            if (startedUnder !== _trigger) {
+                // Late: about the key before (the settle's read, or _again, reads for this one)
+            } else if (parsed?.ok === true) {
+                _readUnder = startedUnder;
                 lock = parsed;
                 _retry.stop();
                 _failures = 0;

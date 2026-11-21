@@ -418,7 +418,42 @@ TestCase {
             assertEqual(retry.client.logCounts["lock status --json"], 2, "one log line for the failures, one for the recovery");
             assert(!retry.client.tailnetLock._retry.running, "… no retry left running");
         });
-        then(retry, "next", () => true, () => plainScenario());
+        then(retry, "next", () => true, () => lockKeyScenario());
+    }
+
+    // ---- The node key changes (an account switch) and the new key's reads fail: unknown, never
+    // the old key's status; Disconnect ends the retries ----
+    function lockKeyScenario() {
+        const key = scenario("lock-key", { env: { TS_FAKE_OPERATOR: "1" }, setup: ["cp \"" + fixtures + "/lock-locked-out.json\" \"$1/state/lock.json\""] });
+        then(key, "set up", () => key.client !== null, () => {
+            key.client.tailnetLock.lockRetryMinMs = 200;
+            key.client.tailnetLock.lockRetryMaxMs = 400;
+        });
+        then(key, "read under the first key", () => key.client.tailnetLock.lock?.lockedOut === true && key.client.status?.self?.key, () => {
+            assert(key.client.entry.attention !== null, "locked out: the entry's attention");
+            // From now on every lock read fails; then the key changes
+            key.client.environment = Object.assign({}, key.env, { TS_FAKE_LOCK_FAIL: "1000" });
+            key.answers = [];
+            key.client.tailnetLock.readsChanged.connect(() => key.answers.push([key.client.tailnetLock.lock, key.client.tailnetLock._retry.running,
+                                                                             key.client.tailnetLock._retry.interval]));
+            key.retryBefore = key.client.tailnetLock._retry.running;
+            const before = key.client.status;
+            key.client.status = Object.assign({}, before, { self: Object.assign({}, before.self, { key: "nodekey:" + "f".repeat(64) }) });
+            assertEqual(key.client.tailnetLock.lock, null, "another key: the old key's status dropped at once");
+            assertEqual(key.client.entry.attention?.kind ?? "", "", "… its \"Locked out\" not shown for the new key");
+            assert(!key.client.tailnetLock._retry.running, "… no retry from before fires in the settle window");
+        });
+        then(key, "the new key's read failed", () => key.answers.length >= 1, () => {
+            same(key.answers[0], [null, true, 200], "a failed read under the new key: unknown, retried after the first wait");
+        });
+        then(key, "and failed again", () => key.answers.length >= 2, () => {
+            assert(key.answers.every(answer => answer[0] === null), "still unknown, never the old status");
+            assert(key.client.disconnect("user"), "Disconnect");
+        });
+        then(key, "disconnected", () => !key.client.busy && key.client.status?.backendState === "Stopped", () => {
+            assert(!key.client.tailnetLock._retry.running, "no retry left once not connected");
+        });
+        then(key, "next", () => true, () => plainScenario());
     }
 
     function plainScenario() {

@@ -71,6 +71,15 @@ Singleton {
         return Math.min(high, low * Math.pow(2, Math.min(count, 16)));
     }
 
+    // Whether a status read under `readUnder` (LockClient's trigger then: "running|<node key>",
+    // "" not connected) still holds under `trigger`: while not connected the value read last is
+    // kept for the page; connected again, only for the same node key (another key, another
+    // account: unknown until read)
+    function keepsStatus(readUnder, trigger) {
+        const now = typeof trigger === "string" ? trigger : "";
+        return now === "" || now === (typeof readUnder === "string" ? readUnder : null);
+    }
+
     // One line for the page
     function summary(lock) {
         if (!lock || lock.ok !== true)
