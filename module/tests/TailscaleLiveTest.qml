@@ -760,6 +760,49 @@ TestCase {
             assert(burst.client.reads <= 3, "50 bus messages: at most 3 reads (" + burst.client.reads + ")");
         });
 
+        // ---- What a bus message reads again (TailscaleRules.readsAfter), and the traffic's poll ----
+        // Lines appended to the followed bus one by one; no slow poll, so every read counted is
+        // one a message or the watch asked for
+        const busReads = scenario("bus-reads", { state: "running", pollMs: 3600000, env: { TS_FAKE_BUS_FOLLOW: "1", TS_FAKE_BUS_HOLD: "50" } });
+        const settled = s => s.client.events >= 1 && s.client.reads >= 1 && !s.client._reading && !s.client._readTimer.running;
+        const appendBus = (s, lines) => _shell.run(["sh", "-c", "d=$1; shift; printf '%s\\n' \"$@\" >> \"$d/bus.jsonl\"", "sh", s.dir].concat(lines), () => {});
+        then(busReads, "the first read", () => settled(busReads), () => {
+            busReads.counts = { reads: busReads.client.reads, prefs: busReads.client.prefsReads, events: busReads.client.events };
+            assertEqual(busReads.counts.reads, busReads.counts.prefs, "the first read: status and prefs");
+            appendBus(busReads, ['{"OutgoingFiles":[{"ID":"x-1","PeerID":"n1","Name":"a.txt","Sent":2000,"DeclaredSize":4000,"Started":"2026-11-15T12:00:00Z"}]}',
+                                 '{"IncomingFiles":[{"Name":"b.txt","Started":"2026-11-15T12:00:00Z","DeclaredSize":10,"Received":5}]}',
+                                 '{"Health":{"Warnings":{"update-available":{"Severity":"low","Title":"Update available"}}}}',
+                                 '{"SuggestedExitNode":"nMULL21CNTRL"}', '{"ErrMessage":"example: the coordination server did not answer"}']);
+        });
+        then(busReads, "Taildrop's progress, health, the suggestion and an error read", () => busReads.client.events >= busReads.counts.events + 5
+                 && !busReads.client._reading && !busReads.client._readTimer.running, () => {
+            assertEqual(busReads.client.reads - busReads.counts.reads, 0, "Taildrop's progress, health, the suggestion, an error: nothing read again");
+            assertEqual(busReads.client.prefsReads - busReads.counts.prefs, 0, "… no prefs either");
+            assertEqual(busReads.client.suggestedId, "nMULL21CNTRL", "… the suggestion still taken from the message");
+            assertEqual(busReads.client.busError, "example: the coordination server did not answer", "… the error too");
+            busReads.counts = { reads: busReads.client.reads, prefs: busReads.client.prefsReads, events: busReads.client.events };
+            appendBus(busReads, ['{"State":6}']);
+        });
+        then(busReads, "a state read", () => busReads.client.events >= busReads.counts.events + 1 && settled(busReads) && busReads.client.reads > busReads.counts.reads, () => {
+            assertEqual(busReads.client.reads - busReads.counts.reads, 1, "a state: one read");
+            assertEqual(busReads.client.prefsReads - busReads.counts.prefs, 1, "… with the prefs");
+            busReads.counts = { reads: busReads.client.reads, prefs: busReads.client.prefsReads, events: busReads.client.events };
+            busReads.client.watchPollMs = 150;
+            busReads.client.watch();
+        });
+        then(busReads, "the traffic's poll read three times", () => busReads.client.reads >= busReads.counts.reads + 4 && !busReads.client._reading, () => {
+            busReads.client.unwatch();
+            assertEqual(busReads.client.prefsReads - busReads.counts.prefs, 1, "watching: the prefs read once (the watch's own read), the poll's reads status only ("
+                        + (busReads.client.reads - busReads.counts.reads) + " reads)");
+        });
+        then(busReads, "settled", () => settled(busReads), () => {});
+        thenLogs(busReads, "the stand-in's reads", () => {
+            assertEqual(busReads.client.streamStarts, 1, "one stream all along (a restart would read by itself)");
+            assertEqual(count(busReads.logLines, /^status --json$/), busReads.client.reads, "the stand-in ran `status --json` once per read");
+            assertEqual(count(busReads.logLines, /^debug prefs$/), busReads.client.prefsReads, "… and `debug prefs` only for the reads that asked (" + busReads.client.prefsReads
+                        + " of " + busReads.client.reads + ")");
+        });
+
         // ---- A1: cancelling a login run through pkexec (a root process: it cannot be signalled) ----
         const cancel = scenario("login-cancel-unkillable", { state: "needs-login",
             env: { TS_FAKE_PKEXEC: "unkillable", TS_FAKE_UNKILLABLE_SECONDS: "4", TS_FAKE_LOGIN_DELAY: "1", TS_FAKE_LOGIN_RESULT: "fail" } });

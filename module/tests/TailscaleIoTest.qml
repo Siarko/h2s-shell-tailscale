@@ -82,6 +82,38 @@ TestCase {
                 assertEqual(rules.notifyDigest(bad).ok, false, "bus: " + JSON.stringify(bad) + " is not a message");
         }
 
+        // --- readsAfter: what a bus message makes the client read again ---
+        {
+            const both = { status: true, prefs: true };
+            const none = { status: false, prefs: false };
+            const table = [
+                ['{"State":6}', both, "a state"],
+                ['{"Prefs":{"WantRunning":true}}', both, "prefs"],
+                ['{"LoginFinished":{}}', both, "a login finished"],
+                ['{"BrowseToURL":"https://login.tailscale.com/a/x"}', both, "a login URL"],
+                ['{"ClientVersion":{"RunningLatest":true}}', both, "the client version"],
+                ['{"Engine":{"RBytes":1}}', both, "the engine"],
+                ["{}", both, "an empty message (a change of something)"],
+                ['{"SomethingNewer":{"Field":1}}', both, "a field the module does not know"],
+                ['{"OutgoingFiles":[{"ID":"a","Sent":2000,"DeclaredSize":4000}]}', none, "Taildrop's progress (outgoing)"],
+                ['{"IncomingFiles":[{"Name":"a","Received":10}]}', none, "Taildrop's progress (incoming)"],
+                ['{"FilesWaiting":{}}', none, "files waiting"],
+                ['{"Health":{"Warnings":{"x":{"Severity":"low"}}}}', none, "health"],
+                ['{"SuggestedExitNode":"nX"}', none, "the suggested exit node"],
+                ['{"ErrMessage":"the server did not answer"}', none, "the daemon's error"],
+                ['{"Health":{"Warnings":{}},"ErrMessage":"x","SuggestedExitNode":"nX","OutgoingFiles":[]}', none, "only those together"],
+                ['{"OutgoingFiles":[],"State":6}', both, "Taildrop's progress with a state"],
+                ['{"Health":{"Warnings":{}},"Prefs":{"WantRunning":false}}', both, "health with prefs"]
+            ];
+            for (const [message, expected, description] of table)
+                same(rules.readsAfter(rules.notifyDigest(message)), expected, "readsAfter: " + description);
+            same(lines.map(line => rules.readsAfter(rules.notifyDigest(line)).status),
+                 [true, false, false, true, true, true, true, true, true, true, false, false, false, true, false, true], "readsAfter: the fixture's messages");
+            for (const bad of [null, undefined, {}, rules.notifyDigest("nope"), { ok: true }, { ok: true, kinds: "state" }])
+                same(rules.readsAfter(bad), none, "readsAfter: " + JSON.stringify(bad) + " reads nothing");
+            same(rules.watchReads, { status: true, prefs: false }, "the traffic's poll: status only");
+        }
+
         // --- the splitter: pretty-printed, one per line, in any chunks ---
         {
             const pretty = fixture("bus-pretty.txt");

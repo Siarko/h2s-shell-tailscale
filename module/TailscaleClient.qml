@@ -12,9 +12,11 @@ import qs.api
 //     (readable by any user; the socket the first of TailscaleRules.localApiSockets that
 //     exists), split by TailscaleRules.jsonFeed and read by notifyDigest. A message's State,
 //     BrowseToURL, LoginFinished, ErrMessage, Prefs and SuggestedExitNode are taken from it at
-//     once; every message is also a TRIGGER to re-read `status --json` and `debug prefs` —
-//     debounced (readDebounceMs) and coalesced: never more than one read in flight, a trigger
-//     during a read gives one more read after it.
+//     once; a message may also TRIGGER a re-read of `status --json` and `debug prefs`
+//     (TailscaleRules.readsAfter: none for Taildrop's progress, health, the suggestion or an
+//     error message) — debounced (readDebounceMs) and coalesced: never more than one read in
+//     flight, a trigger during a read gives one more read after it, with the prefs if any
+//     trigger since asked for them.
 //   - The stream ends (daemon stopped or restarted): an immediate re-read (which finds "not
 //     running" if so), and the stream is started again after a backoff (1 s, doubling to
 //     streamBackoffMaxMs; back to 1 s after a stream that lived 10 s). curl not installed: no
@@ -30,8 +32,9 @@ import qs.api
 //     sub-client start as at the start — no restart of the shell.
 //   - Resume from sleep: the module handle's resumed() (API 1.2) re-reads and restarts the
 //     stream.
-//   - Byte counters (devices' traffic) are in `status --json`: re-read every watchPollMs only
-//     while something watches (the devices page while it is shown: watch() / unwatch()).
+//   - Byte counters (devices' traffic) are in `status --json`: re-read (without the prefs:
+//     TailscaleRules.watchReads) every watchPollMs only while something watches (the devices
+//     page while it is shown: watch() / unwatch()).
 //
 // RUNNING: every command — the reads, the changes, the stream — goes through the shell's
 // command runner (module API 1.8, `runner`), by its program's absolute path, with a time limit
@@ -204,6 +207,8 @@ QtObject {
 
     // Counters, for the tests and the IPC state
     property int reads: 0
+    // How many of those read the prefs too (for the suites)
+    property int prefsReads: 0
     property int streamStarts: 0
     property int events: 0
     property int opened: 0
@@ -495,11 +500,18 @@ QtObject {
     property bool _readAgain: false
     property int _readToken: 0
     property int _readFailures: 0
+    // A trigger since the last read began asked for the prefs too
+    property bool _prefsWanted: false
 
-    // Asks for a re-read: one within readDebounceMs (`now` true: at once), never two at a time
-    function _scheduleRead(immediately) {
-        if (!running || cli !== "present")
+    // Asks for a re-read: one within readDebounceMs (`immediately` true: at once), never two
+    // at a time. `what` { status, prefs } (TailscaleRules.readsAfter, .watchReads; default
+    // both): nothing when neither; status is read whenever anything is
+    function _scheduleRead(immediately, what) {
+        const wanted = what ?? { status: true, prefs: true };
+        if (!running || cli !== "present" || (wanted.status !== true && wanted.prefs !== true))
             return;
+        if (wanted.prefs === true)
+            _prefsWanted = true;
         if (immediately === true) {
             _readTimer.stop();
             _read();
@@ -591,9 +603,33 @@ QtObject {
         _reading = true;
         _readRetry.stop();
         reads++;
+        const withPrefs = _prefsWanted;
+        _prefsWanted = false;
+        if (withPrefs)
+            prefsReads++;
         const readNumber = reads;
         const token = ++_readToken;
         const serialAtStart = _changeSerial;
+        // prefsResult null: the prefs were not read this time
+        const finish = (statusResult, prefsResult) => {
+            _applyRead(statusResult, prefsResult);
+            // These prefs were read after every operation that ended before the read began
+            if (prefsResult !== null && prefsResult.ok && !_timedOut(prefsResult) && prefs?.ok === true)
+                _prefsSerial = serialAtStart;
+            _checkStranded(readNumber);
+            _reading = false;
+            _readFailures = 0;
+            stale = false;
+            // Only a read begun after the failure shows where it left Tailscale
+            if (readNumber > _failureAfterRead)
+                _failureEvent("read");
+            _afterRead();
+            if (_readAgain) {
+                _readAgain = false;
+                // The prefs only if a trigger meanwhile asked for them (_prefsWanted)
+                _scheduleRead(false, { status: true, prefs: false });
+            }
+        };
         _run(_tailscaleArgv(TailscaleRules.commandFor("status", {})), _limitMs("read"), statusResult => {
             if (token !== _readToken)
                 return;
@@ -601,25 +637,14 @@ QtObject {
                 _readTimedOut();
                 return;
             }
+            if (!withPrefs) {
+                finish(statusResult, null);
+                return;
+            }
             _run(_tailscaleArgv(TailscaleRules.commandFor("prefs", {})), _limitMs("read"), prefsResult => {
                 if (token !== _readToken)
                     return;
-                _applyRead(statusResult, prefsResult);
-                // These prefs were read after every operation that ended before the read began
-                if (prefsResult.ok && !_timedOut(prefsResult) && prefs?.ok === true)
-                    _prefsSerial = serialAtStart;
-                _checkStranded(readNumber);
-                _reading = false;
-                _readFailures = 0;
-                stale = false;
-                // Only a read begun after the failure shows where it left Tailscale
-                if (readNumber > _failureAfterRead)
-                    _failureEvent("read");
-                _afterRead();
-                if (_readAgain) {
-                    _readAgain = false;
-                    _scheduleRead();
-                }
+                finish(statusResult, prefsResult);
             });
         });
     }
@@ -675,7 +700,11 @@ QtObject {
                 readDenied = true;
             }
         }
-        if (prefsResult.ok) {
+        if (prefsResult === null) {
+            // Not read this time: the last ones stand, unless the daemon is down
+            if (daemon === "not-running")
+                prefs = null;
+        } else if (prefsResult.ok) {
             const parsed = TailscaleRules.parsePrefs(prefsResult.stdout);
             if (parsed.ok)
                 prefs = parsed;
@@ -831,7 +860,7 @@ QtObject {
             busHealth = digest.health;
         if (digest.suggestedExitNode !== "")
             suggestedId = digest.suggestedExitNode;
-        _scheduleRead();
+        _scheduleRead(false, TailscaleRules.readsAfter(digest));
     }
 
     // ---- Actions ----
@@ -2045,7 +2074,7 @@ QtObject {
         interval: root.watchPollMs
         repeat: true
         running: root.running && root.watching && root.cli === "present"
-        onTriggered: root._scheduleRead()
+        onTriggered: root._scheduleRead(false, TailscaleRules.watchReads)
     }
 
     // An offline exit node's grace (TailscaleRules.exitNodeOfflineGraceMs) ends: the state is

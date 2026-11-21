@@ -1968,6 +1968,27 @@ Singleton {
         return digest;
     }
 
+    // Bus messages that change nothing `status --json` or `debug prefs` would show beyond what
+    // the message itself carries: Taildrop's progress (TaildropClient reads it from the
+    // message), health warnings, the suggested exit node and the daemon's error message.
+    // Anything else — a state, a login, prefs, a URL, the version, an unknown message — may
+    // come with changes only the reads show
+    readonly property var _busKindsWithoutReads: ["files", "health", "suggested-exit-node", "error"]
+
+    // What to read again after a bus message (notifyDigest's digest) → { status, prefs }:
+    // both false when nothing needs reading (a digest that is not a message, or one made only
+    // of the kinds above); else both
+    function readsAfter(digest) {
+        if (!_isObject(digest) || digest.ok !== true || !Array.isArray(digest.kinds))
+            return { status: false, prefs: false };
+        const reads = digest.kinds.some(kind => !_busKindsWithoutReads.includes(kind));
+        return { status: reads, prefs: reads };
+    }
+
+    // What the poll while something watches the traffic (the devices page) reads: the byte
+    // counters are in `status --json`, nothing of theirs in the prefs
+    readonly property var watchReads: ({ status: true, prefs: false })
+
     // ---- Output of the CLI ----
 
     // A URL fit to open or show: http(s), no spaces or control characters, ≤ 2048 — else ""

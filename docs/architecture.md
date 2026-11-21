@@ -126,13 +126,14 @@ which the shell keeps current, and scrolls past it.
 - The socket is `/var/run/tailscale/tailscaled.sock`, else `/run/tailscale/tailscaled.sock`.
 - The watch mask is 11414: state, prefs, health, suggested exit node, version. No private keys, no network map.
 - State, login URL, errors and prefs are taken from each message at once.
-- Each message also triggers a re-read of `status --json` and `debug prefs`.
-  Re-reads are debounced and never overlap.
+- Most messages also trigger a re-read of `status --json` and `debug prefs`
+  (`TailscaleRules.readsAfter`). Taildrop's progress, health, the suggested exit node and
+  error messages trigger none. Re-reads are debounced and never overlap.
 - When the stream ends, it restarts with a backoff from 1 s to 30 s.
   The client reads once only if the stream had been up: a message came, or it lived 10 s.
 - A 60 s poll runs at all times, except while the look-again backoff runs.
 - After the computer wakes (`module.resumed()`), the client reads again and restarts the stream, and a choice of exit node made for now ends (`NetworkExitClient.dropOverride(true)`); with no marked network up, the exit node is turned off once that lasted (`NetworkExitRules.decide`'s `clearUnmarked`).
-- Device traffic is read every 3 s, only while the page shows the devices.
+- Device traffic is read every 3 s (`status --json` only), only while the page shows the devices.
 - A read that times out marks the state stale. It is retried with a backoff from 2 s to 60 s.
 
 Without `curl` there is no stream, only the poll.
