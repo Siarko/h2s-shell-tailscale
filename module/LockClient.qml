@@ -73,7 +73,7 @@ QtObject {
         reading = true;
         const startedUnder = _trigger;
         // Not answered when the client stopped meanwhile (its _life below resets `reading`)
-        client._run(client._tailscaleArgv({ argv: ["tailscale", "lock", "status", "--json"] }), client._limitMs("read"), result => {
+        client._run(client._tailscaleArgv(TailscaleRules.commandFor("lockStatus", {})), client._limitMs("read"), result => {
             reading = false;
             const parsed = result.ok ? LockRules.parse(result.stdout) : null;
             if (startedUnder !== _trigger) {

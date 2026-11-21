@@ -112,6 +112,7 @@ TestCase {
             for (const bad of [null, undefined, {}, rules.notifyDigest("nope"), { ok: true }, { ok: true, kinds: "state" }])
                 same(rules.readsAfter(bad), none, "readsAfter: " + JSON.stringify(bad) + " reads nothing");
             same(rules.watchReads, { status: true, prefs: false }, "the traffic's poll: status only");
+            assertEqual(rules.watchMask, 11414, "the watch mask, from notifyMask: state, prefs, health, the suggestion, the version; no private keys, no network map");
         }
 
         // --- the splitter: pretty-printed, one per line, in any chunks ---
@@ -246,12 +247,11 @@ TestCase {
                 ["netcheck", {}, ["tailscale", "netcheck", "--format=json"]],
                 ["fileCp", { files: ["/home/u/a.txt", "/home/u/with space.pdf"], target: "laptop" }, ["tailscale", "file", "cp", "--", "/home/u/a.txt", "/home/u/with space.pdf", "laptop:"]],
                 ["fileTargets", {}, ["tailscale", "file", "cp", "--targets"]],
-                ["fileGet", { directory: "/home/u/Downloads" }, ["tailscale", "file", "get", "--conflict=rename", "/home/u/Downloads"]],
                 ["serveStatus", {}, ["tailscale", "serve", "status", "--json"]],
                 ["serveReset", {}, ["tailscale", "serve", "reset"]],
                 ["funnelStatus", {}, ["tailscale", "funnel", "status", "--json"]],
                 ["funnelReset", {}, ["tailscale", "funnel", "reset"]],
-                ["lockStatus", {}, ["tailscale", "lock", "status"]],
+                ["lockStatus", {}, ["tailscale", "lock", "status", "--json"]],
                 ["status", {}, ["tailscale", "status", "--json"]],
                 ["prefs", {}, ["tailscale", "debug", "prefs"]],
                 ["exitNodeSuggest", {}, ["tailscale", "exit-node", "suggest"]],
@@ -295,7 +295,8 @@ TestCase {
             assert(reads.every(name => !rules.commandFor(name, { target: "laptop" }).privileged), "command: reading commands need no privilege");
             const switchList = rules.commandFor("switchList", {});
             assert(!switchList.changes && switchList.privileged, "command: switch --list reads but is denied to non-operators");
-            assert(rules.commandFor("fileGet", { directory: "/tmp/in" }).writesAsRoot, "command: file get would write as root through pkexec");
+            same(rules.commandNames.filter(name => rules.commandFor(name, { target: "laptop", on: true }).writesAsRoot !== false), [], "command: none writes files as root");
+            assertEqual(rules.commandFor("fileGet", { directory: "/tmp/in" }).ok, false, "command: no `file get` (TaildropClient saves through the LocalAPI)");
             // The old serve/funnel and cert builders are gone: ServeRules and CertRules build those
             assert(["serveAdd", "funnelAdd", "serveRemove", "funnelRemove", "cert"].every(name => !rules.commandFor(name, { protocol: "https", port: 443, target: 3000 }).ok),
                    "command: no legacy serve or cert builder");
@@ -314,7 +315,6 @@ TestCase {
                 ["fileCp", { files: ["relative.txt"], target: "laptop" }], ["fileCp", { files: ["/a\nb"], target: "laptop" }],
                 ["fileCp", { files: ["/a/../etc/shadow"], target: "laptop" }], ["fileCp", { files: [], target: "laptop" }],
                 ["fileCp", { files: ["/a"], target: "fd7a::1" }], ["fileCp", { files: ["/a"], target: "-x" }], ["fileCp", { files: "/a", target: "laptop" }],
-                ["fileGet", { directory: "Downloads" }], ["fileGet", { directory: "/tmp", conflict: "explode" }],
                 ["switchAccount", { id: "a b" }], ["switchAccount", { id: "" }], ["removeAccount", { id: "--all" }],
                 ["nonsense", {}], ["__proto__", {}], ["constructor", {}], [null, null], [undefined, "x"]
             ];
@@ -334,6 +334,9 @@ TestCase {
             same(rules.privilegedRun(rules.commandFor("shieldsUp", { on: true }), facts()),
                  { ok: true, error: "", argv: [ts, "set", "--shields-up=true"], what: "Block incoming connections", timeoutMs: 60000, environment: null },
                  "privilegedRun: tailscale by its trusted path, the command's words, its limit in ms (the shell's timeout inside pkexec), no environment");
+            const writing = Object.assign({}, rules.commandFor("shieldsUp", { on: true }), { writesAsRoot: true });
+            same(rules.privilegedRun(writing, facts()), { ok: false, error: "it would write files as root", argv: [], what: "", timeoutMs: 0, environment: null },
+                 "privilegedRun: a command that would write files as root is refused");
             // The environment: only what a suite gave its client (module API 1.14, test mode
             // only); the client's empty one outside a suite gives none, so the shell never
             // sees the option there
@@ -393,7 +396,7 @@ TestCase {
                 ["nickname", { name: "home" }, "Name the account"], ["operator", { user: "tester" }, "Become the operator"], ["operator", { user: "" }, "Give up the operator role"],
                 ["switchAccount", { id: "c3d4" }, "Switch account"], ["switchList", {}, "List accounts"], ["removeAccount", { id: "a1b2" }, "Remove an account"],
                 ["fileCp", { files: ["/tmp/a"], target: "100.64.0.4" }, "Send a file"], ["fileCp", { files: ["/tmp/a", "/tmp/b"], target: "100.64.0.4" }, "Send files"],
-                ["fileGet", { directory: "/tmp/in" }, "Receive files"], ["serveReset", {}, "Stop every share"], ["funnelReset", {}, "Stop Funnel"]];
+                ["serveReset", {}, "Stop every share"], ["funnelReset", {}, "Stop Funnel"]];
             same(asked.filter(row => rules.commandFor(row[0], row[1]).what !== row[2]).map(row => row[0] + " → " + rules.commandFor(row[0], row[1]).what), [],
                  "what: each privileged command's words for the prompt");
             const missing = rules.commandNames.filter(name => {

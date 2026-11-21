@@ -96,7 +96,8 @@ Singleton {
     })
     // What the module watches: the state and prefs first, health, the suggestion, the
     // version, no private keys, no network map (peers are re-read from status on a change)
-    readonly property int watchMask: 2 | 4 | 16 | 128 | 1024 | 2048 | 8192
+    readonly property int watchMask: notifyMask.initialState | notifyMask.initialPrefs | notifyMask.noPrivateKeys
+        | notifyMask.initialHealthState | notifyMask.initialSuggestedExitNode | notifyMask.initialClientVersion | notifyMask.noNetMap
     readonly property string localApiSocket: "/var/run/tailscale/tailscaled.sock"
     // Where tailscaled's LocalAPI socket may be, in this order (the live side takes the first
     // that exists; localApiSocket when none does)
@@ -129,10 +130,6 @@ Singleton {
         "offline", "no information about it", "its system cannot receive files", "it does not offer file sharing",
         "it belongs to another user"
     ]
-
-    readonly property var _prototypeKeys: ["__proto__", "constructor", "prototype", "hasOwnProperty", "toString", "valueOf",
-        "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "isPrototypeOf", "propertyIsEnumerable",
-        "toLocaleString"]
 
     // ---- Small tolerant readers ----
 
@@ -2345,7 +2342,7 @@ Singleton {
         "exitNodeAuto", "allowLan", "acceptRoutes", "acceptDns", "shieldsUp", "hostname", "advertiseExitNode",
         "advertiseRoutes", "ssh", "webClient", "updateCheck", "autoUpdate", "snat", "statefulFiltering", "connector", "posture",
         "relayServerPort", "operator", "switchAccount", "switchList", "removeAccount", "nickname", "derpMap",
-        "ping", "netcheck", "fileCp", "fileGet", "fileTargets", "serveStatus", "serveReset",
+        "ping", "netcheck", "fileCp", "fileTargets", "serveStatus", "serveReset",
         "funnelStatus", "funnelReset", "lockStatus", "status", "prefs",
         "exitNodeSuggest", "exitNodeList", "dnsStatus", "version", "watch", "startService"]
 
@@ -2358,8 +2355,8 @@ Singleton {
     // `description`: for the failure notification ("<description> failed"). `what` (a
     // privileged command's only): a few words saying what it does, for the shell's password
     // prompt ("Authorization: Connect") — never a name, an address or a path. `writesAsRoot`:
-    // as administrator it would leave files owned by root (file get): offer "become operator"
-    // instead. Never `tailscale up` with a flag: every setting goes through `tailscale set`.
+    // as administrator it would leave files owned by root, so privilegedRun refuses it (none
+    // of these sets it). Never `tailscale up` with a flag: every setting goes through `tailscale set`.
     function commandFor(name, args) {
         const command = _commandFor(name, args);
         if (command.ok && command.privileged)
@@ -2429,8 +2426,6 @@ Singleton {
             return "Remove an account";
         case "fileCp":
             return (_get(options, "files") ?? []).length === 1 ? "Send a file" : "Send files";
-        case "fileGet":
-            return "Receive files";
         case "serveReset":
             return "Stop every share";
         case "funnelReset":
@@ -2593,15 +2588,6 @@ Singleton {
         }
         case "fileTargets":
             return _command(name, ["tailscale", "file", "cp", "--targets"], false, false, "Listing devices that can receive files");
-        case "fileGet": {
-            const directory = value("directory");
-            const conflict = value("conflict") ?? "rename";
-            if (!_validPath(directory))
-                return _refused(name, "the folder must be an absolute path");
-            if (!["skip", "overwrite", "rename"].includes(conflict))
-                return _refused(name, "conflict must be skip, overwrite or rename");
-            return _command(name, ["tailscale", "file", "get", "--conflict=" + conflict, directory], true, true, "Receiving files into " + directory, { writesAsRoot: true });
-        }
         case "serveStatus":
             return _command(name, ["tailscale", "serve", "status", "--json"], false, false, "Reading what this computer serves");
         case "funnelStatus":
@@ -2611,7 +2597,7 @@ Singleton {
         case "funnelReset":
             return _command(name, ["tailscale", "funnel", "reset"], true, true, "Stopping everything this computer publishes");
         case "lockStatus":
-            return _command(name, ["tailscale", "lock", "status"], false, false, "Reading tailnet lock's state");
+            return _command(name, ["tailscale", "lock", "status", "--json"], false, false, "Reading tailnet lock's state");
         case "status":
             return _command(name, ["tailscale", "status", "--json"], false, false, "Reading Tailscale's state");
         case "prefs":
@@ -2655,6 +2641,7 @@ Singleton {
     //              them: the stand-ins' state), a copy of them for the stand-in pkexec
     //              (module API 1.14, taken in module test mode only). Never a variable
     //              otherwise: the shell refuses a run with an environment outside test mode
+    // Refused: a command that would write files as root (`writesAsRoot`)
     function privilegedRun(command, facts) {
         const refuse = error => ({ ok: false, error: error, argv: [], what: "", timeoutMs: 0, environment: null });
         const argv = _get(command, "argv");
@@ -2663,6 +2650,9 @@ Singleton {
         const what = _string(_get(command, "what"), 60).trim();
         if (what === "")
             return refuse("nothing says what it does");
+        // As root it would leave files this user does not own
+        if (_get(command, "writesAsRoot") === true)
+            return refuse("it would write files as root");
         if (_get(facts, "available") !== true)
             return refuse(elevationProblem("present", false, _get(facts, "unavailableReason")));
         const program = _get(facts, "program");

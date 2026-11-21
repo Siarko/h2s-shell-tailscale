@@ -362,12 +362,8 @@ QtObject {
     Component.onCompleted: {
         // Its page is the settings page named by its module id, "tailscale" (the manifest's
         // settingsPages, under Network): the card's "Settings…" goes there rather than framing
-        // a copy over the VPN page — there is no network.vpn.page slot any more. Assigned, not
-        // declared: a shell from before VpnProvider.settingsPage would refuse the whole main
-        // over an unknown property; there the page is still in the list, the card has no
-        // button.
-        if ("settingsPage" in provider)
-            provider.settingsPage = main.module?.moduleId ?? "tailscale";
+        // a copy over the VPN page
+        provider.settingsPage = main.module?.moduleId ?? "tailscale";
         module?.setFact("connected", connected);
         module?.setFact("exitNodeInUse", exitNodeInUse);
     }
