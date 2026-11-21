@@ -14,7 +14,9 @@ import qs.api
 // the one file list: a header per device, its files' capsules, a rule between devices;
 // "Received files"), the device rows then only their line and bar; with 2 or fewer, the one-line
 // states under the devices and the received files carry their "Cancel all" and a stalled
-// file's line with its "×" themselves. The shell sizes the popup by this content's width and animates
+// file's line with its "×" themselves. Several files picked for a device show as "N files" on
+// its row: a click opens the files panel, which lists each under the device with its "×"
+// (a click again closes it). The shell sizes the popup by this content's width and animates
 // the change. Everything is the live client's state and actions (the module's main's, module
 // API 1.15: module.main?.client) — the same the page and the network popup's row show; built
 // by the popup from Qt.callLater like every panel, gone when it closes.
@@ -47,8 +49,13 @@ Item {
     // result), until that is cleared
     readonly property var deviceList: TailscaleWidgetRules.deviceList(_loggedIn ? (client?.devices ?? []) : [], deviceCap, taildrop?.popupKept ?? [])
 
+    // A row's "N files" clicked: the files panel lists the files picked (TaildropRules.popupFilesOpen)
+    property bool filesOpen: false
+    readonly property bool _chosenOpen: TaildropRules.popupFilesOpen(filesOpen, taildrop?.popupChoices ?? {})
+    // The picked files sent or dropped: closed, so the next ones do not open it by themselves
+    on_ChosenOpenChanged: if (!_chosenOpen) filesOpen = false
     // Taildrop's transfers in a second panel (TaildropTransferRules.popupSplit)
-    readonly property bool split: TaildropTransferRules.popupSplit(taildrop?.transfers ?? [], deviceList.shown.map(device => String(device.id ?? "")))
+    readonly property bool split: TaildropTransferRules.popupSplit(taildrop?.transfers ?? [], deviceList.shown.map(device => String(device.id ?? "")), _chosenOpen)
     readonly property int _mainWidth: Api.theme.popupWidth("tailscale", 320)
     readonly property int _filesWidth: Api.theme.popupWidth("tailscaleTransfers", 300)
     // The received part's line: the saves running, or the last ones (TaildropTransferRules.popupSave)
@@ -300,6 +307,7 @@ Item {
                                 taildrop: root.taildrop
                                 split: root.split
                                 deviceId: String(_deviceRow.modelData.id ?? "")
+                                onFilesClicked: root.filesOpen = !root.filesOpen
                             }
                         }
                     }

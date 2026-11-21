@@ -21,6 +21,8 @@ Rectangle {
     // Its key ("<transfer id>/<index>": TaildropTransferRules.fileKey); "" for a file still
     // coming in (no buttons)
     property string fileKey: ""
+    // A file picked in the popup and not sent yet: { deviceId, path } (its "×" drops it)
+    property var chosen: null
 
     // Api.theme names no spacing: the inner margins follow the small type (never a user's
     // padding setting), the sides the theme's rows
@@ -75,7 +77,7 @@ Rectangle {
                 ConfirmButton {
                     required property string modelData
                     readonly property var offer: (root.offers ?? []).find(item => item.action === modelData) ?? null
-                    objectName: modelData === "cancel" ? "taildropFileCancel" : "taildropNow"
+                    objectName: modelData === "cancel" ? "taildropFileCancel" : modelData === "drop" ? "taildropChosenDrop" : "taildropNow"
                     size: "xs"
                     kind: modelData === "cancel" ? "danger" : "secondary"
                     // "Send now" on the card's surface: its face drawn
@@ -87,6 +89,11 @@ Rectangle {
                     available: offer?.available !== false
                     tooltip: offer?.tooltip ?? ""
                     onClicked: {
+                        if (modelData === "drop") {
+                            if (root.chosen !== null)
+                                root.taildrop.dropChosenFile(root.chosen.deviceId, root.chosen.path);
+                            return;
+                        }
                         const place = TaildropTransferRules.parseKey(root.fileKey);
                         if (place === null)
                             return;

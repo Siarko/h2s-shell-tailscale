@@ -16,6 +16,10 @@ ColumnLayout {
     // The popup shows its files in a second panel: the files' own lines are there
     property bool split: false
 
+    // Several files picked: their label ("3 files") was clicked — the popup opens its files
+    // panel, which lists each
+    signal filesClicked()
+
     // The sends to the device the popup shows, read as one (TaildropTransferRules.popupDevice), null none
     readonly property var device: TaildropTransferRules.popupDevice(taildrop?.transfers ?? [], deviceId, {
         now: taildrop?.now ?? 0, stallMs: taildrop?.stallMs, maxParallel: taildrop?.maxParallel, progressKnown: taildrop?.progressKnown
@@ -48,7 +52,17 @@ ColumnLayout {
             Layout.fillWidth: true
             elide: Text.ElideMiddle
             text: root.row?.choice?.label ?? ""
-            color: Api.theme.textPrimary
+            color: _filesArea.lit ? Api.theme.accent : Api.theme.textPrimary
+            font.underline: root.row?.choice?.opensFiles === true
+
+            PointerArea {
+                id: _filesArea
+                objectName: "taildropPopupFilesArea"
+                anchors.fill: parent
+                centred: false
+                enabled: root.row?.choice?.opensFiles === true
+                onClicked: root.filesClicked()
+            }
         }
         SmallButton {
             objectName: "taildropPopupSend"

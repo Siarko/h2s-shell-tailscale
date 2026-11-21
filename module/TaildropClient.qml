@@ -330,6 +330,12 @@ QtObject {
         _setPopupPaths(String(deviceId ?? ""), []);
     }
 
+    // A picked file's "×" in the popup's files panel: that file out of the device's choice
+    function dropChosenFile(deviceId, path) {
+        const id = String(deviceId ?? "");
+        _setPopupPaths(id, TaildropRules.popupPaths(popupChoices, id).filter(item => item !== String(path ?? "")));
+    }
+
     // The note's "×" under a device
     function dropPopupNote(deviceId) {
         _setPopupNote(String(deviceId ?? ""), "");

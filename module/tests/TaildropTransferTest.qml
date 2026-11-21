@@ -427,6 +427,7 @@ TestCase {
         assert(rules.popupSplit([mine("t1", "gone", [file("a", "sent")])], ["laptop", "phone"]), "a send to a device the popup does not list: two panels (its header there)");
         assert(!rules.popupSplit([mine("t1", "laptop", [file("a", "sent")])], ["laptop", "phone"]), "… to a listed one, 1 file: one panel");
         assert(!rules.popupSplit([]) && !rules.popupSplit(null), "nothing: one panel");
+        assert(rules.popupSplit([], ["laptop"], true) && !rules.popupSplit([], ["laptop"], false), "opened for the files picked (popupFilesOpen): two panels");
 
         // The popup's sends to one device, read as one
         const options = { now: suite.now, stallMs: 2 * suite.minute, maxParallel: 4, progressKnown: true };
@@ -558,6 +559,24 @@ TestCase {
              "Saving to Downloads · 2 files", "… as the page's list titles it");
         same([page.keys.includes("send:p8"), panel.keys.length], [false, 10], "… what the page cleared is not on its list");
         same([rules.fileList(null, "popup"), rules.fileList([], "page")], [{ keys: [], byKey: {} }, { keys: [], byKey: {} }], "nothing: empty");
+
+        // The files picked in the popup, not sent yet: after the device's transfers' files, or
+        // under a header of their own (no button), never on the page
+        const choices = { p1: ["/home/u/c.txt", "/home/u/d.txt", "/home/u/c.txt"], p5: ["/srv/<b>e<i>.txt", "/srv/f.txt"], p6: [] };
+        const withChosen = rules.fileList(listed, "popup", { choices: choices, names: { p5: "<i>tablet</i>" } });
+        const chosen = (id, path) => rules.chosenKey(id, path);
+        same(withChosen.keys, ["send:p2", "t3/0", "send:p1", "t1/0", "t2/0", "t2/1", chosen("p1", "/home/u/c.txt"), chosen("p1", "/home/u/d.txt"), "send:p9", "t0/0",
+                               "send:p5", chosen("p5", "/srv/<b>e<i>.txt"), chosen("p5", "/srv/f.txt"), "save", "s2/0"],
+             "picked files after their device's files (each once), a device with only picked files its own header before the saves; none picked: nothing");
+        same([withChosen.byKey["send:p5"].title, withChosen.byKey["send:p5"].offers, withChosen.byKey["send:p1"].offers.map(offer => offer.action)],
+             ["<i>tablet</i>", [], ["cancel"]], "… its header names the device (plain text), no button; a device's \"Cancel all\" still for its sends only");
+        same(withChosen.byKey[chosen("p1", "/home/u/d.txt")], { kind: "chosen", deviceId: "p1", path: "/home/u/d.txt" }, "… a picked file's key names its device and path");
+        assert(rules.parseKey(chosen("p1", "/home/u/d.txt")) === null, "… never taken for a transfer's file");
+        same(rules.fileList(listed, "page", { choices: choices }).keys, page.keys.filter(key => key !== "send:p8"), "the page: no picked files");
+        same(rules.fileList([], "popup", { choices: { p7: ["/x/g.txt"] } }).byKey["send:p7"].title, "", "no name known: an empty title");
+        same(rules.chosenRow("/srv/<b>e<i>.txt"), { name: "<b>e<i>.txt", text: "Not sent", tone: "normal", bar: null, status: "", wave: false },
+             "a picked file's capsule: its name (plain text), \"Not sent\", no bar");
+        same(rules.chosenOffers(), [{ action: "drop", label: "×", available: true, tooltip: "Drop", confirm: false, confirmLabel: "" }], "… its \"×\", which does not ask");
     }
 
     function sending() {

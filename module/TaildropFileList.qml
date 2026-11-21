@@ -7,7 +7,9 @@ import qs.api
 // listed: per group (a device sent to, the saves) a header — its title, "Cancel all", which
 // asks and stops every running transfer under it, or Clear once they ended — then each file's
 // capsule (TaildropFileCard), in the order they go, a 1-px rule above every header but the
-// first. The Repeater's model is
+// first. In the popup, the files picked for a device and not sent yet follow its transfers'
+// files, each a capsule with its "×" (TaildropTransferRules.fileList's `choices`). The
+// Repeater's model is
 // keys; each delegate looks its item up by key, so a capsule keeps its identity while
 // transfers come and go. It does not scroll: its holder does. Public elements only; every
 // decision the rules', every action TaildropClient's.
@@ -22,7 +24,10 @@ ColumnLayout {
     // Built a tick after its holder ("The Repeater crash")
     property bool ready: false
 
-    readonly property var _list: TaildropTransferRules.fileList(taildrop?.transfers ?? [], view)
+    readonly property var _list: TaildropTransferRules.fileList(taildrop?.transfers ?? [], view, view === "popup" ? {
+        choices: taildrop?.popupChoices ?? {},
+        names: (taildrop?.targets ?? []).reduce((names, target) => Object.assign(names, { [String(target.id)]: String(target.name ?? "") }), {})
+    } : {})
     // How many items it shows (headers and files): 0 until it is ready
     readonly property int count: ready ? _list.keys.length : 0
     // What fileOffers is asked with: the transfers past their check
@@ -50,6 +55,7 @@ ColumnLayout {
             readonly property bool isHeader: entry?.kind === "header"
             readonly property var transfer: entry?.kind === "file" ? root._byId[entry.transferId] ?? null : null
             readonly property var file: transfer !== null ? transfer.files[entry.index] ?? null : null
+            readonly property var chosen: entry?.kind === "chosen" ? entry : null
             objectName: "taildropListItem"
             Layout.fillWidth: true
             spacing: root._gap
@@ -109,11 +115,14 @@ ColumnLayout {
                 }
             }
             TaildropFileCard {
-                visible: _item.file !== null
+                visible: _item.file !== null || _item.chosen !== null
                 taildrop: root.taildrop
-                fileKey: _item.file !== null ? _item.modelData : ""
-                row: _item.file !== null ? TaildropTransferRules.fileRow(_item.transfer, _item.file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown) : null
-                offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._offerable, _item.modelData) : []
+                fileKey: _item.file !== null || _item.chosen !== null ? _item.modelData : ""
+                chosen: _item.chosen
+                row: _item.file !== null ? TaildropTransferRules.fileRow(_item.transfer, _item.file, root.taildrop?.now ?? 0, root.taildrop?.stallMs, root.taildrop?.progressKnown)
+                    : _item.chosen !== null ? TaildropTransferRules.chosenRow(_item.chosen.path) : null
+                offers: _item.file !== null ? TaildropTransferRules.fileOffers(root._offerable, _item.modelData)
+                    : _item.chosen !== null ? TaildropTransferRules.chosenOffers() : []
             }
         }
     }

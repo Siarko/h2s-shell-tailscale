@@ -241,6 +241,10 @@ TestCase {
         same(rules.popupRow(choice, null, "p2"), null, "… only under its own device");
         const several = rules.popupRow({ p1: ["/a/one.txt", "/b/<two>.txt"] }, null, "p1");
         same([several.choice.label, several.choice.names], ["2 files", "one.txt, <two>.txt"], "several: \"2 files\", the names for the tooltip");
+        same([picked.choice.opensFiles, several.choice.opensFiles], [false, true], "… \"2 files\" opens the files panel; one file's name does not");
+        same([rules.popupFilesOpen(true, { p1: ["/a"] }), rules.popupFilesOpen(false, { p1: ["/a"] }), rules.popupFilesOpen(true, {}),
+              rules.popupFilesOpen(true, { p1: [] }), rules.popupFilesOpen(true, null)], [true, false, false, false, false],
+             "the files panel for the files picked: opened, while some device has files picked");
 
         // `device`: TaildropTransferRules.popupDevice's reading of the popup's sends to it
         const file = (name, changes) => Object.assign({ path: "/f/" + name, name: name, ok: true, size: 1000, sent: 0, outcome: "sending", problem: "" }, changes);

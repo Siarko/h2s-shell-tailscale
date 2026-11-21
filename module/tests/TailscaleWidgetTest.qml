@@ -246,6 +246,14 @@ TestCase {
             assert(drop.chooseForPopup("p2"), "another device's \"Send file…\"");
             asked[3].done(answer({ paths: ["/home/u/second.txt"] }));
             same([drop.popupChoices.p1, drop.popupChoices.p2], [["/home/u/first.txt"], ["/home/u/second.txt"]], "… each device keeps its own choice");
+            // A picked file's "×" in the files panel: that file alone out of its device's choice
+            drop.popupChoices = Object.assign({}, drop.popupChoices, { p2: ["/home/u/second.txt", "/home/u/third.txt"] });
+            drop.dropChosenFile("p2", "/home/u/second.txt");
+            same([drop.popupChoices.p1, drop.popupChoices.p2], [["/home/u/first.txt"], ["/home/u/third.txt"]], "a picked file dropped: the device's other file stays, others' too");
+            drop.dropChosenFile("p2", "/home/u/third.txt");
+            drop.dropChosenFile("p2", "/home/u/third.txt");
+            same([drop.popupChoices.p1, "p2" in drop.popupChoices], [["/home/u/first.txt"], false], "… the last dropped: the device has no choice left");
+            drop.popupChoices = Object.assign({}, drop.popupChoices, { p2: ["/home/u/second.txt"] });
             assert(drop.chooseForPopup("p1"), "p1 again");
             asked[4].done(answer({ cancelled: true }));
             same(drop.popupChoices.p1, ["/home/u/first.txt"], "… closed: its choice stays");

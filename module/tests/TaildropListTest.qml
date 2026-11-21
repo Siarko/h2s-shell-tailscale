@@ -18,7 +18,8 @@ import ".."
 // (popup()): one panel or two, the files panel's headers and rows, the rows under the devices;
 // the one-panel line under a device (onePanel()): a single file's name alone, a stalled file's
 // two warning lines with only its "×", a waiting file's "Send now" (greyed beside a file of
-// its name), the asking "Cancel all" about its ids, Clear once ended. Then the one file list
+// its name), the asking "Cancel all" about its ids, Clear once ended; several files picked
+// (popupChosen()): "N files" opening and closing the files panel, each file there with its "×". Then the one file list
 // (capsules()): a capsule per file in every state, its status icon and colour, the wave only on
 // bars that move, the warning tone, a rule between groups,
 // the "×" (per file) and "Cancel all" (per group) that ask, "Send now", capsules kept by key; and, in a
@@ -344,6 +345,7 @@ TestCase {
         notificationSetting();
         popup();
         onePanel();
+        popupChosen();
         capsules();
     }
 
@@ -526,6 +528,67 @@ TestCase {
         for (const text of texts)
             assert(text.textFormat === Text.PlainText && text.text.indexOf(crafted) >= 0, "… as plain text, kept literally: " + String(text.text).slice(0, 60));
 
+        view.destroy();
+        fake.destroy();
+    }
+
+    // Several files picked for a device: "N files" on its row opens the files panel, which
+    // lists each under the device with its "×" (dropping that file alone); a click again closes
+    // it; the files sent or dropped close it, and the next ones picked do not open it; one file:
+    // its name, nothing to click
+    function popupChosen() {
+        const calls = [];
+        const fake = popupClient();
+        fake.devices = [{ id: "p-laptop", name: "laptop", online: true, ipv4: "100.64.0.9", canReceiveFiles: true }];
+        const targets = [{ id: "p-laptop", name: "laptop", online: true, available: true, note: "", argument: "100.64.0.9" }];
+        const withChoices = choices => taildropOf(calls, [], {
+            popupChoices: choices, popupNotes: {}, popupKept: Object.keys(choices), statusText: "", waitingCount: 0, targets: targets,
+            chooseForPopup: () => true, sendChoice: () => true, dropChoice: () => {}, dropPopupNote: () => {}, save: () => true,
+            dropChosenFile: (deviceId, path) => calls.push(["dropChosen", deviceId, path])
+        });
+        // A crafted name without a slash: a path's last part is the name shown
+        const craftedName = "<b>x<img src=\"x.png\">";
+        const paths = ["/home/u/one.txt", "/home/u/" + craftedName, "/home/u/three.txt"];
+        fake.taildrop = withChoices({ "p-laptop": paths });
+        const view = _popup.createObject(null, { client: fake, _ready: true });
+        const row = () => findAll(view, "tailscalePopupSendRow").find(item => item.deviceId === "p-laptop") ?? null;
+        const label = () => findAll(row(), "taildropPopupFiles")[0];
+        const area = () => findAll(row(), "taildropPopupFilesArea")[0];
+        const panel = () => findAll(view, "taildropFilesPanel")[0];
+        const shownKeys = () => findAll(panel(), "taildropListItem").filter(item => shown(item)).map(item => item.modelData);
+
+        same([label().text, area().enabled, view.split, shown(panel())], ["3 files", true, false, false], "3 files picked: \"3 files\" on the row, one panel");
+        area().clicked(null);
+        same([view.split, shown(panel())], [true, true], "\"3 files\" clicked: the files panel beside the popup");
+        same(shownKeys(), ["send:p-laptop"].concat(paths.map(path => TaildropTransferRules.chosenKey("p-laptop", path))),
+             "… the device's header, then each picked file");
+        same(findAll(listItem(panel(), "send:p-laptop"), "taildropListTitle")[0].text, "laptop", "… the header names the device");
+        const card = cardOf(panel(), TaildropTransferRules.chosenKey("p-laptop", paths[1]));
+        const parts = partsOf(card);
+        same([parts.name.text, parts.name.textFormat, parts.state.text, parts.bar], [craftedName, Text.PlainText, "Not sent", null],
+             "… a picked file's capsule: its name as plain text, \"Not sent\", no bar");
+        const drop = findAll(card, "taildropChosenDrop").filter(button => shown(button));
+        same([drop.length, drop[0].label, drop[0].confirm], [1, "×", false], "… its \"×\", which does not ask");
+        drop[0].clicked();
+        same(calls, [["dropChosen", "p-laptop", paths[1]]], "… which drops that file from the device's choice");
+
+        // Read anew with one file fewer: the panel stays, that file gone from it
+        fake.taildrop = withChoices({ "p-laptop": [paths[0], paths[2]] });
+        same([label().text, view.split, shownKeys().length], ["2 files", true, 3], "one dropped: \"2 files\", the panel with the two left");
+        area().clicked(null);
+        same([view.split, shown(panel())], [false, false], "\"2 files\" clicked again: back to one panel");
+        area().clicked(null);
+        assert(view.split, "… and again: open");
+
+        // Sent or dropped: closed, and the next files picked do not open it by themselves
+        fake.taildrop = withChoices({});
+        same([view.split, view.filesOpen], [false, false], "the files sent or dropped: one panel");
+        fake.taildrop = withChoices({ "p-laptop": paths });
+        same([label().text, view.split], ["3 files", false], "… files picked again: \"3 files\", one panel until clicked");
+
+        // One file: its name, not a control
+        fake.taildrop = withChoices({ "p-laptop": [paths[0]] });
+        same([label().text, area().enabled, label().font.underline], ["one.txt", false, false], "one file picked: its name, nothing to click");
         view.destroy();
         fake.destroy();
     }

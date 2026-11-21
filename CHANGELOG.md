@@ -88,6 +88,7 @@ Needs h2s-shell with module API 1.35.
 - The lock beside an account's "Switch" no longer shows for the operator, who switches without a password.
 - "Funnel on" is a warning button, not a danger one: it asks first as before.
 - Warning lines on the page, the card and the popup are the shell's notice line.
+- In the bar popup, "N files" under a device opens the files panel beside the popup, which lists each chosen file with its "×"; a second click closes it.
 
 ### Removed
 

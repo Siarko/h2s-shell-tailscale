@@ -894,8 +894,11 @@ Singleton {
     // to every device and saves together; files the check refused (`problem`) not counted.
     // `listedIds` given (the devices the popup lists): also when a send it shows goes to a
     // device not among them (gone from the tailnet, logged out) — only the files panel has a
-    // place for it, with its "Cancel all" or Clear
-    function popupSplit(transfers, listedIds) {
+    // place for it, with its "Cancel all" or Clear. `chosenOpen` (TaildropRules.popupFilesOpen):
+    // a row's "N files" opened it for the files picked
+    function popupSplit(transfers, listedIds, chosenOpen) {
+        if (chosenOpen === true)
+            return true;
         let count = 0;
         const listed = Array.isArray(listedIds) ? listedIds.map(id => String(id ?? "")) : null;
         for (const transfer of _list(transfers)) {
@@ -929,8 +932,13 @@ Singleton {
     // (a line above it: every header but the first), offers ["Cancel all", which asks and
     // stops every running transfer under it (groupCancelOffer, `ids`), or Clear for every
     // ended one (clearOffer, `ids`)] };
-    // byKey[file] = { kind: "file", transferId, index } — its offers are fileOffers'
-    function fileList(transfers, view) {
+    // byKey[file] = { kind: "file", transferId, index } — its offers are fileOffers'.
+    // The popup also lists the files picked for a device and not sent yet (`options.choices`,
+    // { <device id>: paths }: TaildropClient.popupChoices), after that device's transfers'
+    // files under its header (one made for it, titled from `options.names` { <device id>:
+    // name }, when nothing was sent to it): byKey[chosenKey] = { kind: "chosen", deviceId,
+    // path } — chosenRow and chosenOffers. A header over picked files only has no button
+    function fileList(transfers, view, options) {
         const where = view === "page" ? "page" : "popup";
         const groups = [];
         const byGroup = {};
@@ -943,6 +951,18 @@ Singleton {
                 groups.push(byGroup[key]);
             }
             byGroup[key].transfers.push(transfer);
+        }
+        const choices = where === "popup" && _isObject(options?.choices) ? options.choices : {};
+        for (const id of Object.keys(choices)) {
+            const paths = TaildropRules.popupPaths(choices, id).filter((path, index, all) => typeof path === "string" && path !== "" && all.indexOf(path) === index);
+            if (paths.length === 0)
+                continue;
+            const key = "send:" + id;
+            if (!byGroup[key]) {
+                byGroup[key] = { key: key, name: TaildropRules.displayName(options?.names?.[id] ?? ""), transfers: [] };
+                groups.push(byGroup[key]);
+            }
+            byGroup[key].chosen = paths;
         }
         const keys = [];
         const byKey = {};
@@ -957,7 +977,7 @@ Singleton {
                 : "To " + group.name + " · " + _filesWord(count);
             keys.push(group.key);
             byKey[group.key] = { kind: "header", title: title, rule: order > 0,
-                                 offers: running.length > 0 ? [groupCancelOffer(running)] : [clearOffer(ended)] };
+                                 offers: running.length > 0 ? [groupCancelOffer(running)] : ended.length > 0 ? [clearOffer(ended)] : [] };
             // `transfers` is newest first; a device's files go in the order they were sent
             for (const transfer of group.transfers.slice().reverse())
                 _files(transfer).forEach((file, index) => {
@@ -967,8 +987,30 @@ Singleton {
                     keys.push(key);
                     byKey[key] = { kind: "file", transferId: String(transfer.id), index: index };
                 });
+            const deviceId = group.key.slice("send:".length);
+            for (const path of group.chosen ?? []) {
+                const key = chosenKey(deviceId, path);
+                keys.push(key);
+                byKey[key] = { kind: "chosen", deviceId: deviceId, path: path };
+            }
         });
         return { keys: keys, byKey: byKey };
+    }
+
+    // A picked file's key in the popup's list: never a fileKey (those have no line break)
+    function chosenKey(deviceId, path) {
+        return "chosen\n" + String(deviceId) + "\n" + String(path);
+    }
+
+    // A picked file's capsule: its name, "Not sent", no bar
+    function chosenRow(path) {
+        return { name: TaildropRules.displayName(TaildropRules.baseName(String(path ?? ""))), text: "Not sent", tone: "normal", bar: null, status: "", wave: false };
+    }
+
+    // A picked file's button: "×" drops it from the device's files, without asking (nothing
+    // was sent)
+    function chosenOffers() {
+        return [{ action: "drop", label: "×", available: true, tooltip: "Drop", confirm: false, confirmLabel: "" }];
     }
 
     // ---- The page's summary: the status pills ----

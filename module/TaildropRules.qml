@@ -408,9 +408,10 @@ Singleton {
     // id>: paths }: the files picked there per device, not sent yet; `device`: the sends to
     // it the popup shows, read as one (TaildropTransferRules.popupDevice); `split`: the popup shows
     // its files in a second panel. → null (no row), or { choice, state }, either null:
-    //   choice  the files picked for it, not sent yet: { label, names, canSend, canDrop } —
-    //           Send (sends to one device queue behind each other, to others run beside),
-    //           "×" drops them
+    //   choice  the files picked for it, not sent yet: { label, names, canSend, canDrop,
+    //           opensFiles } — Send (sends to one device queue behind each other, to others
+    //           run beside), "×" drops them; `opensFiles` with several files: the label
+    //           ("3 files") opens the files panel, which lists each with its "×"
     //   state   its sends (from the popup or the page): { kind, label, nameLine, names,
     //           fraction, bar, status, text, tone, offers, cancelIds, clearIds, stall, waiting }
     //     "sending"  one runs (a second queued behind it counts with it): the share sent over
@@ -440,7 +441,7 @@ Singleton {
             return null;
         const names = list => list.map(item => typeof item === "string" ? displayName(baseName(item)) : String(item.name ?? "")).join(", ").slice(0, 300);
         const paths = popupPaths(choices, id);
-        const choice = paths.length > 0 ? { label: filesLabel(paths), names: names(paths), canSend: true, canDrop: true } : null;
+        const choice = paths.length > 0 ? { label: filesLabel(paths), names: names(paths), canSend: true, canDrop: true, opensFiles: paths.length > 1 } : null;
         const state = _popupState(device, id, split === true, names);
         return choice === null && state === null ? null : { choice: choice, state: state };
     }
@@ -490,6 +491,12 @@ Singleton {
     }
 
     // The files picked in the popup for one device ([] none)
+    // Whether the bar popup's files panel shows for the files picked: opened by a row's
+    // "N files" (`open`) while files are picked for some device
+    function popupFilesOpen(open, choices) {
+        return open === true && Object.keys(_isObject(choices) ? choices : {}).some(id => popupPaths(choices, id).length > 0);
+    }
+
     function popupPaths(choices, deviceId) {
         const paths = _isObject(choices) ? choices[String(deviceId ?? "")] : null;
         return Array.isArray(paths) ? paths : [];
