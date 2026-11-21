@@ -55,6 +55,7 @@ Needs h2s-shell with module API 1.35.
 - Exit node by network: one notification per change. A pick by hand while a choice is open stays.
 - IPC `state` fields `failure`, `backendState`, `haveNodeKey`, `wantRunning`, `loggedOut`, `tools`.
 - Parsing rules, fixtures and stand-in tools for the tests.
+- The manifest names its author and says what it runs as administrator and why (`privileged`: only `tailscale`).
 
 ### Changed
 

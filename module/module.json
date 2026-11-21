@@ -2,6 +2,7 @@
     "id": "tailscale",
     "name": "Tailscale",
     "version": "0.6.0",
+    "author": "Siarko",
     "api": "1.35",
     "description": "Tailscale among the shell's VPNs: connect, log in and out, accounts, this device's name and key, exit nodes, the main switches, sharing this computer (exit node, routes, SSH server, its settings shared), Taildrop (send files, save received ones), serve and Funnel, certificates, tailnet lock status, an exit node per network, the devices, diagnostics.",
     "main": "Main.qml",
@@ -35,6 +36,10 @@
         { "fact": "tailscale.exitNodeInUse", "label": "Tailscale sends internet traffic through an exit node", "type": "bool" }
     ],
     "optionalPrograms": ["tailscale", "timeout", "curl", "systemctl", "openssl", "pkexec"],
+    "privileged": {
+        "why": "Connect, log in and out, switch accounts, change Tailscale's settings and what this computer serves, make you Tailscale's operator",
+        "programs": ["tailscale"]
+    },
     "testPrograms": "tests/stand-in",
     "setupHints": [
         "Install Tailscale and run its service (NixOS: services.tailscale.enable = true;).",
