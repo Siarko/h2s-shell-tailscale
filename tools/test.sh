@@ -42,11 +42,13 @@ fresh() {
 # whose command line is exactly $1: what a stand-in left behind, never another process.
 # (The braces: a process gone meanwhile fails the `<`, which the shell reports before a
 # redirection of the same command applies)
-own_processes() {
+own_processes() { own_processes_in "$work/state" "$1"; }
+# own_processes_in <state dir> <command line>: the pids of the processes with that state dir
+own_processes_in() {
     local file pid
-    for file in $(grep -lzx "TS_FAKE_STATE_DIR=$work/state" /proc/[0-9]*/environ 2> /dev/null); do
+    for file in $(grep -lzx "TS_FAKE_STATE_DIR=$1" /proc/[0-9]*/environ 2> /dev/null); do
         pid=${file#/proc/}; pid=${pid%/environ}
-        [ "$({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null)" = "$1 " ] && echo "$pid"
+        [ "$({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null)" = "$2 " ] && echo "$pid"
     done
     return 0
 }
@@ -239,6 +241,17 @@ status=$?
 check "… released: goes on and finishes" test "$status" = 0 -a -f "$TS_FAKE_STATE_DIR/sent/a"
 check "… its last line finished and succeeded" grep -q '"Name":"a",.*"Finished":true,"Succeeded":true' "$work/bus-stall"
 rm -f "$TS_FAKE_STATE_DIR/send-release" "$TS_FAKE_STATE_DIR/sent/a"
+# A held send whose state dir goes (a test removed its directory) ends by itself
+mkdir -p "$work/state-gone"
+: > "$work/bus-gone"
+env TS_FAKE_OPERATOR=1 TS_FAKE_STATE_DIR="$work/state-gone" TS_FAKE_SEND_STALL=a TS_FAKE_BUS_FILE="$work/bus-gone" "$TS" file cp -- "$work/a" 100.64.0.4: > /dev/null 2>&1 &
+stalled=$!
+check "a held send, its state dir removed …" waitfor grep -qs '"Finished":false' "$work/bus-gone"
+rm -rf "$work/state-gone"
+gone() { ! kill -0 "$1" 2> /dev/null; }
+check "… ends by itself, nothing finished" waitfor gone "$stalled"
+wait "$stalled" 2> /dev/null
+check "… no finished line" test "$(grep -c '"Finished":true' "$work/bus-gone")" = 0
 # One file to many devices at once, again and again (the module sends a file to several
 # devices side by side): every copy arrives, none fails on another's ("File exists")
 head -c 2000000 /dev/zero > "$work/big"
@@ -566,6 +579,24 @@ wait "$fetching"
 status=$?
 check "… TERM ends it (143), the rest never written" test "$status" = 143 -a "$(wc -c < "$work/got" | tr -d ' ')" = 2000
 check "… the inbox copy kept" test -f "$work/state/inbox/big file.bin"
+# A hold whose state dir goes (a test removed its directory) ends by itself
+mkdir -p "$work/state-gone/inbox" && cp "$work/state/inbox/big file.bin" "$work/state-gone/inbox/"
+env TS_FAKE_OPERATOR=1 TS_FAKE_STATE_DIR="$work/state-gone" TS_FAKE_FETCH_STALL="big file.bin" "$CURL" -sS --fail --unix-socket /s -o "$work/got-gone" "$files/big%20file.bin" 2> /dev/null &
+fetching=$!
+check "a held fetch, its state dir removed …" waitfor size_is "$work/got-gone" 2000
+rm -rf "$work/state-gone"
+check "… ends by itself" waitfor gone "$fetching"
+wait "$fetching" 2> /dev/null
+mkdir -p "$work/state-gone/inbox" && cp "$work/state/inbox/big file.bin" "$work/state-gone/inbox/"
+env TS_FAKE_OPERATOR=1 TS_FAKE_STATE_DIR="$work/state-gone" TS_FAKE_DELETE_HANG=1 "$CURL" -sS --fail --unix-socket /s -X DELETE "$files/big%20file.bin" 2> /dev/null &
+deleting=$!
+# Holding: its `sleep 1` runs (a child of it)
+sleeping_under() { grep -qsx "$1" <(for pid in $(own_processes_in "$work/state-gone" "sleep 1"); do awk '/^PPid:/ { print $2 }' "/proc/$pid/status"; done); }
+check "a DELETE held without --max-time …" waitfor sleeping_under "$deleting"
+rm -rf "$work/state-gone"
+check "… its state dir removed: ends by itself" waitfor gone "$deleting"
+wait "$deleting" 2> /dev/null
+rm -f "$work/got-gone"
 start=$SECONDS
 run "$work/out" "$work/err" env TS_FAKE_OPERATOR=1 TS_FAKE_DELETE_HANG=1 "$CURL" -sS --fail --max-time 1 --unix-socket /s -X DELETE "$files/big%20file.bin"
 check "TS_FAKE_DELETE_HANG: a DELETE holds for --max-time, then exit 28" test "$status" = 28 -a $((SECONDS - start)) -ge 1

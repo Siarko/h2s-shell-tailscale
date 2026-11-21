@@ -58,7 +58,7 @@
 #   TS_FAKE_SEND_REFUSE  a reason: `file cp` is refused with "cannot send files: <reason>"
 #   TS_FAKE_SEND_STALL   a file name: that file stops after its first bus line and holds until
 #                        killed — or until a file "send-release" shows up in the state dir,
-#                        then goes on as any other
+#                        then goes on as any other; it ends (143) once the state dir is gone
 #   Taildrop: `file cp -- <files…> <100.64.0.N>:` checks the files, needs write access (root or
 #   the operator), appends OutgoingFiles lines to TS_FAKE_BUS_FILE — one line per update, each
 #   with the peer's id and an ID unique to the file's run, so runs to several peers at once
@@ -1654,7 +1654,11 @@ case $command in
                     }
                     outgoing 0 false false
                     if [ -n "${TS_FAKE_SEND_STALL:-}" ] && [ "$name" = "$TS_FAKE_SEND_STALL" ]; then
-                        while [ ! -e "$STATE_DIR/send-release" ]; do pause 0.2; done
+                        # Ends too once the state dir is gone (a test removed it): never held for ever
+                        while [ ! -e "$STATE_DIR/send-release" ]; do
+                            [ -d "$STATE_DIR" ] || exit 143
+                            pause 0.2
+                        done
                     fi
                     if [ "${TS_FAKE_SEND_DELAY:-0}" != 0 ]; then
                         pause "$TS_FAKE_SEND_DELAY"

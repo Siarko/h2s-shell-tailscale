@@ -25,6 +25,8 @@
 #   TS_FAKE_DELETE_HANG  1: a DELETE files/<name> does not answer: it holds until killed, or
 #                      for --max-time seconds and then fails as curl does (exit 28), the file
 #                      left in the inbox
+#   A hold (TS_FAKE_FETCH_STALL, TS_FAKE_DELETE_HANG) also ends (exit 143) once the state dir
+#   is gone: a test that removed its directory leaves nothing waiting for ever
 #
 # Taildrop's inbox is the state dir's "inbox" directory (a file per received file). As the
 # daemon (feature/taildrop/localapi.go serveFiles), files/ needs write access: root
@@ -108,7 +110,8 @@ case $url in
         if [ "$method" = DELETE ]; then
             if [ "${TS_FAKE_DELETE_HANG:-0}" = 1 ]; then
                 if [ -z "$max_time" ]; then
-                    while :; do pause 1; done
+                    while [ -d "$state_dir" ]; do pause 1; done
+                    exit 143
                 fi
                 pause "$max_time"
                 echo "curl: (28) Operation timed out after ${max_time}000 milliseconds with 0 bytes received" >&2
@@ -125,7 +128,10 @@ case $url in
         size=$(wc -c < "$inbox/$name" | tr -d ' ')
         if [ -n "${TS_FAKE_FETCH_STALL:-}" ] && [ "$name" = "$TS_FAKE_FETCH_STALL" ]; then
             append "$inbox/$name" 0 $((size / 2))
-            while [ ! -e "$state_dir/fetch-release" ]; do pause 0.2; done
+            while [ ! -e "$state_dir/fetch-release" ]; do
+                [ -d "$state_dir" ] || exit 143
+                pause 0.2
+            done
             append "$inbox/$name" $((size / 2)) "$size"
         elif [ "${TS_FAKE_FETCH_DELAY:-0}" != 0 ]; then
             done_bytes=0
