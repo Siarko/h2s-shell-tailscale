@@ -98,7 +98,7 @@ TestCase {
         }
     }
 
-    // options: { env {}, setup (sh lines, $1 the scenario's directory) }
+    // options: { env {}, setup (sh lines, $1 the scenario's directory), pollMs (the slow poll's) }
     function scenario(name, options) {
         const dir = base + "/" + name;
         const s = { name: name, dir: dir, log: dir + "/log", pkexecLog: dir + "/pkexec.log", client: null, failures: [], steps: [], started: false,
@@ -118,7 +118,7 @@ TestCase {
                     fail(name + ": set up failed: " + result.error);
                 s.module = _moduleComponent.createObject(suite);
                 s.client = _clientComponent.createObject(suite, {
-                    module: s.module, environment: s.env, readDebounceMs: 100, streamBackoffMinMs: 200, streamBackoffMaxMs: 800, pollMs: 5000,
+                    module: s.module, environment: s.env, readDebounceMs: 100, streamBackoffMinMs: 200, streamBackoffMaxMs: 800, pollMs: s.options.pollMs ?? 5000,
                     readRetryMinMs: 300, readRetryMaxMs: 1200
                 });
                 if (s.options.spyRunner)
@@ -725,6 +725,29 @@ TestCase {
         logs(notOp, "no inbox access", () => {
             assertEqual(count(notOp.logLines, /localapi\/v0\/files\//), 0, "no files/ request as a non-operator");
             assertEqual(notOp.pkexecLines.length, 0, "nothing as root");
+        });
+
+        // ---- Becoming the operator while files wait (as the lock bed does it) ----
+        // `set --operator` from elsewhere changes the prefs, and the daemon announces them on the
+        // bus; an arrival alone reads nothing again (TailscaleRules.readsAfter). No slow poll:
+        // only the bus can tell
+        const becomes = scenario("becomes-operator", { pollMs: 3600000, setup: ["printf 'data' > \"$1/state/inbox/holiday.jpg\""] });
+        then(becomes, "stream up, not the operator", () => busReady(becomes) && !becomes.client._readTimer.running, () => {
+            assert(!becomes.client.canChange, "not the operator");
+            assertEqual(drop(becomes).waitingCount, -1, "the waiting list not readable");
+            becomes.readsBefore = becomes.client.reads;
+            _shell.run(["sh", "-c", "printf 'OperatorUser=%s\\n' \"$2\" >> \"$1/state/prefs\" && printf 'x' > \"$1/state/inbox/.bashrc\" && printf '%s\\n' \"$3\" >> \"$1/bus.jsonl\"",
+                        "sh", becomes.dir, Api.system.userName, arriveLine(".bashrc", 1)], () => {});
+        });
+        then(becomes, "the arrival", () => drop(becomes).notices.length === 1 && !becomes.client._reading && !becomes.client._readTimer.running, () => {
+            assertEqual(becomes.client.reads, becomes.readsBefore, "an arrival reads nothing again");
+            assert(!becomes.client.canChange, "… so the new operator is not known yet");
+            // The daemon's Prefs message: the stand-in's own prefs, on one line
+            _shell.run(["sh", "-c", "p=$(TS_FAKE_STATE_DIR=\"$1/state\" TS_FAKE_FIXTURES=\"$2\" TS_FAKE_LOG=/dev/null \"$3/tailscale\" debug prefs | tr -d '\\n') && printf '{\"Prefs\":%s}\\n' \"$p\" >> \"$1/bus.jsonl\"",
+                        "sh", becomes.dir, fixtures, standIns], () => {});
+        });
+        then(becomes, "the operator: both waiting files listed", () => becomes.client.canChange && drop(becomes).waitingCount === 2, () => {
+            assertEqual(becomes.client.prefs?.operatorUser, Api.system.userName, "the prefs name this user");
         });
 
         // ---- Receiving as the operator: adversarial names into a real folder ----

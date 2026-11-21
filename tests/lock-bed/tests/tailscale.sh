@@ -372,6 +372,10 @@ screenshot settings-tailscale-taildrop-waiting
 user_name=tester
 printf 'OperatorUser=%s\n' "$user_name" >> "$tools/state/prefs"
 printf '%s\n' "$user_name" > "$tools/state/user"
+# … and announced on the bus as the daemon does after any change of its prefs (an arrival alone
+# reads nothing again): the stand-in's own prefs, on one line, its call kept out of the logs
+prefs_now=$(TS_FAKE_LOG=/dev/null TS_FAKE_CALLS=/dev/null "$standins/tailscale" debug prefs | tr -d '\n')
+printf '{"Prefs":%s}\n' "$prefs_now" >> "$tools/bus.jsonl"
 arrive ".bashrc" "echo pwned"
 check_within 10 "the operator: both waiting files listed" drop_is waitingCount 2
 # Sending as the operator: as the user, never through pkexec, holding no change lock
