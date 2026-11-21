@@ -212,7 +212,8 @@ ColumnLayout {
     Notice {
         objectName: "taildropFolderNote"
         visible: root._operator && text !== ""
-        text: root.taildrop?.folderNote ?? ""
+        // The chooser's answer, else a folder set that is not usable
+        text: (root.taildrop?.folderNote ?? "") || (root.taildrop?.folderSettingNote ?? "")
     }
     SettingsRow {
         visible: root._operator

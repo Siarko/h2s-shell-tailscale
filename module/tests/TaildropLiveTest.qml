@@ -87,6 +87,11 @@ TestCase {
             width: 480
         }
     }
+    property Component _pageSectionComponent: Component {
+        TaildropSection {
+            width: 600
+        }
+    }
     property Component _deviceRowComponent: Component {
         DeviceRow {
             width: 480
@@ -698,6 +703,15 @@ TestCase {
         const notOp = scenario("receive-not-operator", { setup: ["printf 'data' > \"$1/state/inbox/photo.jpg\""] });
         then(notOp, "stream up", () => busReady(notOp), () => {
             assertEqual(drop(notOp).waitingCount, -1, "the waiting list is not readable (files/ needs write access)");
+            // Auto-save set for a non-operator (a settings row or a profile can): nothing claims
+            // files save themselves
+            notOp.module.setValue("taildropAutoSave", true);
+            same([drop(notOp)._autoSaveSetting, drop(notOp).canSave, drop(notOp).autoSave], [true, false, false],
+                 "auto-save set, but not the operator: auto-save not on");
+            assert(TaildropTransferRules.saveOffers(drop(notOp).autoSave, 1, "", true).some(offer => offer.action === "saveIn"), "… \"Save in…\" still offered");
+            const section = _pageSectionComponent.createObject(null, { client: notOp.client });
+            assertEqual(findAll(section, "taildropAutoSave")[0].checked, false, "… the page's switch off");
+            section.destroy();
             _shell.run(["sh", "-c", "printf '%s\\n' \"$2\" >> \"$1/bus.jsonl\"", "sh", notOp.dir, arriveLine("photo.jpg", 4)], () => {});
         });
         then(notOp, "an arrival", () => drop(notOp).notices.length === 1, () => {
@@ -1120,6 +1134,16 @@ TestCase {
         then(auto, "saved by itself", () => drop(auto).saved.some(item => item.outcome === "saved" && item.savedAs === "note (1).txt") && savesIdle(auto), () => {
             same(drop(auto).notices[0].actions, [], "the notice has no Save while saving is automatic");
             assertEqual(drop(auto).autoRuns, 1, "one run for one arrival");
+            // A folder set from outside that is not usable: said under "Save to", auto-save held
+            auto.module.setValue("taildropFolder", "relative/in");
+            same([drop(auto).folderIsDefault, drop(auto).autoSave, drop(auto)._autoSaveSetting], [true, false, true],
+                 "a folder that is not absolute (a settings row, a profile): the default folder used, auto-save held");
+            const section = _pageSectionComponent.createObject(null, { client: auto.client });
+            const note = findAll(section, "taildropFolderNote")[0];
+            same([note.visible, note.text], [true, "Save to: not an absolute path — saving to downloads"], "… said under \"Save to\"");
+            auto.module.setValue("taildropFolder", "");
+            same([drop(auto).autoSave, note.visible], [true, false], "fixed: auto-save on again, no note");
+            section.destroy();
             drop(auto).setConflict("skip");
         });
         thenShell(auto, "not replaced", "cat \"$1/downloads/note.txt\"", "mine", lines => same(lines, ["mine"], "auto-save never replaced the existing file"));

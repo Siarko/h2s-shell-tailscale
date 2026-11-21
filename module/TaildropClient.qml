@@ -74,9 +74,14 @@ QtObject {
     readonly property string folder: TaildropRules.folderProblem(_folderSetting) === "" ? _folderSetting
         : (defaultFolder !== "" ? defaultFolder : _systemDefault)
     readonly property bool folderIsDefault: TaildropRules.folderProblem(_folderSetting) !== ""
+    // A folder set that is not usable (TaildropRules.folderSettingNote): said under "Save to",
+    // auto-save held
+    readonly property string folderSettingNote: TaildropRules.folderSettingNote(_folderSetting, folder)
     readonly property string conflict: TaildropRules.conflictPolicies.includes(_conflictSetting) ? _conflictSetting : TaildropRules.defaultConflict
-    // Auto-save as set, while Taildrop is on (off keeps the setting for when it is on again)
-    readonly property bool autoSave: _autoSaveSetting && off.autoSave
+    // Auto-save as set, while Taildrop is on (off keeps the setting for when it is on again),
+    // files can be saved without a prompt (the operator, curl: a settings row or a profile may
+    // set it for anyone) and the folder set is usable
+    readonly property bool autoSave: _autoSaveSetting && off.autoSave && canSave && folderSettingNote === ""
     // Saving by itself never replaces a file: any device allowed to send could replace
     // same-named files in the folder
     readonly property string autoConflict: conflict === "overwrite" ? "rename" : conflict
@@ -112,6 +117,11 @@ QtObject {
     // are saved, but those held since Taildrop came on again
     on_AutoSaveValueChanged: {
         if (_autoSaveValue && enabled && running && canSave)
+            _requestAutoSave();
+    }
+    // The folder set fixed while auto-save waited for it: the files waiting are saved
+    onFolderSettingNoteChanged: {
+        if (folderSettingNote === "" && _autoSaveSetting && enabled && running && canSave)
             _requestAutoSave();
     }
 

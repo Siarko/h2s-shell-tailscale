@@ -88,7 +88,7 @@ Needs h2s-shell with module API 1.35.
 - The lock beside an account's "Switch" no longer shows for the operator, who switches without a password.
 - "Funnel on" is a warning button, not a danger one: it asks first as before.
 - Warning lines on the page, the card and the popup are the shell's notice line.
-- Taildrop's folder, name-conflict choice and automatic saving are settings (`mod.tailscale.taildropFolder`, `mod.tailscale.taildropConflict`, `mod.tailscale.taildropAutoSave`) instead of values in the module's store, so they follow profiles. Values set before are not carried over.
+- Taildrop's folder, name-conflict choice and automatic saving are settings (`mod.tailscale.taildropFolder`, `mod.tailscale.taildropConflict`, `mod.tailscale.taildropAutoSave`) instead of values in the module's store, so they follow profiles. Values set before are not carried over. A folder set that is not usable is said under "Save to" and holds automatic saving until fixed.
 - In the bar popup, "N files" under a device opens the files panel beside the popup, which lists each chosen file with its "×"; a second click closes it.
 
 ### Removed

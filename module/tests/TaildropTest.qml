@@ -40,6 +40,7 @@ TestCase {
         choosing();
         off();
         popupRows();
+        folderSettingNotes();
     }
 
     function targets() {
@@ -231,6 +232,17 @@ TestCase {
         assertEqual(rules.chosenFolder(answer({ paths: ["/home/u/Received"], cancelled: true })), "", "… closed: none");
         assertEqual(rules.chosenFolder(answer({ paths: ["/a", "/b"] })), "", "… two: none");
         assertEqual(rules.chosenFolder(answer({ paths: ["/a/../b"] })), "", "… not a usable folder: none");
+    }
+
+    function folderSettingNotes() {
+        same([rules.folderSettingNote("", "/home/u/Downloads"), rules.folderSettingNote("/srv/in", "/srv/in"), rules.folderSettingNote(undefined, "/x")], ["", "", ""],
+             "a folder setting empty (the default) or usable: no note, nothing held");
+        same(rules.folderSettingNote("srv/in", "/home/u/Downloads/"), "Save to: not an absolute path — saving to Downloads",
+             "not absolute (a settings row, a profile): said, with the folder used instead");
+        same([rules.folderSettingNote("/a/../b", "/home/u/Downloads"), rules.folderSettingNote("/a\nb", "/"), rules.folderSettingNote("x", "")],
+             ["Save to: \".\" or \"..\" in the path — saving to Downloads", "Save to: not a usable path — saving to /", "Save to: not an absolute path"],
+             "… each problem; the root; no folder known");
+        same(rules.folderSettingNote("x", "/srv/<b>in"), "Save to: not an absolute path — saving to <b>in", "… the folder's name as plain text");
     }
 
     function popupRows() {

@@ -600,6 +600,20 @@ Singleton {
         return "";
     }
 
+    // The folder setting as set (from the page, a settings row or a profile) when it is not
+    // usable: the note under "Save to" — "Save to: not an absolute path — saving to Downloads"
+    // (`fallback`: the folder used instead) — and auto-save held until it is fixed. Empty
+    // (the default folder chosen) or usable: "", nothing held
+    function folderSettingNote(setting, fallback) {
+        const text = String(setting ?? "");
+        const problem = text === "" ? "" : folderProblem(text);
+        if (problem === "")
+            return "";
+        const trimmed = String(fallback ?? "").replace(/\/+$/, "");
+        const name = trimmed === "" ? (String(fallback ?? "") === "" ? "" : "/") : displayName(baseName(trimmed));
+        return "Save to: " + problem + (name !== "" ? " — saving to " + name : "");
+    }
+
     // The folder's own spelling without a trailing "/"
     function cleanFolder(path) {
         const text = String(path ?? "").trim();

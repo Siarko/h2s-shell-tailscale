@@ -9,9 +9,9 @@ Six settings, declared in `module/module.json`; the first two are global, the ot
 | `mod.tailscale.openLoginInBrowser` | bool | `true` | open Tailscale's login page in the browser; off: the link is only shown, to copy |
 | `mod.tailscale.taildrop` | bool | `true` | Taildrop on this computer; off: nothing is sent, received files raise no notification and are not saved by themselves (Tailscale still accepts them) |
 | `mod.tailscale.taildropNotifications` | enum | `"stay"` | how a Taildrop transfer's progress notification shows: `"stay"` on screen until done, `"brief"` briefly, then in the notification list |
-| `mod.tailscale.taildropFolder` | string | `""` | the folder received files are saved to, an absolute path; empty, or a path that is not usable: the download folder |
+| `mod.tailscale.taildropFolder` | string | `""` | the folder received files are saved to, an absolute path; empty: the download folder. A path that is not usable: the download folder, a note under "Save to" ("Save to: not an absolute path — saving to Downloads"), and automatic saving held until it is fixed |
 | `mod.tailscale.taildropConflict` | enum | `"rename"` | a received file whose name is taken in the folder: `"rename"` keeps both, `"overwrite"` replaces it, `"skip"` leaves it waiting in Tailscale's inbox |
-| `mod.tailscale.taildropAutoSave` | bool | `false` | save received files as they arrive (the operator only); it never replaces a file: with `"overwrite"` it keeps both |
+| `mod.tailscale.taildropAutoSave` | bool | `false` | save received files as they arrive; only for Tailscale's operator with `curl` (set for anyone else, nothing saves by itself and "Save in…" stays offered); it never replaces a file: with `"overwrite"` it keeps both |
 
 The first is on the module's page, next to the login link; the second is the switch in the "Taildrop" heading; the others under Taildrop ("Save to" with Choose… and Default, "If the name is taken", "Save incoming files automatically", "Transfer notifications"). Changed there, a setting is written where the shell writes from outside a settings page: its global value if it is pinned, else the profile it comes from now.
 
