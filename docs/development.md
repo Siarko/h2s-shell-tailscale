@@ -16,13 +16,16 @@ Set it in the launcher's environment, then start the shell.
 
 ## Tests
 
-Both test runners need a checkout of h2s-shell. Set `H2S_SHELL_DIR`; the default is `../h2s-shell-wt`.
+Both test runners need a checkout of h2s-shell that nobody edits while the tests run, named by `H2S_SHELL_DIR`.
+There is no default: unset, a runner stops with status 2 and names the variable.
+The checkout Quickshell runs by default (`${XDG_CONFIG_HOME:-~/.config}/quickshell/default`) is refused, also through a symbolic link: use a git worktree of it.
 
 ```bash
 tests/run.sh             # the QML suites, headless
 tests/run.sh TaildropTest ServeTest    # only the named suites
 tests/lock-bed/run.sh    # the real shell in the lock test bed
 tools/test.sh            # the stand-ins
+tests/shell-dir-selftest.sh   # which checkouts the runners accept
 ```
 
 When other test runs may share the machine, wrap the runners in `flock /tmp/h2s-locktest.flock`.

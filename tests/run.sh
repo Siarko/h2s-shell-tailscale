@@ -3,7 +3,8 @@
 # h2s-shell (they extend its TestCase and run in its Quickshell).
 #
 #   tests/run.sh                                 every suite, against $H2S_SHELL_DIR
-#                                                (default: ../h2s-shell-wt)
+#                                                (required; tests/shell-dir.sh says which
+#                                                checkouts are refused)
 #   tests/run.sh TaildropTest ServeTest          only the named ones (a suite's file in
 #                                                module/tests/ without ".qml")
 #   tests/run.sh --log <file> [<suite>…]         the output also saved to <file>
@@ -26,8 +27,8 @@ set -uo pipefail
 
 REPOSITORY=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)
 MODULE_DIR=$REPOSITORY/module
-SHELL_DIR=${H2S_SHELL_DIR:-$REPOSITORY/../h2s-shell-wt}
-SHELL_DIR=$(cd "$SHELL_DIR" 2> /dev/null && pwd -P) || { echo "run.sh: no shell checkout at ${H2S_SHELL_DIR:-../h2s-shell-wt} (set H2S_SHELL_DIR)" >&2; exit 2; }
+. "$REPOSITORY/tests/shell-dir.sh"
+SHELL_DIR=$(shell_dir run.sh) || exit 2
 [ -f "$SHELL_DIR/tests/TestCase.qml" ] || { echo "run.sh: $SHELL_DIR is not an h2s-shell checkout (no tests/TestCase.qml)" >&2; exit 2; }
 
 output_copy=""

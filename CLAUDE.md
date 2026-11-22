@@ -19,7 +19,8 @@ Read the core's `CLAUDE.md` too: its development rules apply here.
 module/            the module: module.json (manifest), qmldir, the QML, module/tests/ (suites)
 module/tests/stand-in/  fake tailscale, pkexec, curl, timeout, systemctl, openssl: the
                    manifest's testPrograms, which the shell hands over in module test mode
-tests/             runners: run.sh (QML suites, headless), lock-bed/ (the real shell)
+tests/             runners: run.sh (QML suites, headless), lock-bed/ (the real shell),
+                   shell-dir.sh (which core checkout; its self-test shell-dir-selftest.sh)
 tools/stand-in/    fake xdg-open and nmcli, for the shell itself in the lock bed
 tools/test.sh      checks the stand-ins; tools/redact-status.jq makes fixtures
 fixtures/          CLI and local API output, redacted (fixtures/README.md lists each file)
@@ -31,7 +32,9 @@ stand-ins and fixtures.
 
 ## Running the tests
 
-Against a checkout of the core that nobody is editing while the tests run:
+Against a checkout of the core that nobody is editing while the tests run, named by
+`H2S_SHELL_DIR` — required, no default; the runners refuse the checkout Quickshell runs by
+default (`~/.config/quickshell/default`, the live shell's), also through a link:
 
 ```
 H2S_SHELL_DIR=<core checkout> tests/run.sh             # the QML suites, headless
@@ -39,6 +42,7 @@ H2S_SHELL_DIR=<core checkout> tests/run.sh TaildropTest ServeTest   # only the n
 H2S_SHELL_DIR=<core checkout> tests/lock-bed/run.sh    # the real shell in the lock test bed
 H2S_SHELL_DIR=<core checkout> tests/lock-bed/run.sh tailscale       # only the named tests
 tools/test.sh                                          # the stand-ins
+tests/shell-dir-selftest.sh                            # which checkouts the runners accept
 ```
 
 A suite is named by its file in `module/tests/` without `.qml`, a lock-bed test by its file
