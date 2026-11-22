@@ -4,7 +4,7 @@ Current version: 0.6.0 (`module/module.json`).
 
 ## Unreleased
 
-Needs h2s-shell with module API 1.35.
+Needs h2s-shell with module API 1.38.
 
 ### Added
 
@@ -90,6 +90,7 @@ Needs h2s-shell with module API 1.35.
 - Warning lines on the page, the card and the popup are the shell's notice line.
 - Taildrop's folder, name-conflict choice and automatic saving are settings (`mod.tailscale.taildropFolder`, `mod.tailscale.taildropConflict`, `mod.tailscale.taildropAutoSave`) instead of values in the module's store, so they follow profiles. Values set before are not carried over. A folder set that is not usable is said under "Save to" and holds automatic saving until fixed.
 - In the bar popup, "N files" under a device opens the files panel beside the popup, which lists each chosen file with its "×"; a second click closes it.
+- The page's section titles look like the shell's: no line above Connection, the first section; Show/Hide of Serve, Certificates and Diagnostics sits on the title's line, centred on it, with the shell's usual gap above.
 
 ### Removed
 

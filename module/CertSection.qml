@@ -27,16 +27,8 @@ ColumnLayout {
             cert?.check();
     }
 
-    RowLayout {
-        Layout.topMargin: 16
-        Layout.fillWidth: true
-        spacing: 8
-        SectionTitle {
-            Layout.topMargin: 0
-            Layout.bottomMargin: 0
-            Layout.fillWidth: true
-            text: "Certificates"
-        }
+    SectionTitle {
+        text: "Certificates"
         SmallButton {
             objectName: "tailscaleCertToggle"
             label: root.open ? "Hide" : "Show"

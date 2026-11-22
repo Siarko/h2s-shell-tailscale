@@ -37,16 +37,8 @@ ColumnLayout {
             serve?.read();
     }
 
-    RowLayout {
-        Layout.topMargin: 16
-        Layout.fillWidth: true
-        spacing: 8
-        SectionTitle {
-            Layout.topMargin: 0
-            Layout.bottomMargin: 0
-            Layout.fillWidth: true
-            text: "Serve" + ((root.serve?.entries.length ?? 0) > 0 ? " (" + root.serve.entries.length + ")" : "")
-        }
+    SectionTitle {
+        text: "Serve" + ((root.serve?.entries.length ?? 0) > 0 ? " (" + root.serve.entries.length + ")" : "")
         SmallButton {
             objectName: "tailscaleServeToggle"
             label: root.open ? "Hide" : "Show"

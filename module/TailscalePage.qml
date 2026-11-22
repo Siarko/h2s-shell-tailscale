@@ -70,8 +70,9 @@ ColumnLayout {
     }
 
     // ── Connection ──
+    // The first section under the page's heading: no line above it
     SectionTitle {
-        Layout.topMargin: 0
+        divider: false
         text: "Connection"
     }
     RowLayout {
@@ -585,17 +586,9 @@ ColumnLayout {
 
 
     // ── Diagnostics (collapsed; run only when asked) ──
-    RowLayout {
+    SectionTitle {
         visible: root._present
-        Layout.topMargin: 16
-        Layout.fillWidth: true
-        spacing: 8
-        SectionTitle {
-            Layout.topMargin: 0
-            Layout.bottomMargin: 0
-            Layout.fillWidth: true
-            text: "Diagnostics"
-        }
+        text: "Diagnostics"
         SmallButton {
             objectName: "tailscaleDiagnosticsToggle"
             label: root._diagnosticsOpen ? "Hide" : "Show"

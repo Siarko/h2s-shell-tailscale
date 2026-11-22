@@ -1124,8 +1124,8 @@ TestCase {
                 heading = heading.parent;
             assert(heading !== null && heading !== undefined, "the switch stands in the \"Taildrop\" heading");
             assert(Math.abs(rightEdge(onSwitch) - section.width) <= 1, "… at the right end of its line");
-            assertEqual(Math.round(onSwitch.mapToItem(section, 0, onSwitch.height / 2).y), Math.round(heading.mapToItem(section, 0, heading.height / 2).y),
-                        "… on the heading's line");
+            assertEqual(Math.round(onSwitch.mapToItem(section, 0, onSwitch.height / 2).y), Math.round(heading.mapToItem(section, 0, heading.topPadding + heading.contentHeight / 2).y),
+                        "… on the heading's line (centred on its text, under the line above it)");
             same([onSwitch.checked, onSwitch.children.some(child => child.text === "Taildrop on this computer")], [true, true],
                  "… on by default, its tooltip \"Taildrop on this computer\"");
             const offTaildrop = Object.assign({}, extra, { waitingCount: 2, enabled: false, off: TaildropRules.offState(false, 2), autoSave: false,

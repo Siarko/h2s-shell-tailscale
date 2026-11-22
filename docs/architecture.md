@@ -16,7 +16,9 @@ The rules hold every decision, so the suites test them with plain objects.
 
 The views are built from the shell's public elements (`qs.api`: `SmallButton`, `InputField`,
 `Dropdown`, `Pill`, `Checkbox`, `ToggleSwitch`, `PrivilegedMark`, `Notice`, `HoverTip`, `ProgressBar`, the settings blocks, the bar's base types).
-The module needs module API 1.35. Taildrop's part of the page uses a `SectionTitle` with its
+The module needs module API 1.38. The page's section titles are `SectionTitle`s: Connection, the
+first under the page's heading, without the line above it (`divider: false`); Serve, Certificates
+and Diagnostics with their Show/Hide button inside the title. Taildrop's part of the page uses a `SectionTitle` with its
 switch at the right end of the title's line, `SettingsRow`s with their controls at the right
 end, the `SidePanel` that "Files…" opens over the page (`TaildropPanel.qml` inside it), and
 two `StatusPill`s for its summary (`TaildropTransferRules.statusPills`; a pill whose parts

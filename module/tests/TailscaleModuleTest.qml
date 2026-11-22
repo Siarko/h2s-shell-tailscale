@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell
 import qs.api
 import qs.tests
@@ -130,6 +131,36 @@ TestCase {
         const pageComponent = Qt.createComponent("file://" + module.directory + "/TailscalePage.qml", Component.PreferSynchronous);
         const page = pageComponent.status === Component.Ready ? pageComponent.createObject(null, { module: module, width: 700 }) : null;
         assert(page !== null, "the page builds (" + pageComponent.errorString() + ")");
+        // Its section titles in the shell's style: the first under the page's heading without
+        // the line; Show/Hide inside its section's title, which keeps the title's own gap above
+        const titleOf = item => {
+            let node = item?.parent ?? null;
+            while (node !== null && node.divider === undefined)
+                node = node.parent;
+            return node;
+        };
+        const connectionTitle = (() => {
+            const walk = node => {
+                if (!node)
+                    return null;
+                if (node.divider !== undefined && node.text === "Connection")
+                    return node;
+                for (const child of node.children ?? []) {
+                    const found = walk(child);
+                    if (found !== null)
+                        return found;
+                }
+                return null;
+            };
+            return walk(page);
+        })();
+        same(connectionTitle?.divider, false, "the page's first section, Connection: no line above it");
+        for (const [toggle, title] of [["tailscaleServeToggle", "Serve"], ["tailscaleCertToggle", "Certificates"], ["tailscaleDiagnosticsToggle", "Diagnostics"]]) {
+            const owner = titleOf(_findNamed(page, toggle));
+            // In its section's column, no row of its own with a margin of its own
+            same([String(owner?.text ?? "").split(" ")[0], owner?.divider, owner?.parent instanceof ColumnLayout], [title, true, true],
+                 title + ": Show/Hide inside its title, with the line above, the title in its section's column");
+        }
         const hint = _findNamed(page, "tailscaleOtherVpnHint");
         assert(hint !== null, "… with its two-VPN hint");
         ModuleTestKit.setNetworks({ vpnsUp: [{ name: "Office", type: "wireguard", provider: "", fullTunnel: false, setsDns: false, routes: ["10.20.0.0/16"] }] });
@@ -165,7 +196,7 @@ TestCase {
         const warnings = (module.status?.warnings ?? []).filter(text =>
             !(Api.version === "1.35" && /^unknown field "(author|privileged)" /.test(String(text))));
         assertEqual(JSON.stringify(warnings), "[]", "… no warning (imports: qs.api, Quickshell; author and privileged unknown before API 1.36)");
-        assertEqual(module.manifest.api, "1.35", "written for module API 1.35 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill and the ProgressBar's wave)");
+        assertEqual(module.manifest.api, "1.38", "written for module API 1.38 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill, the ProgressBar's wave and the SectionTitle without its line)");
         assert(Api.testMode, "the module test runner: module test mode");
         const deprecations = JSON.stringify(module.status?.deprecations ?? []);
         assert(!/pkexec|PrivilegedAction|elevate|stand-in/i.test(deprecations),
