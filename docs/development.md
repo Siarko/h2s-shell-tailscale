@@ -18,7 +18,8 @@ Set it in the launcher's environment, then start the shell.
 
 Both test runners need a checkout of h2s-shell that nobody edits while the tests run, named by `H2S_SHELL_DIR`.
 There is no default: unset, a runner stops with status 2 and names the variable.
-The checkout Quickshell runs by default (`${XDG_CONFIG_HOME:-~/.config}/quickshell/default`) is refused, also through a symbolic link: use a git worktree of it.
+Refused, also through a symbolic link: the checkout Quickshell runs by default (`${XDG_CONFIG_HOME:-~/.config}/quickshell/default`) and the directory of any running Quickshell instance (`qs list --all`). Use a git worktree of it.
+When that cannot be checked (neither `XDG_CONFIG_HOME` nor `HOME` set, `qs list --all` failing), the runners refuse too.
 
 ```bash
 tests/run.sh             # the QML suites, headless

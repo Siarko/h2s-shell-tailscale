@@ -34,7 +34,8 @@ stand-ins and fixtures.
 
 Against a checkout of the core that nobody is editing while the tests run, named by
 `H2S_SHELL_DIR` — required, no default; the runners refuse the checkout Quickshell runs by
-default (`~/.config/quickshell/default`, the live shell's), also through a link:
+default (`~/.config/quickshell/default`) and any running Quickshell instance's directory,
+also through a link, and refuse when they cannot check:
 
 ```
 H2S_SHELL_DIR=<core checkout> tests/run.sh             # the QML suites, headless
