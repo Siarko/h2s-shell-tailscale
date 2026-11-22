@@ -191,11 +191,7 @@ TestCase {
     function runAsync() {
         assert(module !== null && module.active, "the module is loaded and active");
         assertEqual(module.status?.state, "loaded", "… state loaded");
-        // A shell before module API 1.36 does not know `author` and `privileged`: each only a
-        // warning there, the module loads all the same; a shell that knows them warns of nothing
-        const warnings = (module.status?.warnings ?? []).filter(text =>
-            !(Api.version === "1.35" && /^unknown field "(author|privileged)" /.test(String(text))));
-        assertEqual(JSON.stringify(warnings), "[]", "… no warning (imports: qs.api, Quickshell; author and privileged unknown before API 1.36)");
+        assertEqual(JSON.stringify(module.status?.warnings ?? []), "[]", "… no warning");
         assertEqual(module.manifest.api, "1.38", "written for module API 1.38 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill, the ProgressBar's wave and the SectionTitle without its line)");
         assert(Api.testMode, "the module test runner: module test mode");
         const deprecations = JSON.stringify(module.status?.deprecations ?? []);
