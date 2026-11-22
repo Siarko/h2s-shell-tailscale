@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for Claude Code (claude.ai/code) when working in this repository.
+Guidance for contributors and for Claude Code (claude.ai/code) working in this repository.
 
 ## Project
 
@@ -9,9 +9,7 @@ shell's VPNs, a settings page, a bar widget and a popup. QML, loaded by the shel
 host against the shell's module API (`qs.api`); it works through the `tailscale` CLI and the
 daemon's local API.
 
-The core repository (h2s-shell) holds the tracker for both: `notes/tracker.md` there says
-what is next and records the owner's decisions. This repository keeps no tracker of its own.
-Read the core's `CLAUDE.md` too: its development rules apply here.
+Read the core repository's (h2s-shell) `CLAUDE.md` too: its development rules apply here.
 
 ## Layout
 
@@ -105,4 +103,5 @@ The core's `CLAUDE.md` ("Development rules") has the full list; these matter mos
   development), in English, with "NixOS" and "Arch" subsections where the systems differ.
 - Every user-visible change gets a line under **Unreleased** in `CHANGELOG.md`; the
   module's version is in `module/module.json`.
-- Only commit when explicitly asked.
+- Commit on a work branch only. Merging to `main` and pushing follow review and are the
+  maintainer's.
