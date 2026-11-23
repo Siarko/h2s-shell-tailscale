@@ -831,6 +831,13 @@ Singleton {
         return _plan("nothing");
     }
 
+    // Whether the attention's button runs through module.privileged.start for a user who is
+    // not the operator — the run a remembered administrator password covers. Not so for
+    // starting the service (systemctl: systemd's own polkit action) or an approval (a link)
+    function attendAsAdmin(view) {
+        return planAttend(view, false, "user").privileged === true;
+    }
+
     // ---- A failed click: its reason on the entry's status line ----
     //
     // A connect, disconnect, login or start the user asked for that failed leaves its reason

@@ -148,6 +148,9 @@ QtObject {
     // What polkit keeps for the shell's process (module API 1.39): frozen { kept, untilMs },
     // for the marks beside controls that run as administrator; null without a handle
     readonly property var remembered: privileged?.remembered ?? null
+    // attend() runs as administrator through privileged.start (TailscaleRules.attendAsAdmin):
+    // only then does a remembered password spare its prompt
+    readonly property bool attendAsAdmin: TailscaleRules.attendAsAdmin(_planView)
     // Why nothing can be run as administrator here ("" it can)
     readonly property string elevationProblem: TailscaleRules.elevationProblem(cli, privileged?.available === true,
         privileged ? String(privileged.unavailableReason ?? "") : "no way to run as administrator")

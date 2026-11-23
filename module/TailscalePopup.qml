@@ -161,7 +161,9 @@ Item {
                         objectName: "tailscalePopupMark"
                         // Beside the buttons only: with none of them shown, nothing to mark (the mark hides itself)
                         need: _connect.visible || _disconnect.visible || _attend.visible ? root.need : ""
-                        remembered: root.client?.remembered ?? null
+                        // A remembered password covers only runs through privileged.start: not
+                        // Start (systemctl, systemd's own polkit action) nor an approval's link
+                        remembered: _attend.visible && root.client?.attendAsAdmin !== true ? null : (root.client?.remembered ?? null)
                     }
                     SmallButton {
                         id: _connect

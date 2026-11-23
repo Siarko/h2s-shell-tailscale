@@ -367,7 +367,24 @@ TestCase {
         const keptMark = find(remembered, "tailscalePopupMark");
         same([shown(keptMark), keptMark.remembered?.kept, keptMark.remembered?.untilMs], [true, true, kept.untilMs],
              "popup, off, a password remembered: the mark is handed the client's reading");
+        // The shell's element draws it (its one child): the open lock, dimmed
+        same([keptMark.children[0]?.text, keptMark.children[0]?.opacity], ["\uf09c", 0.5], "… shown as the open lock at half strength");
         remembered.destroy();
+        // Start runs systemctl (systemd's own polkit action): a remembered password does not cover it
+        const startKept = _popup.createObject(null, { client: client("not-running", "", {
+            view: { phase: "not-running", exitNode: null, attention: { kind: "service-not-running", reason: "r", action: "Start" } },
+            entry: { state: "", status: "Service not running", attention: { reason: "The service is not running", action: "Start" } },
+            remembered: kept, attendAsAdmin: false }) });
+        const startMark = find(startKept, "tailscalePopupMark");
+        same([shown(find(startKept, "tailscalePopupAttend")), shown(startMark), startMark.remembered, startMark.children[0]?.text],
+             [true, true, null, "\uf023"], "popup, service stopped, a password remembered: beside Start the mark is not told, the lock stays");
+        startKept.destroy();
+        // A login does run as administrator: told
+        const loginKept = _popup.createObject(null, { client: client("logged-out", "", {
+            view: attention("login", "Log in"), entry: { state: "", status: "Logged out", attention: { reason: "Log in to Tailscale to connect", action: "Log in" } },
+            remembered: kept, attendAsAdmin: true }) });
+        assertEqual(find(loginKept, "tailscalePopupMark").remembered?.kept, true, "popup, logged out, a password remembered: beside Log in the mark is told");
+        loginKept.destroy();
         // The lock only beside a button: none shown, nothing to mark, no room taken
         const waiting = _popup.createObject(null, { client: client("needs-approval", "", { entry: { state: "", status: "Waiting", attention: null } }) });
         assert(!shown(find(waiting, "tailscalePopupConnect")) && !shown(find(waiting, "tailscalePopupDisconnect")) && !shown(find(waiting, "tailscalePopupAttend")),

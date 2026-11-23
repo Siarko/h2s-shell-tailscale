@@ -90,7 +90,8 @@ ColumnLayout {
         }
         PrivilegedMark {
             need: root.need
-            remembered: root.client?.remembered ?? null
+            // Not covered beside Start (systemctl) or an approval's link (TailscaleRules.attendAsAdmin)
+            remembered: (root.client?.entry.attention?.action ?? "") !== "" && root.client?.attendAsAdmin !== true ? null : (root.client?.remembered ?? null)
         }
         SmallButton {
             objectName: "tailscaleConnect"

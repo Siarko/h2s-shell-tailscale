@@ -441,6 +441,12 @@ TestCase {
             plan = rules.planAttend(view("exit-node-offline", "exit-node"), false, "user");
             same(plan.command?.argv, ["tailscale", "set", "--exit-node="], "plan: attend an offline exit node: use none");
             assert(plan.privileged, "plan: through pkexec when not the operator");
+            // What a remembered administrator password covers: runs through pkexec only
+            same([rules.attendAsAdmin(loggedOut), rules.attendAsAdmin(view("exit-node-offline", "exit-node"))], [true, true],
+                 "attendAsAdmin: a login and an offline exit node run as administrator");
+            same([rules.attendAsAdmin(view(null, null, { daemon: "not-running" })), rules.attendAsAdmin(view("needs-machine-auth", "running")),
+                  rules.attendAsAdmin(stopped), rules.attendAsAdmin(null)], [false, false, false, false],
+                 "attendAsAdmin: starting the service (systemctl), an approval (a link), nothing to attend: not");
             assertEqual(rules.planAttend(loggedOut, true, "network").kind, "needs-user", "plan: attend is never unattended");
             const needsPrivilege = Object.assign({}, stopped, { attention: { kind: "needs-privilege", reason: "x", action: "Connect" } });
             assert(rules.planAttend(needsPrivilege, false, "user").command?.argv.join(" ") === "tailscale up", "plan: attend a needed password: connect now, by the user");
