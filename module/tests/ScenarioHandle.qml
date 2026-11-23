@@ -123,6 +123,8 @@ QtObject {
         readonly property bool available: root.privilegedAvailable && root.shellHandle?.privileged.available === true
         readonly property string unavailableReason: !root.privilegedAvailable ? root.privilegedUnavailableReason
                                                     : String(root.shellHandle?.privileged.unavailableReason ?? "no module handle")
+        // What polkit keeps: the shell's handle's (ModuleTestKit.setRemembered sets it)
+        readonly property var remembered: root.shellHandle?.privileged.remembered ?? null
         // Every start(): { argv, what, timeoutMs } (copies)
         property var calls: []
 

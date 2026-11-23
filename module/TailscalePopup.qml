@@ -161,6 +161,7 @@ Item {
                         objectName: "tailscalePopupMark"
                         // Beside the buttons only: with none of them shown, nothing to mark (the mark hides itself)
                         need: _connect.visible || _disconnect.visible || _attend.visible ? root.need : ""
+                        remembered: root.client?.remembered ?? null
                     }
                     SmallButton {
                         id: _connect

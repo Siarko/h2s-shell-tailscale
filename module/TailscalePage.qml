@@ -90,6 +90,7 @@ ColumnLayout {
         }
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             objectName: "tailscaleConnect"
@@ -232,6 +233,7 @@ ColumnLayout {
         spacing: 8
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             objectName: "tailscaleBackToAccount"
@@ -304,6 +306,7 @@ ColumnLayout {
                 objectName: "tailscaleAccountMark-" + _account.modelData.id
                 // The account in use is not switched to: nothing to mark
                 need: _account.modelData.selected ? "" : root.need
+                remembered: root.client?.remembered ?? null
             }
             SmallButton {
                 objectName: "tailscaleSwitch-" + _account.modelData.id
@@ -331,6 +334,7 @@ ColumnLayout {
         spacing: 8
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             objectName: "tailscaleAddAccount"
@@ -357,6 +361,7 @@ ColumnLayout {
         }
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             label: "Set"
@@ -405,6 +410,7 @@ ColumnLayout {
         }
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             objectName: "tailscaleRename"
@@ -472,6 +478,7 @@ ColumnLayout {
         hint: "Printers, shares and the router, while an exit node is in use"
         checked: root.prefs?.exitNodeAllowLan === true
         need: root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setAllowLan(!checked)
     }
     // Another VPN up beside the exit node that takes all traffic too, or may (both want it;
@@ -497,6 +504,7 @@ ColumnLayout {
         hint: "Subnets that other devices of the tailnet offer"
         checked: root.prefs?.acceptRoutes === true
         need: root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setAcceptRoutes(!checked)
     }
     SwitchRow {
@@ -505,6 +513,7 @@ ColumnLayout {
         hint: "MagicDNS names and the tailnet's DNS settings"
         checked: root.prefs?.acceptDns !== false
         need: root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setAcceptDns(!checked)
     }
     SwitchRow {
@@ -513,6 +522,7 @@ ColumnLayout {
         hint: "Shields up: other devices cannot reach this computer through Tailscale"
         checked: root.prefs?.shieldsUp === true
         need: root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setShieldsUp(!checked)
     }
 
@@ -734,6 +744,7 @@ ColumnLayout {
         spacing: 8
         PrivilegedMark {
             need: "auth"
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             label: "Make " + (root.client?.userName || "this user") + " the operator"
@@ -804,6 +815,7 @@ ColumnLayout {
         hint: "Tailscale checks for a newer version"
         checked: root.client?.sharing?.updateCheck !== false
         need: root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setSwitch("updateCheck", !checked)
     }
     SwitchRow {
@@ -813,6 +825,7 @@ ColumnLayout {
         hint: (root.client?.autoUpdateProblem ?? "") !== "" ? root.client.autoUpdateProblem : "Tailscale installs new versions by itself"
         checked: root.client?.sharing?.autoUpdate === true
         need: !checked && (root.client?.autoUpdateProblem ?? "") !== "" ? "no" : root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setSwitch("autoUpdate", !checked)
     }
 }

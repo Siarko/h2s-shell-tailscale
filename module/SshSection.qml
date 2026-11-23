@@ -30,6 +30,7 @@ ColumnLayout {
         hint: "Other devices of the tailnet log in to this computer through Tailscale"
         checked: root.ssh?.on === true
         need: !checked && root.ssh?.canTurnOn === false ? "no" : root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setSwitch("ssh", !checked)
     }
     RowLayout {

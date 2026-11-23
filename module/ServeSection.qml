@@ -64,6 +64,7 @@ ColumnLayout {
         }
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
     }
 
@@ -159,6 +160,7 @@ ColumnLayout {
                     }
                     PrivilegedMark {
                         need: root.need
+                        remembered: root.client?.remembered ?? null
                     }
                     ConfirmButton {
                         objectName: "tailscaleServeRemove"
@@ -242,6 +244,7 @@ ColumnLayout {
             }
             PrivilegedMark {
                 need: root.need
+                remembered: root.client?.remembered ?? null
             }
         }
         Hint {

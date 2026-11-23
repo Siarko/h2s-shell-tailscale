@@ -359,7 +359,15 @@ TestCase {
         const stopped = _popup.createObject(null, { client: client("stopped", "", { entry: { state: "", status: "Off", attention: null } }) });
         assert(shown(find(stopped, "tailscalePopupConnect")), "popup, off: Connect");
         assert(shown(find(stopped, "tailscalePopupMark")), "… not the operator: the lock beside it");
+        assertEqual(find(stopped, "tailscalePopupMark").remembered, null, "… nothing remembered");
         stopped.destroy();
+        // While the shell holds a remembered password, the mark is told (module API 1.39)
+        const kept = Object.freeze({ kept: true, untilMs: Date.now() + 240000 });
+        const remembered = _popup.createObject(null, { client: client("stopped", "", { entry: { state: "", status: "Off", attention: null }, remembered: kept }) });
+        const keptMark = find(remembered, "tailscalePopupMark");
+        same([shown(keptMark), keptMark.remembered?.kept, keptMark.remembered?.untilMs], [true, true, kept.untilMs],
+             "popup, off, a password remembered: the mark is handed the client's reading");
+        remembered.destroy();
         // The lock only beside a button: none shown, nothing to mark, no room taken
         const waiting = _popup.createObject(null, { client: client("needs-approval", "", { entry: { state: "", status: "Waiting", attention: null } }) });
         assert(!shown(find(waiting, "tailscalePopupConnect")) && !shown(find(waiting, "tailscalePopupDisconnect")) && !shown(find(waiting, "tailscalePopupAttend")),

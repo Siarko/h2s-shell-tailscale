@@ -54,6 +54,7 @@ ColumnLayout {
         checked: root.sharing?.exitNode.offered === true
         // Refused by the daemon while it uses an exit node itself (turning it off stays possible)
         need: !checked && (root.sharing?.exitNode.problem ?? "") !== "" ? "no" : root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setAdvertiseExitNode(!checked)
     }
     RowLayout {
@@ -86,6 +87,7 @@ ColumnLayout {
         }
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             label: "Stop using it"
@@ -136,6 +138,7 @@ ColumnLayout {
             }
             PrivilegedMark {
                 need: root.need
+                remembered: root.client?.remembered ?? null
             }
             ConfirmButton {
                 objectName: "tailscaleRouteRemove"
@@ -162,6 +165,7 @@ ColumnLayout {
         }
         PrivilegedMark {
             need: root.need
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             objectName: "tailscaleOfferRoute"
@@ -245,6 +249,7 @@ ColumnLayout {
         hint: "Devices of the tailnet open them on port " + TailscaleRules.webClientPort + " and, after logging in, change them"
         checked: root.sharing?.webClient === true
         need: root.need
+        remembered: root.client?.remembered ?? null
         onToggled: root._free && root.client.setSwitch("webClient", !checked)
     }
     RowLayout {
@@ -298,6 +303,7 @@ ColumnLayout {
             hint: "Carries traffic for the domains the tailnet's admin assigns to it"
             checked: root.sharing?.connector === true
             need: root.need
+            remembered: root.client?.remembered ?? null
             onToggled: root._free && root.client.setSwitch("connector", !checked)
         }
         SwitchRow {
@@ -305,6 +311,7 @@ ColumnLayout {
             hint: root.sharing?.exitNode.offered ? "Off breaks the exit node: its traffic needs it" : "On: devices in those networks see this computer as the sender"
             checked: root.sharing?.snat !== false
             need: root.need
+            remembered: root.client?.remembered ?? null
             onToggled: root._free && root.client.setSwitch("snat", !checked)
         }
         SwitchRow {
@@ -312,6 +319,7 @@ ColumnLayout {
             hint: "Forwarded packets only for connections started from the tailnet side" + (root.sharing?.statefulFiltering === null ? " (not set: Tailscale's default)" : "")
             checked: root.sharing?.statefulFiltering === true
             need: root.need
+            remembered: root.client?.remembered ?? null
             onToggled: root._free && root.client.setSwitch("statefulFiltering", !checked)
         }
         DetailRow {
@@ -329,6 +337,7 @@ ColumnLayout {
             }
             PrivilegedMark {
                 need: root.need
+                remembered: root.client?.remembered ?? null
             }
             SmallButton {
                 label: "Relay"
@@ -350,6 +359,7 @@ ColumnLayout {
             hint: "The tailnet's admin may collect this device's posture information"
             checked: root.sharing?.postureChecking === true
             need: root.need
+            remembered: root.client?.remembered ?? null
             onToggled: root._free && root.client.setSwitch("posture", !checked)
         }
         DetailRow {

@@ -192,7 +192,7 @@ TestCase {
         assert(module !== null && module.active, "the module is loaded and active");
         assertEqual(module.status?.state, "loaded", "… state loaded");
         assertEqual(JSON.stringify(module.status?.warnings ?? []), "[]", "… no warning");
-        assertEqual(module.manifest.api, "1.38", "written for module API 1.38 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill, the ProgressBar's wave and the SectionTitle without its line)");
+        assertEqual(module.manifest.api, "1.39", "written for module API 1.39 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill, the ProgressBar's wave, the SectionTitle without its line and the remembered password on its marks)");
         assert(Api.testMode, "the module test runner: module test mode");
         const deprecations = JSON.stringify(module.status?.deprecations ?? []);
         assert(!/pkexec|PrivilegedAction|elevate|stand-in/i.test(deprecations),
@@ -242,6 +242,13 @@ TestCase {
             same([client.timeoutPath, client.curlPath, client.systemctlPath, client.opensslPath],
                  [standIns + "/timeout", standIns + "/curl", standIns + "/systemctl", standIns + "/openssl"], "… and so timeout, curl, systemctl, openssl");
             assertEqual(client.elevationProblem, "", "… changes as administrator offered");
+            // What polkit keeps for the shell's process (module API 1.39): the handle's reading
+            same([client.remembered?.kept, client.remembered?.untilMs], [false, 0], "nothing remembered: the client says so");
+            const until = Date.now() + 240000;
+            ModuleTestKit.setRemembered(until);
+            same([client.remembered?.kept, client.remembered?.untilMs], [true, until], "… remembered: the client follows the handle's reading");
+            ModuleTestKit.setRemembered(0);
+            assertEqual(client.remembered?.kept, false, "… and back");
             assert(client.running, "the client runs while the module is active");
             // Taildrop's preferences are the module's settings (they follow profiles), not its store
             const drop = client.taildrop;

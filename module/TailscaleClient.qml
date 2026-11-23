@@ -145,6 +145,9 @@ QtObject {
     readonly property bool curlMissing: cli === "present" && curlPath === ""
     // Running as administrator: the handle's (module API 1.11), null without one
     readonly property var privileged: module?.privileged ?? null
+    // What polkit keeps for the shell's process (module API 1.39): frozen { kept, untilMs },
+    // for the marks beside controls that run as administrator; null without a handle
+    readonly property var remembered: privileged?.remembered ?? null
     // Why nothing can be run as administrator here ("" it can)
     readonly property string elevationProblem: TailscaleRules.elevationProblem(cli, privileged?.available === true,
         privileged ? String(privileged.unavailableReason ?? "") : "no way to run as administrator")

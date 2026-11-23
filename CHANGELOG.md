@@ -4,6 +4,12 @@ Current version: 0.7.0 (`module/module.json`).
 
 ## Unreleased
 
+Needs h2s-shell with module API 1.39.
+
+### Added
+
+- While the shell remembers the administrator password, the locks beside Tailscale's changes show an open lock with the time left: no password is asked until then.
+
 ## 0.7.0 — 2026-11-23
 
 Needs h2s-shell with module API 1.38.

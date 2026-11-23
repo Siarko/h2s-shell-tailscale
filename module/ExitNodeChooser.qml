@@ -145,6 +145,7 @@ ColumnLayout {
             }
             PrivilegedMark {
                 need: root.need
+                remembered: root.client?.remembered ?? null
             }
             Text {
                 textFormat: Text.PlainText

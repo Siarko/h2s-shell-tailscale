@@ -89,6 +89,7 @@ ColumnLayout {
         spacing: 8
         PrivilegedMark {
             need: "auth"
+            remembered: root.client?.remembered ?? null
         }
         SmallButton {
             objectName: "taildropBecomeOperator"
@@ -233,6 +234,7 @@ ColumnLayout {
         hint: root.taildrop?.autoSave === true && root.taildrop?.conflict === "overwrite" ? "Auto-save keeps both" : ""
         PrivilegedMark {
             need: root.taildrop?.canSave ? "" : "no"
+            remembered: root.client?.remembered ?? null
         }
         ToggleSwitch {
             objectName: "taildropAutoSave"
