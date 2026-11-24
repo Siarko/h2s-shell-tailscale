@@ -15,7 +15,7 @@ ColumnLayout {
 
     property var module: null
     // { anchor, placement, vpnId, entryId, vpn, provider, otherVpnsUp, otherVpns: the other VPNs
-    // up as Api.vpnsUp's rows } (the place's)
+    // up as Api.listVpnsUp()'s rows } (the place's)
     property var context: null
     // The live client: the module's main's (module API 1.15), null while the module is off
     readonly property var client: module?.main?.client ?? null

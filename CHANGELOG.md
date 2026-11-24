@@ -4,7 +4,11 @@ Current version: 0.7.0 (`module/module.json`).
 
 ## Unreleased
 
-Needs h2s-shell with module API 1.39.
+Needs h2s-shell with module API 1.42: release it only beside a shell version that has it.
+
+### Changed
+
+- The shell's networks, local networks and VPNs are read through the module API's list functions, so the module shows no deprecation in the shell's module list.
 
 ### Added
 

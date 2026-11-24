@@ -52,12 +52,12 @@ QtObject {
         return TailscaleRules.plainText(Api.address.redact(String(text ?? "")), 1000);
     }
 
-    // The shell's networks (module API 1.3) and whether they are read whole (1.16), for the
-    // exit node per network
+    // The shell's networks (module API 1.3; a copy of its own through listNetworks, 1.42) and
+    // whether they are read whole (1.16), for the exit node per network
     property Binding _networks: Binding {
         target: main.client.networkExit
         property: "networks"
-        value: Api.networks ?? []
+        value: Api.listNetworks()
     }
     property Binding _networksReady: Binding {
         target: main.client.networkExit

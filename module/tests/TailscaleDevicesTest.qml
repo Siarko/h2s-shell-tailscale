@@ -189,7 +189,7 @@ TestCase {
             assertEqual(rules.routeShadowsLan(null, null, null).length, 0, "routes: nothing");
             assertEqual(rules.routeShadowsLan(running, ["192.168.99.0/24"], null)[0]?.device, "peer10", "routes: the real fixture's subnet router");
 
-            // Beside another VPN: the shell's rows (Api.vpnsUp, otherVpns: fullTunnel, setsDns, routes)
+            // Beside another VPN: the shell's rows (Api.listVpnsUp(), otherVpns: fullTunnel, setsDns, routes)
             const work = { name: "Work", type: "wireguard", provider: "", fullTunnel: true, setsDns: true, routes: ["0.0.0.0/0"] };
             const split = { name: "Office", type: "wireguard", provider: "", fullTunnel: false, setsDns: false, routes: ["10.20.0.0/16"] };
             const unknown = { name: "Plugin", type: "vpn", provider: "", fullTunnel: null, setsDns: null, routes: null };
@@ -250,7 +250,7 @@ TestCase {
                  "\"last seen\" as the shell says it (Api.format.ago)");
             assertEqual(rules.peers(rich, now).find(device => device.ipv4 !== "")?.ipv4, rules.peers(rich, now).find(device => device.ipv4 !== "")?.addresses.find(address => Api.address.isIpv4(address)),
                         "a device's IPv4 address picked with Api.address.isIpv4");
-            // The local networks from the shell's rows (Api.localNetworks)
+            // The local networks from the shell's rows (Api.listLocalNetworks())
             same(rules.lanSubnets([{ device: "wlan0", kind: "wifi", family: 4, address: "192.168.1.37", network: "192.168.1.0/24" },
                                    { device: "wlan0", kind: "wifi", family: 6, address: "fd00:99::5", network: "fd00:99::/64" },
                                    { device: "eth0", kind: "ethernet", family: 4, address: "192.168.1.38", network: "192.168.1.0/24" },

@@ -108,24 +108,32 @@ TestCase {
         // Its data folder: the shell's module.dataDirectory, the certificates in it
         assert(module.dataDirectory !== "" && client.cert.dir === module.dataDirectory + "/certs",
                "certificates: in the module's data directory (" + client.cert.dir + ")");
-        // The local networks: Api.localNetworks (no `ip addr` of its own); the stand-in's tailnet
+        // The local networks: Api.listLocalNetworks() (no `ip addr` of its own); the stand-in's tailnet
         // has a subnet router for 192.168.99.0/24, its routes accepted
         assertEqual(ModuleTestKit.setNetworks({ localNetworks: [{ device: "wlan0", kind: "wifi", address: "192.168.99.5/24" },
                                                                 { device: "eth0", kind: "ethernet", address: "10.1.2.3/16" }] }).length, 0, "local networks set");
-        same(client.lanSubnets, ["192.168.99.0/24", "10.1.0.0/16"], "the local networks: Api.localNetworks'");
+        same(client.lanSubnets, ["192.168.99.0/24", "10.1.0.0/16"], "the local networks: Api.listLocalNetworks()'");
         same(client.routeWarnings.map(found => found.lan), ["192.168.99.0/24"], "… an accepted route that covers one: warned");
         ModuleTestKit.setNetworks({ localNetworksReady: false });
         same([client.lanSubnets, client.routeWarnings.length], [[], 0], "… not read: none, no warning");
+        // The saved networks, for the exit node per network: Api.listNetworks(), followed after start
+        assertEqual(ModuleTestKit.setNetworks({ networks: [{ id: "uuid-home", name: "Home", kind: "wifi", active: false }] }).length, 0, "saved networks set");
+        same(client.networkExit.networks.map(network => network.id + ":" + network.name), ["uuid-home:Home"], "the saved networks: Api.listNetworks()'");
+        ModuleTestKit.setNetworks({ networks: [{ id: "uuid-home", name: "Home", kind: "wifi", active: false },
+                                               { id: "uuid-desk", name: "Desk", kind: "ethernet", active: false }] });
+        same(client.networkExit.networks.map(network => network.id), ["uuid-home", "uuid-desk"], "… one more saved: followed");
+        ModuleTestKit.setNetworks(null);
+        same(client.networkExit.networks, [], "… none again: none here");
         // The networks read whole, for the exit node per network: Api.networksReady
         assertEqual(client.networkExit.networksReady, true, "networks read whole (the defaults): networksReady");
         ModuleTestKit.setNetworks({ networksReady: false });
         assertEqual(client.networkExit.networksReady, false, "… not read: the exit node per network waits");
-        // Other VPNs up: Api.vpnsUp's rows with what they do with the traffic
+        // Other VPNs up: Api.listVpnsUp()'s rows with what they do with the traffic
         ModuleTestKit.setNetworks({ vpnsUp: [{ name: "Office", type: "wireguard", provider: "", fullTunnel: false, setsDns: false, routes: ["10.20.0.0/16"] }] });
-        same(TailscaleRules.fullTunnelVpns(Api.vpnsUp, module.moduleId), [], "another VPN, a split one: no \"another VPN is also on\"");
+        same(TailscaleRules.fullTunnelVpns(Api.listVpnsUp(), module.moduleId), [], "another VPN, a split one: no \"another VPN is also on\"");
         ModuleTestKit.setNetworks({ vpnsUp: [{ name: "Work", type: "wireguard", provider: "", fullTunnel: true, setsDns: true, routes: ["0.0.0.0/0"] }] });
-        same(TailscaleRules.fullTunnelVpns(Api.vpnsUp, module.moduleId), ["Work"], "… a full tunnel: said");
-        // The page's "Another VPN is also on", as the page shows it from Api.vpnsUp: no exit node
+        same(TailscaleRules.fullTunnelVpns(Api.listVpnsUp(), module.moduleId), ["Work"], "… a full tunnel: said");
+        // The page's "Another VPN is also on", as the page shows it from Api.listVpnsUp(): no exit node
         // in use here, so only a VPN whose routes overlap Tailscale's (the accepted subnet route
         // 192.168.99.0/24) shows it; a split one beside it does not
         const pageComponent = Qt.createComponent("file://" + module.directory + "/TailscalePage.qml", Component.PreferSynchronous);
@@ -173,7 +181,7 @@ TestCase {
         assertEqual(hint?.visible, false, "… routes not known and no exit node — not an overlap");
         page?.destroy();
         ModuleTestKit.setNetworks(null);
-        // Its own VPN's traffic, reported on the provider's entry (Api.vpnsUp's for it)
+        // Its own VPN's traffic, reported on the provider's entry (Api.listVpnsUp()'s for it)
         const entry = module.main.provider.entries[0];
         same([entry.fullTunnel, entry.setsDns, entry.routes.slice(0, 2)], [false, true, ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]],
              "its entry: no exit node — not a full tunnel, Tailscale's DNS, its ranges first");
@@ -192,7 +200,7 @@ TestCase {
         assert(module !== null && module.active, "the module is loaded and active");
         assertEqual(module.status?.state, "loaded", "… state loaded");
         assertEqual(JSON.stringify(module.status?.warnings ?? []), "[]", "… no warning");
-        assertEqual(module.manifest.api, "1.39", "written for module API 1.39 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill, the ProgressBar's wave, the SectionTitle without its line and the remembered password on its marks)");
+        assertEqual(module.manifest.api, "1.42", "written for module API 1.42 (the helpers, the system's and the networks' facts, its data directory, the VPN places, the network cards' and the network popup rows' places as anchors, the public ProgressBar and HoverTip, the public Pill's body text, the runner's endWithShell and outputAfterCancel, the SidePanel, the StatusPill, the ProgressBar's wave, the SectionTitle without its line, the remembered password on its marks and the lists through list…() functions)");
         assert(Api.testMode, "the module test runner: module test mode");
         const deprecations = JSON.stringify(module.status?.deprecations ?? []);
         assert(!/pkexec|PrivilegedAction|elevate|stand-in/i.test(deprecations),
@@ -221,7 +229,7 @@ TestCase {
               ["popup.network.connections.wired.row.title", "append", "NetworkExitMark.qml"]],
              "its row and card as anchors: under its row in the network popup, first in its opened card; the exit node per network in the saved networks' opened cards, its mark on their name lines and on the network popup's Wi-Fi rows and wired line");
         for (const entry of module.manifest.anchors ?? []) {
-            const offered = (Api.anchors ?? []).find(anchor => anchor.path === entry.at);
+            const offered = Api.listAnchors().find(anchor => anchor.path === entry.at);
             const ownProvider = entry.at.startsWith("popup.network.connections.vpn.") || entry.at.startsWith("settings.network_vpn.");
             assert(offered && (offered.scope === "own-provider") === ownProvider && (offered.placements ?? []).includes(entry.place),
                    entry.at + ": offered by the shell" + (ownProvider ? ", own-provider" : "") + ", taking \"" + entry.place + "\"");
@@ -294,7 +302,7 @@ TestCase {
             assertEqual(panel?.deviceCap, 5, "… the device cap of the opener's preset: the default");
             panel?.destroy();
             // Its row and card as the shell builds them at their anchors, with the place's
-            // context: the main's client, the other VPNs as Api.vpnsUp's rows (otherVpns)
+            // context: the main's client, the other VPNs as Api.listVpnsUp()'s rows (otherVpns)
             const work = { name: "Work", type: "wireguard", provider: "", fullTunnel: true, setsDns: true, routes: ["0.0.0.0/0"] };
             for (const entry of (module.manifest.anchors ?? []).filter(item => !item.component.startsWith("NetworkExit"))) {
                 const component = Qt.createComponent("file://" + module.directory + "/" + entry.component, Component.PreferSynchronous);

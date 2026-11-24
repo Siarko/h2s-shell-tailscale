@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell
 import qs.api
 
-// An exit node per network, live (delivery step 5): follows the shell's networks (Api.networks,
+// An exit node per network, live (delivery step 5): follows the shell's networks (Api.listNetworks(),
 // module API 1.3 — no polling) and the client's prefs and status; when the marked networks that
 // are up change, NetworkExitRules.decide says what to do and NetworkExitRules.react whether to
 // act. "lastKey" (kept in the module's store, so a restart on the same network does not act
@@ -31,7 +31,7 @@ QtObject {
     id: root
 
     property var client: null
-    // The shell's networks (Main binds Api.networks; the suites set a list)
+    // The shell's networks (Main binds Api.listNetworks(); the suites set a list)
     property var networks: []
     // They have been read whole (Main binds Api.networksReady, module API 1.16): an empty list
     // then means none. A suite that sets only a list: read once it holds one

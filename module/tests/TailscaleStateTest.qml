@@ -302,7 +302,7 @@ TestCase {
             same(running.detail, { iface: "tailscale0", interfaceName: "tailscale0", addresses: ["100.64.0.1", "fd7a:115c:a1e0::1"],
                                    server: "controlplane.tailscale.com", dns: ["100.100.100.100"] }, "entry: detail while up");
             assertEqual(running.status, "Tailnet only", "entry: the status line");
-            // What Tailscale does with the traffic, for the shell's Api.vpnsUp (fullTunnel, setsDns, routes)
+            // What Tailscale does with the traffic, for the shell's Api.listVpnsUp() (fullTunnel, setsDns, routes)
             same([running.fullTunnel, running.setsDns, running.routes], [false, true, ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "192.168.99.0/24"]],
                  "entry: no exit node — not a full tunnel; Tailscale's DNS; its ranges and the accepted subnet route");
             const throughExit = rules.entry(status("exit-node"), prefs("exit-node"), { now: now });

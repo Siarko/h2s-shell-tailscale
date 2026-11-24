@@ -16,7 +16,7 @@ The rules hold every decision, so the suites test them with plain objects.
 
 The views are built from the shell's public elements (`qs.api`: `SmallButton`, `InputField`,
 `Dropdown`, `Pill`, `Checkbox`, `ToggleSwitch`, `PrivilegedMark`, `Notice`, `HoverTip`, `ProgressBar`, the settings blocks, the bar's base types).
-The module needs module API 1.38. The page's section titles are `SectionTitle`s: Connection, the
+The module needs module API 1.42. The page's section titles are `SectionTitle`s: Connection, the
 first under the page's heading, without the line above it (`divider: false`); Serve, Certificates
 and Diagnostics with their Show/Hide button inside the title. Taildrop's part of the page uses a `SectionTitle` with its
 switch at the right end of the title's line, `SettingsRow`s with their controls at the right
@@ -259,12 +259,13 @@ The system's facts come from `Api.system` (module API 1.13): the user's name and
 change Tailscale without a password), the host name (this device's name when none is set in
 Tailscale), the home and download folders (where Taildrop's choosers start, its default folder), IP
 forwarding (`readIpForwarding()`). The networks this computer is on are
-`Api.localNetworks` (module API 1.16: "an accepted route covers the local network"); the
-saved networks `Api.networks`, and `Api.networksReady` says they are read whole (the exit
-node per network waits until then); the VPNs up `Api.vpnsUp`, with what each does with the
+`Api.listLocalNetworks()` (module API 1.16: "an accepted route covers the local network"); the
+saved networks `Api.listNetworks()`, and `Api.networksReady` says they are read whole (the exit
+node per network waits until then); the VPNs up `Api.listVpnsUp()`, with what each does with the
 traffic (`fullTunnel`, `setsDns`, `routes`: "another VPN is also on" only beside one that
 may take all traffic, or whose routes overlap the tailnet or the subnet routes Tailscale
-carries). The module's own VPN reports the same on its entry
+carries). Each list is read through its function (module API 1.42), which hands the module a
+copy of its own, never the list other modules read. The module's own VPN reports the same on its entry
 (`TailscaleRules.traffic`). Sizes, "ago" and addresses use `Api.format` and `Api.address`.
 
 Certificates are kept in `<module.dataDirectory>/certs` (module API 1.13).

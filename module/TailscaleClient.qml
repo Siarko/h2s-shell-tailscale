@@ -90,9 +90,10 @@ QtObject {
     // The system's facts (module API 1.13; a suite may give its own): the user, the host name,
     // the home and download folders, IP forwarding
     property var system: Api.system
-    // The networks this computer is on (module API 1.16, Api.localNetworks; a suite may give
-    // its own): for "an accepted route covers the local network"
-    property var localNetworks: Api.localNetworks
+    // The networks this computer is on (module API 1.16; a copy of its own through
+    // Api.listLocalNetworks, 1.42; a suite may give its own): for "an accepted route covers the
+    // local network"
+    property var localNetworks: Api.listLocalNetworks()
     // Added to every command's environment, and handed to the runs as administrator (the
     // suites: the stand-ins' TS_FAKE_* variables; module API 1.14 takes them in test mode only)
     property var environment: ({})

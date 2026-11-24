@@ -2708,7 +2708,7 @@ Singleton {
         return { kind: "key-expiring", days: days, text: "This computer's Tailscale key expires " + when + ": renew it, or turn expiry off, in the web console" };
     }
 
-    // The local networks for routeShadowsLan, from the shell's Api.localNetworks rows ({ device,
+    // The local networks for routeShadowsLan, from the shell's Api.listLocalNetworks() rows ({ device,
     // kind, family, address, network }: VPN devices left out already) → their networks
     // ("192.168.1.0/24"), each once; a row without a network (a lone /32 or /128 address) adds
     // nothing
@@ -2754,7 +2754,7 @@ Singleton {
 
     // Tailscale beside another VPN: twoVpnsNote({ tailscaleUp, exitNode (name or ""), acceptDns,
     // routes (traffic().routes: what Tailscale carries, null not known), otherVpns: the other
-    // VPNs up as the shell's Api.vpnsUp rows ({ name, fullTunnel, setsDns, routes }, module API
+    // VPNs up as the shell's Api.listVpnsUp() rows ({ name, fullTunnel, setsDns, routes }, module API
     // 1.16) }) → a sentence, or "" when there is nothing to say. An exit node competes only with
     // a VPN that takes all traffic, Tailscale's DNS only with one that brings its own servers;
     // what the shell does not know (null) may compete. A VPN whose routes overlap the tailnet or
@@ -2778,7 +2778,7 @@ Singleton {
     }
 
     // The other VPNs that may take all traffic (fullTunnel true, or not known), by name:
-    // fullTunnelVpns(vpnsUp (Api.vpnsUp's rows), ownProvider (this module's id: its own row
+    // fullTunnelVpns(vpnsUp (Api.listVpnsUp()'s rows), ownProvider (this module's id: its own row
     // left out)) — beside an exit node, "another VPN is also on"
     function fullTunnelVpns(vpnsUp, ownProvider) {
         return _otherVpns(_withoutOwn(vpnsUp, ownProvider)).filter(vpn => vpn.fullTunnel !== false).map(vpn => vpn.name);
@@ -2818,7 +2818,7 @@ Singleton {
         return found;
     }
 
-    // At most 8 rows { name, fullTunnel, setsDns, routes } of Api.vpnsUp's (true / false / null
+    // At most 8 rows { name, fullTunnel, setsDns, routes } of Api.listVpnsUp()'s (true / false / null
     // each; routes a list of at most 256 texts, else null), named. A list handed through an
     // element's context may come as a list-like object rather than an array
     function _otherVpns(rows) {
@@ -2835,11 +2835,11 @@ Singleton {
             .filter(row => row.name !== "").slice(0, 8);
     }
 
-    // At most this many routes on the entry, as the shell takes them (Api.vpnsUp's routes:
+    // At most this many routes on the entry, as the shell takes them (Api.listVpnsUp()'s routes:
     // null rather than more than 256)
     readonly property int maxTrafficRoutes: 256
 
-    // What Tailscale does with the traffic while it is up, for the shell's Api.vpnsUp (the
+    // What Tailscale does with the traffic while it is up, for the shell's Api.listVpnsUp() (the
     // provider entry's fullTunnel, setsDns, routes; module API 1.16): traffic(status, prefs,
     // view) → { fullTunnel, setsDns, routes }, each null where it is not known (not running,
     // prefs not read). fullTunnel: an exit node is in use. setsDns: false with Tailscale's DNS

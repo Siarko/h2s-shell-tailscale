@@ -8,7 +8,7 @@ import Quickshell
 // sets or clears the exit node once — and, once that applied, never again for the same set, so a
 // choice made by hand afterwards stays until the networks change. A choice that could not be
 // applied (X offline, not the operator) is tried again when that changes, and said once. The networks come from the shell
-// (Api.networks, module API 1.3: NetworkManager's saved Wi-Fi and Ethernet profiles by UUID,
+// (Api.listNetworks(), module API 1.3: NetworkManager's saved Wi-Fi and Ethernet profiles by UUID,
 // the key system.vpnWithNetworks uses too). The change is an automatic one: it runs only when
 // no password is needed (the operator), never through pkexec.
 //
