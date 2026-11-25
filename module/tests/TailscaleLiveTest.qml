@@ -1538,14 +1538,21 @@ TestCase {
             assertEqual(count(addAdd.logLines, /^set --advertise-routes=192\.168\.8\.0\/24$/), 0, "A never dropped");
         });
 
-        // Right after switching accounts: refused until the new profile's prefs are read
+        // Right after switching accounts: refused until the new profile's prefs are read. The
+        // stand-in holds the read the switch starts (status-hold) until the add has been tried:
+        // a step sees the switch end only at the next tick of the clock, and on a busy machine
+        // the read could land before it
         const switchAdd = scenario("routes-switch-add", { state: "running", env: { TS_FAKE_OPERATOR: "1" } });
         then(switchAdd, "read", () => switchAdd.client.prefsCurrent, () => assert(switchAdd.client.addRoute("192.168.7.0/24"), "a route on the first account"));
-        then(switchAdd, "added", () => !switchAdd.client.busy && switchAdd.client.prefsCurrent, () => assert(switchAdd.client.switchAccount("c3d4"), "switch: starts"));
+        then(switchAdd, "added", () => !switchAdd.client.busy && switchAdd.client.prefsCurrent, () => {});
+        thenShell(switchAdd, "the next read held", ": > \"$1/state/status-hold\" && echo ok", "held",
+            () => assert(switchAdd.client.switchAccount("c3d4"), "switch: starts"));
         then(switchAdd, "switched", () => !switchAdd.client.busy, () => {
+            assert(!switchAdd.client.prefsCurrent, "… the new profile's prefs not read yet");
             assert(!switchAdd.client.addRoute("10.9.0.0/16"), "add at once after the switch: refused (prefs not read again)");
             assert(/read again/.test(switchAdd.failures[0]?.reason ?? ""), "… saying why: " + switchAdd.failures[0]?.reason);
         });
+        thenShell(switchAdd, "the read let go", "rm -f \"$1/state/status-hold\" && echo ok", "released", () => {});
         then(switchAdd, "new profile read", () => switchAdd.client.prefsCurrent && switchAdd.client.currentAccount.loginName === "user1@example.org", () => {
             same(switchAdd.client.prefs.advertiseRoutes, [], "the new profile offers nothing");
             assert(switchAdd.client.addRoute("10.9.0.0/16"), "add now: starts");
