@@ -1,10 +1,12 @@
 # Changelog
 
-Current version: 0.7.0 (`module/module.json`).
+Current version: 0.8.0 (`module/module.json`).
 
 ## Unreleased
 
-Needs h2s-shell with module API 1.42: release it only beside a shell version that has it.
+## 0.8.0 — 2026-11-27
+
+Needs h2s-shell 2.2.0 or later (module API 1.42).
 
 ### Changed
 
