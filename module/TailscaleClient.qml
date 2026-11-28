@@ -306,9 +306,18 @@ QtObject {
 
     onRunningChanged: running ? _start() : _stop()
     Component.onCompleted: {
+        // Marked at the destruction through a closure, not by reading the client then (its
+        // properties may be gone by that time)
+        const life = _life;
+        Component.destruction.connect(() => life.gone = true);
         if (running)
             _start();
     }
+
+    // Whether the client is destroyed, in a JavaScript object its runs' callbacks hold: a run
+    // on a runner the client does not own (a suite's) is answered after the client is gone,
+    // when its properties and functions can no longer be read
+    readonly property var _life: ({ gone: false })
     Component.onDestruction: _stop()
 
     function _start() {
@@ -447,7 +456,8 @@ QtObject {
     // failedToStart, truncated, error, … }) — a cut one with `ok` false (only part of the
     // answer; runError says "too-long") — never for a run that was cancelled, nor for one
     // started before the client stopped (its answer can still come after the stop: one the
-    // runner had refused, or could not start): nobody waits for it any more.
+    // runner had refused, or could not start): nobody waits for it any more; nor, and no
+    // output either, once the client is destroyed (_life).
     // `onOutput(text)`: each line of both streams, with its line break, as it comes.
     // `options` { endWithShell, outputAfterCancel } (module API 1.33, both false unless given):
     // the run dies with the shell (for a run without a limit, which would outlive a crashed
@@ -456,14 +466,22 @@ QtObject {
     function _run(argv, limitMs, done, onOutput, options) {
         const limits = TailscaleRules.runLimits(limitMs);
         const stopsAtStart = _stops;
+        const life = _life;
         return runner.start(argv, {
             timeoutMs: limits.ok ? limits.timeoutMs : TailscaleRules.timeLimits.read * 1000, killAfterMs: limits.killAfterMs,
             environment: Object.assign({}, environment ?? {}),
             maxOutputBytes: TailscaleRules.maxAnswerChars,
             endWithShell: options?.endWithShell === true, outputAfterCancel: options?.outputAfterCancel === true,
-            onStdout: onOutput ?? null, onStderr: onOutput ?? null,
+            onStdout: onOutput ? text => {
+                if (!life.gone)
+                    onOutput(text);
+            } : null,
+            onStderr: onOutput ? text => {
+                if (!life.gone)
+                    onOutput(text);
+            } : null,
             done: result => {
-                if (result.cancelled === true || _stops !== stopsAtStart)
+                if (life.gone || result.cancelled === true || _stops !== stopsAtStart)
                     return;
                 done?.(result.truncated === true && result.ok === true ? Object.freeze(Object.assign({}, result, { ok: false })) : result);
             }
@@ -776,14 +794,15 @@ QtObject {
         _streamStartedAt = Date.now();
         streamStarts++;
         let run = null;
+        const life = _life;
         run = runner.start(argv, {
             timeoutMs: 0, environment: Object.assign({}, environment ?? {}), keepOutput: false, endWithShell: true,
             onStdout: text => {
-                if (_streamRun === run)
+                if (!life.gone && _streamRun === run)
                     _onBusText(text);
             },
             done: result => {
-                if (_streamRun !== run)
+                if (life.gone || _streamRun !== run)
                     return;
                 _streamRun = null;
                 _streamEnded();

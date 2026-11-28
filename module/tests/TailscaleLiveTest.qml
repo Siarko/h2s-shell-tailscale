@@ -61,7 +61,8 @@ TestCase {
     // environment, cancelled, answered (times done came), result }) and hands every run to a
     // real runner — or, where the scenario's `fakeRun(argv)` says so, answers it itself:
     // { result } (that result, frozen, soon after start returned) or { hold: true } (no
-    // answer until the suite calls record.deliver(result), whatever happened since)
+    // answer until the suite calls record.deliver(result), whatever happened since). What the
+    // client's done threw is kept (record.threw) and thrown on (the runner logs it)
     function _recorder(s) {
         const real = _runnerComponent.createObject(suite);
         s.runs = [];
@@ -70,7 +71,15 @@ TestCase {
                 const record = { argv: Array.from(argv ?? []), timeoutMs: options?.timeoutMs, killAfterMs: options?.killAfterMs,
                                  maxOutputBytes: options?.maxOutputBytes, keepOutput: options?.keepOutput !== false,
                                  streamed: typeof options?.onStdout === "function",
-                                 environment: options?.environment ?? null, cancelled: false, answered: 0, result: null };
+                                 environment: options?.environment ?? null, cancelled: false, answered: 0, result: null, threw: "" };
+                const answer = result => {
+                    try {
+                        options?.done?.(result);
+                    } catch (error) {
+                        record.threw = String(error);
+                        throw error;
+                    }
+                };
                 s.runs.push(record);
                 const fake = s.options.fakeRun?.(record.argv) ?? null;
                 if (fake !== null) {
@@ -78,7 +87,7 @@ TestCase {
                         record.answered++;
                         record.result = Object.freeze(Object.assign({ ok: false, code: -1, stdout: "", stderr: "", timedOut: false, cancelled: false,
                                                                       failedToStart: false, truncated: false, durationMs: 0, error: "" }, result));
-                        options?.done?.(record.result);
+                        answer(record.result);
                     };
                     if (fake.result)
                         Qt.callLater(() => record.deliver(fake.result));
@@ -92,7 +101,7 @@ TestCase {
                 const handle = real.start(argv, Object.assign({}, options, { done: result => {
                     record.answered++;
                     record.result = result;
-                    options?.done?.(result);
+                    answer(result);
                 } }));
                 return {
                     get running() {
@@ -1191,6 +1200,26 @@ TestCase {
             same(cut.module.logged.filter(line => line.key === "status --json").map(line => line.level + ": " + line.text),
                  ["warn: status --json failed: The answer was too long."], "the cut answer: logged as too long, once (module.log)");
             assertEqual(cut.client.status, null, "… nothing of it taken");
+        });
+
+        // Answers that come after the client was destroyed, from a runner it does not own: the
+        // stream's (cancelled at the destruction, answered once its curl is gone) and a held
+        // run's (not cancelled) — neither reads the client that is gone
+        const destroyed = scenario("runner-destroyed", { state: "running", recordRuns: true,
+                                                         fakeRun: argv => argv[1] === "ping" ? { hold: true } : null });
+        const streamOf = s => s.runs.find(run => run.streamed && /watch-ipn-bus/.test(run.argv[run.argv.length - 1] ?? ""));
+        then(destroyed, "read, the stream up", () => destroyed.client.status !== null && !destroyed.client._reading && destroyed.client.streamUp, () => {
+            assert(destroyed.client.ping(destroyed.client.devices.find(device => device.online)), "ping: starts");
+        });
+        then(destroyed, "the ping held", () => destroyed.runs.some(run => run.argv[1] === "ping"), () => {
+            assertEqual(streamOf(destroyed)?.answered, 0, "the stream still runs");
+            destroyed.client.destroy();
+            destroyed.client = null;
+        });
+        then(destroyed, "the stream answered after the destruction", () => (streamOf(destroyed)?.answered ?? 0) > 0, () => {
+            destroyed.runs.find(run => run.argv[1] === "ping").deliver({ ok: true, code: 0, stdout: "pong from laptop (100.64.0.2) via 192.168.1.20:41641 in 4ms\n" });
+            assert(streamOf(destroyed).result.cancelled, "the stream: cancelled at the destruction");
+            same(destroyed.runs.filter(run => run.threw !== "").map(run => run.argv[1] + ": " + run.threw), [], "no answer read the destroyed client");
         });
 
         // Answers that come after the client stopped (a run the runner refused, or could not
