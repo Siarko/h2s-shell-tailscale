@@ -9,7 +9,13 @@ shell's VPNs, a settings page, a bar widget and a popup. QML, loaded by the shel
 host against the shell's module API (`qs.api`); it works through the `tailscale` CLI and the
 daemon's local API.
 
-Read the core repository's (h2s-shell) `CLAUDE.md` too: its development rules apply here.
+The core repository's (h2s-shell) rules apply here too. Its rule files load only for work in
+its own tree, so read these files of the core checkout the tests run against
+(`H2S_SHELL_DIR`):
+
+- `CLAUDE.md` (its root): safety, module trust, the I/O rules;
+- `tests/CLAUDE.md`: the test rules — the module's suites run through the core's runners;
+- `.claude/rules/qml.md`: the QML rules.
 
 ## Layout
 
@@ -69,7 +75,9 @@ there is a `nix` command, else labwc and Quickshell from `PATH`. The lock bed ne
 
 ## Development rules
 
-The core's `CLAUDE.md` ("Development rules") has the full list; these matter most here.
+The core's files above have the full list (its root `CLAUDE.md`, "Development rules";
+`tests/CLAUDE.md`, "Rules for tests"; `.claude/rules/qml.md`, "Development rules"); these
+matter most here.
 
 - **The module API is ours.** If the module needs something the API lacks, stop: the API is
   extended in the core first (a minor version, a `### Module API` line in the core's
