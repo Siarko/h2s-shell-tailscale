@@ -71,6 +71,13 @@ TestCase {
         return s;
     }
 
+    // A step that waits for a run as administrator: the shell runs those one at a time (one
+    // password prompt at a time), so beside the other live suites' root runs it waits in that
+    // queue, then runs the stand-in, a long shell script, as root; under load that alone has
+    // taken ten seconds. Each such step waits for one root run, under this one generous
+    // deadline: it only guards a hang
+    readonly property int rootStepMs: 30000
+
     // timeoutMs: how long the step may wait for its condition (12 s when not given)
     function then(s, description, condition, action, start, timeoutMs) {
         s.steps.push({ description: description, condition: condition, action: action, start: start ?? null, timeoutMs: timeoutMs ?? 12000 });
@@ -186,12 +193,10 @@ TestCase {
             const entry = share.client.serve.entries[0];
             same([entry.type, entry.port, entry.what, entry.funnel, entry.url], ["https", 443, "proxy", false, "https://self.example-tailnet.ts.net/"], "listed with its link");
             assert(share.client.serve.setFunnel(entry.key, true), "Funnel on");
-        });
-        // The stand-in is a long shell script; beside the other live suites a root run of it has
-        // been seen to take ten seconds: this step gets more than the usual 12 s
+        }, null, rootStepMs);
         then(share, "public", () => !share.client.busy && share.client.serve.entries[0]?.funnel === true && !share.client.serve.reading, () => {
             assertEqual(share.client.serve.message, "", "no message");
-        }, null, 18000);
+        }, null, rootStepMs);
         logs(share, "what ran", () => {
             assertEqual(count(share.pkexecLines, new RegExp("\\tserve\\t--bg\\t--yes\\t--https=443\\thttp://127\\.0\\.0\\.1:3000$")), 1, "root ran the module's own argv");
             assertEqual(count(share.pkexecLines, new RegExp("\\tfunnel\\t--bg\\t--yes\\t--https=443\\thttp://127\\.0\\.0\\.1:3000$")), 1, "Funnel on: the same handler with funnel");
@@ -288,13 +293,13 @@ TestCase {
             assertEqual(race.client.serve.entries.length, 1, "only `/` shared");
             assert(race.client.serve.setFunnel(race.client.serve.entries[0].key, true), "Funnel on: allowed on what is read");
         });
-        then(race, "Funnel went on", () => race.client.serve.checking || race.client.serve.message !== "", () => {});
+        then(race, "Funnel went on", () => race.client.serve.checking || race.client.serve.message !== "", () => {}, null, rootStepMs);
         then(race, "checked and turned off", () => race.client.serve.message !== "" && !race.client.serve.checking && !race.client.busy && !race.client.serve.reading, () => {
             assertEqual(race.client.serve.message, "Funnel off. Something else is on port 443.", "the user told on the page");
             same(race.failures.map(failure => [failure.what, failure.reason]), [["Funnel", "Funnel off. Something else is on port 443."]], "… and by a notification");
             same(race.client.serve.entries.map(entry => [entry.mount, entry.what, entry.funnel]), [["/", "proxy", false], ["/files", "path", false]], "the port is private again");
             assert(!ServeRules.portPublic(race.client.serve.config, 443, race.client.status), "… Funnel off for 443");
-        });
+        }, null, rootStepMs);
         logs(race, "what ran", () => {
             assertEqual(count(race.pkexecLines, /\tfunnel\t--bg\t--yes\t--https=443\thttp:\/\/127\.0\.0\.1:3000$/), 1, "Funnel on, as root");
             assertEqual(count(race.pkexecLines, /\tserve\t--bg\t--yes\t--https=443\thttp:\/\/127\.0\.0\.1:3000$/), 1, "then off again with serve");
@@ -317,17 +322,22 @@ TestCase {
         then(dismissed, "status read", () => busReady(dismissed) && dismissed.client.serve.ready.canFunnel, () => assert(dismissed.client.serve.read(), "the config is read"));
         then(dismissed, "config read", () => dismissed.client.serve.config !== null && !dismissed.client.serve.reading, () => {
             // Funnel on goes through; the prompt for turning it off again is dismissed
+            dismissed.checkStarted = false;
             dismissed.client.serve.checkingChanged.connect(() => {
-                if (dismissed.client.serve.checking)
+                if (dismissed.client.serve.checking) {
+                    dismissed.checkStarted = true;
                     dismissed.client.environment = Object.assign({}, dismissed.env, { TS_FAKE_PKEXEC: "dismiss" });
+                }
             });
             assert(dismissed.client.serve.setFunnel(dismissed.client.serve.entries[0].key, true), "Funnel on");
         });
+        // Two runs as administrator, Funnel on and the dismissed one for Funnel off: a step each
+        then(dismissed, "Funnel went on, the check started", () => dismissed.checkStarted === true, () => {}, null, rootStepMs);
         then(dismissed, "checked, the prompt dismissed", () => dismissed.client.serve.funnelOffNeeded !== null && !dismissed.client.serve.checking && !dismissed.client.busy, () => {
             assertEqual(dismissed.client.serve.message, "", "dismissed: nothing on the page");
             same(dismissed.failures, [], "… no notification");
             same(dismissed.client.serve.funnelOffNeeded, { port: 443 }, "… \"Turn off Funnel\" offered");
-        });
+        }, null, rootStepMs);
         logs(dismissed, "what ran", () => {
             const order = dismissed.pkexecLines.map(line => /\tfunnel\t/.test(line) ? "funnel" : /\tserve\t/.test(line) ? "serve" : line);
             same(order, ["funnel", "serve"], "Funnel on, then Funnel off asked right after the click (dismissed)");
@@ -359,7 +369,7 @@ TestCase {
         });
         then(lock, "the check started, another change took the lock", () => lock.grabbed === true, () => {
             same([lock.busyAtCheck, lock.grabbedOk], [false, true], "the lock was free and the other change took it");
-        });
+        }, null, rootStepMs);
         // The click is over once the check waited: it may not ask for a password any more, so
         // it tries without one (refused: not the operator) and says so, with a button
         then(lock, "checked, needs the user", () => lock.client.serve.message !== "" && !lock.client.serve.checking && !lock.client.busy && !lock.client.serve.reading, () => {
@@ -369,7 +379,7 @@ TestCase {
             assert(ServeRules.portPublic(lock.client.serve.config, 443, lock.client.status), "… Funnel still on for 443");
             same(lock.failures.map(failure => failure.reason).filter(reason => /443/.test(reason)),
                  ["Port 443 is public with something else on it. Turn Funnel off on Tailscale's page."], "… and a notification says it");
-        });
+        }, null, rootStepMs);
         logs(lock, "no prompt after the wait", () => {
             const order = lock.pkexecLines.map(line => /\tfunnel\t/.test(line) ? "funnel" : /\tset\t/.test(line) ? "set" : /\tserve\t/.test(line) ? "serve" : line);
             same(order, ["funnel", "set"], "Funnel on (failed after its write), the other change — and no password asked for Funnel off");
@@ -386,12 +396,12 @@ TestCase {
             same(lock.client.serve.funnelOffNeeded, { port: 443 }, "… the button stays");
             lock.client.environment = lock.env;
             assert(lock.client.serve.turnFunnelOff(), "clicked again");
-        });
+        }, null, rootStepMs);
         then(lock, "turned off at the click", () => lock.client.serve.message !== "" && !lock.client.serve.checking && !lock.client.busy && !lock.client.serve.reading, () => {
             assertEqual(lock.client.serve.message, "Funnel off. Something else is on port 443.", "the click's password: Funnel off");
             assertEqual(lock.client.serve.funnelOffNeeded, null, "… nothing offered any more");
             assert(!ServeRules.portPublic(lock.client.serve.config, 443, lock.client.status), "… Funnel off for 443");
-        });
+        }, null, rootStepMs);
         logs(lock, "what ran", () => {
             const order = lock.pkexecLines.map(line => /\tfunnel\t/.test(line) ? "funnel" : /\tset\t/.test(line) ? "set" : /\tserve\t/.test(line) ? "serve" : line);
             same(order, ["funnel", "set", "serve", "serve"], "… then Funnel off at each click (the first dismissed)");
