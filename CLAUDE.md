@@ -13,9 +13,13 @@ The core repository's (h2s-shell) rules apply here too. Its rule files load only
 its own tree, so read these files of the core checkout the tests run against
 (`H2S_SHELL_DIR`):
 
-- `CLAUDE.md` (its root): safety, module trust, the I/O rules;
+- `CLAUDE.md` (its root): safety, module trust, the I/O rules, settings migrations (a
+  module's: its manifest's `migrations`);
 - `tests/CLAUDE.md`: the test rules — the module's suites run through the core's runners;
-- `.claude/rules/qml.md`: the QML rules.
+- `.claude/rules/qml.md`: the QML rules. Where they name the core's internals
+  (`singletons/Theme.qml`, `Profiles.value`, `SettingsSchema`, `components/…`), a module
+  uses their `qs.api` counterparts: `Api.theme`, its own settings (`module.value`, the
+  manifest), the API's types.
 
 ## Layout
 
@@ -75,9 +79,8 @@ there is a `nix` command, else labwc and Quickshell from `PATH`. The lock bed ne
 
 ## Development rules
 
-The core's files above have the full list (its root `CLAUDE.md`, "Development rules";
-`tests/CLAUDE.md`, "Rules for tests"; `.claude/rules/qml.md`, "Development rules"); these
-matter most here.
+The core's three files above, whole, have the full list (conventions included); these matter
+most here.
 
 - **The module API is ours.** If the module needs something the API lacks, stop: the API is
   extended in the core first (a minor version, a `### Module API` line in the core's
