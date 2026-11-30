@@ -1,8 +1,16 @@
 # Changelog
 
-Current version: 0.8.0 (`module/module.json`).
+Current version: 0.8.1 (`module/module.json`).
 
 ## Unreleased
+
+## 0.8.1 — 2026-11-30
+
+Needs h2s-shell 2.2.0 or later (module API 1.42).
+
+### Fixed
+
+- A Tailscale client destroyed while its event stream or a command still ran on a command runner handed to it (as the module's live tests hand one) no longer logs errors such as "_streamRun is not defined" when those runs end afterwards (seen on Qt 6.12.1).
 
 ## 0.8.0 — 2026-11-27
 
