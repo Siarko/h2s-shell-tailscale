@@ -10,7 +10,7 @@ Needs h2s-shell 2.2.0 or later (module API 1.42).
 
 ### Fixed
 
-- A Tailscale client destroyed while its event stream or a command still ran on a command runner handed to it (as the module's live tests hand one) no longer logs errors such as "_streamRun is not defined" when those runs end afterwards (seen on Qt 6.12.1).
+- The module's live tests no longer log "… is not defined" errors from commands that end after their Tailscale client is gone (Qt 6.12.1); the module in the shell was not affected.
 
 ## 0.8.0 — 2026-11-27
 
